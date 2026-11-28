@@ -1,0 +1,73 @@
+/* RAGEFORGE - GTA V Texture */
+
+using RageForge.Core.Imaging;
+
+namespace RageForge.Gta5.Resources;
+
+public sealed class Gta5Texture
+{
+    public const int BlockLength = 0x90;
+
+    private readonly Rsc7Resource _resource;
+
+    private Gta5Texture(Rsc7Resource resource, string name, uint width, uint height, uint depth, uint stride, uint format, uint levels, ulong dataPointer)
+    {
+        _resource = resource;
+        Name = name;
+        Width = width;
+        Height = height;
+        Depth = depth;
+        Stride = stride;
+        D3dFormat = format;
+        Levels = Math.Max(levels, 1);
+        DataPointer = dataPointer;
+    }
+
+    public string Name { get; }
+    public uint Width { get; }
+    public uint Height { get; }
+    public uint Depth { get; }
+    public uint Stride { get; }
+    public uint D3dFormat { get; }
+    public uint Levels { get; }
+    public ulong DataPointer { get; }
+    public TexelFormat Format => Gta5TextureFormats.ToTexel(D3dFormat);
+    public string FormatName => Gta5TextureFormats.Name(D3dFormat);
+    public bool Decodable => Format != TexelFormat.Unknown && Width > 0 && Height > 0;
+
+    public static Gta5Texture Read(Rsc7Resource r, ulong pointer)
+    {
+        var name = r.String(r.U64(pointer + 0x28)) ?? string.Empty;
+        return new Gta5Texture(r, name,
+            r.U16(pointer + 0x50), r.U16(pointer + 0x52), r.U16(pointer + 0x54), r.U16(pointer + 0x56),
+            r.U32(pointer + 0x58), r.U8(pointer + 0x5D), r.U64(pointer + 0x70));
+    }
+
+    public long LevelSize(int level) => Format.LevelSize(Width >> level, Height >> level);
+
+    public long DataSize()
+    {
+        long total = 0;
+        for (int i = 0; i < Levels; i++)
+            total += LevelSize(i);
+        return total;
+    }
+
+    public byte[] ReadData(int levels)
+    {
+        long size = 0;
+        for (int i = 0; i < Math.Min(levels, (int)Levels); i++)
+            size += LevelSize(i);
+        var data = new byte[size];
+        var available = _resource.Span(DataPointer, (int)size);
+        available.CopyTo(data);
+        return data;
+    }
+
+    public DecodedImage Decode()
+    {
+        if (!Decodable)
+            throw new NotSupportedException($"{Name}: format {FormatName} not supported.");
+        return new DecodedImage(TexelDecoder.ToRgba(Format, ReadData(1), Width, Height), Width, Height);
+    }
+}

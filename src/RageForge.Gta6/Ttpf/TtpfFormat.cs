@@ -1,5 +1,7 @@
 /* RAGEFORGE - TTPF Texture Format */
 
+using RageForge.Core.Imaging;
+
 namespace RageForge.Gta6.Ttpf;
 
 public enum TtpfFormat
@@ -24,6 +26,26 @@ public enum TtpfFormat
 
 public static class TtpfFormats
 {
+    public static TexelFormat ToTexel(this TtpfFormat f) => f switch
+    {
+        TtpfFormat.Bc1 => TexelFormat.Bc1,
+        TtpfFormat.Bc2 => TexelFormat.Bc2,
+        TtpfFormat.Bc3 => TexelFormat.Bc3,
+        TtpfFormat.Bc4 => TexelFormat.Bc4,
+        TtpfFormat.Bc5 => TexelFormat.Bc5,
+        TtpfFormat.Bc6U => TexelFormat.Bc6U,
+        TtpfFormat.Bc6S => TexelFormat.Bc6S,
+        TtpfFormat.Bc7 => TexelFormat.Bc7,
+        TtpfFormat.Rgba8 => TexelFormat.Rgba8,
+        TtpfFormat.Bgra8 => TexelFormat.Bgra8,
+        TtpfFormat.R8 => TexelFormat.R8,
+        TtpfFormat.Rg8 => TexelFormat.Rg8,
+        TtpfFormat.R16F => TexelFormat.R16F,
+        TtpfFormat.Rgba16F => TexelFormat.Rgba16F,
+        TtpfFormat.Rgba16 => TexelFormat.Rgba16,
+        _ => TexelFormat.Unknown,
+    };
+
     public static TtpfFormat FromDxgi(uint f) => f switch
     {
         >= 70 and <= 72 => TtpfFormat.Bc1,

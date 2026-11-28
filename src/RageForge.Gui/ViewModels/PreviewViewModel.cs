@@ -34,7 +34,7 @@ public enum PreviewMode
     Shader,
 }
 
-public sealed record DictTexture(string Name, uint Width, uint Height, string Format, EmbeddedTexture Source)
+public sealed record DictTexture(string Name, uint Width, uint Height, string Format, Func<DecodedImage?> Decode, Func<byte[]>? Dds = null)
 {
     public string Display => $"{Name}    {Width}x{Height}    {Format}";
 }
@@ -59,6 +59,7 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
 
     private byte[]? _data;
     private DecodedTexture? _texture;
+    private DecodedImage? _decoded;
     private Ps09Cache? _shaderCache;
     private List<DecodedMesh>? _meshList;
     private byte[]? _frame;
@@ -86,6 +87,32 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
 
     public bool HasDictionary => DictTextures.Count > 0;
 
+    public bool CanSaveTextures { get; init; }
+
+    public bool ShowSaveTextures => CanSaveTextures && IsImage && HasDictionary;
+
+    public string? SelectedName => SelectedDictTexture?.Name;
+
+    public byte[]? SelectedPng(Func<byte[], uint, uint, byte[]> encode) =>
+        _decoded is { } i && CanSaveTextures ? encode(i.Rgba, i.Width, i.Height) : null;
+
+    public byte[]? SelectedDds() => CanSaveTextures ? SelectedDictTexture?.Dds?.Invoke() : null;
+
+    public void ShowDictionary(IReadOnlyList<DictTexture> textures, string emptyInfo)
+    {
+        if (textures.Count == 0)
+        {
+            ShowText(emptyInfo, string.Empty);
+            return;
+        }
+        foreach (var x in textures)
+            DictTextures.Add(x);
+        OnPropertyChanged(nameof(HasDictionary));
+        Mode = PreviewMode.Image;
+        OnPropertyChanged(nameof(ShowSaveTextures));
+        SelectedDictTexture = DictTextures[0];
+    }
+
     partial void OnSelectedDictTextureChanged(DictTexture? value) => _ = ShowDictTextureAsync(value);
 
     private async Task ShowDictTextureAsync(DictTexture? value)
@@ -93,10 +120,10 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
         if (value is null) return;
         var ct = _cts.Token;
         Info = $"{DictTextures.Count} textures    {value.Name}    decoding...";
-        DecodedTexture? tex;
+        DecodedImage? tex;
         try
         {
-            tex = await Task.Run(() => value.Source.Decode(), ct);
+            tex = await Task.Run(() => value.Decode(), ct);
         }
         catch (OperationCanceledException)
         {
@@ -106,11 +133,11 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
         if (tex is not { } t)
         {
             Image = null;
-            _texture = null;
+            _decoded = null;
             Info = $"{DictTextures.Count} textures    {value.Name}    cannot be decoded";
             return;
         }
-        _texture = t;
+        _decoded = t;
         Image = BitmapFactory.FromRgba(t.Rgba, (int)t.Width, (int)t.Height);
         Info = $"{DictTextures.Count} textures    {value.Name}    {value.Width}x{value.Height}    {value.Format}";
     }
@@ -250,7 +277,8 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
             {
                 var r = RageResource.Load(path, e.ToCarved(), withGfx: true);
                 return TextureDictionary.Read(r).Values
-                    .Select(t => new DictTexture(t.Name, t.Width, t.Height, TtpfFormats.DxgiName(t.Dxgi), t))
+                    .Select(t => new DictTexture(t.Name, t.Width, t.Height, TtpfFormats.DxgiName(t.Dxgi),
+                        () => t.Decode() is { } d ? new DecodedImage(d.Rgba, d.Width, d.Height) : null))
                     .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
                     .ToList();
             }, ct);

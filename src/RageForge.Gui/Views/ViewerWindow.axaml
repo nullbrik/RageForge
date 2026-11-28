@@ -36,6 +36,19 @@
                         </StackPanel>
                     </Button>
 
+                    <Button Classes="tool" IsVisible="{Binding ShowSaveTextures}" Name="SavePngButton" ToolTip.Tip="Save the selected texture as PNG">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Classes="icon" Text="&#xE74E;" />
+                            <TextBlock Text="Save PNG" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button Classes="tool" IsVisible="{Binding ShowSaveTextures}" Name="SaveDdsButton" ToolTip.Tip="Save the selected texture as DDS (original data, all mips)">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Classes="icon" Text="&#xE74E;" />
+                            <TextBlock Text="Save DDS" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
                     <CheckBox IsVisible="{Binding IsShader}" IsChecked="{Binding ShowHlsl}" Content="Pseudo-HLSL" Margin="6,0" />
                 </StackPanel>
             </DockPanel>

@@ -35,6 +35,8 @@ public partial class ViewerWindow : Window
                     vm.UseSoftware = true;
             };
         };
+        SavePngButton.Click += async (_, _) => await SaveTextureAsync("png", vm => vm.SelectedPng(RageForge.Gta5.Writers.PngWriter.Write));
+        SaveDdsButton.Click += async (_, _) => await SaveTextureAsync("dds", vm => vm.SelectedDds());
         TrackList.DoubleTapped += (_, _) => Vm?.PlayAudioCommand.Execute(null);
 
         Viewport.PointerPressed += (_, e) =>
@@ -68,4 +70,32 @@ public partial class ViewerWindow : Window
     }
 
     private PreviewViewModel? Vm => DataContext as PreviewViewModel;
+
+    private async Task SaveTextureAsync(string extension, Func<PreviewViewModel, byte[]?> encode)
+    {
+        if (Vm is not { SelectedName: { } name } vm) return;
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = $"Save {name}.{extension}",
+            SuggestedFileName = $"{name}.{extension}",
+            DefaultExtension = extension,
+            FileTypeChoices = [new FilePickerFileType(extension.ToUpperInvariant()) { Patterns = [$"*.{extension}"] }],
+        });
+        if (file?.TryGetLocalPath() is not { } path) return;
+        try
+        {
+            var bytes = await Task.Run(() => encode(vm));
+            if (bytes is null)
+            {
+                vm.Status = "Nothing to save for this texture.";
+                return;
+            }
+            await File.WriteAllBytesAsync(path, bytes);
+            vm.Status = $"Saved {Path.GetFileName(path)}";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or InvalidDataException)
+        {
+            vm.Status = $"Save failed: {ex.Message}";
+        }
+    }
 }

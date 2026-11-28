@@ -8,6 +8,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Threading;
 using RageForge.Gta5;
+using RageForge.Gta5.Writers;
+using RageForge.Gta5.Resources;
 using RageForge.Gta5.Rpf7;
 using RageForge.Gta6.Model;
 using RageForge.Gui.Models;
@@ -364,8 +366,13 @@ public sealed class Gta5Source : IGameSource
     public PreviewViewModel? Open(RowItem row)
     {
         if (row.Payload is not Gta5File file) return null;
-        var vm = new PreviewViewModel(row, FolderPath, () => Task.FromResult(new TextureCatalog()));
+        var vm = new PreviewViewModel(row, FolderPath, () => Task.FromResult(new TextureCatalog())) { CanSaveTextures = true };
         vm.ShowText("Loading...", string.Empty);
+        if (file.Entry.IsResource && file.Entry.Extension == ".ytd")
+        {
+            OpenTextureDictionary(file, vm);
+            return vm;
+        }
         _ = Task.Run(() =>
         {
             string info, text;
@@ -393,6 +400,23 @@ public sealed class Gta5Source : IGameSource
         });
         return vm;
     }
+
+    private static void OpenTextureDictionary(Gta5File file, PreviewViewModel vm) => _ = Task.Run(() =>
+    {
+        try
+        {
+            var textures = Gta5TextureDictionary.Read(Rsc7Resource.FromEntry(file.Archive, file.Entry))
+                .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(t => new DictTexture(t.Name, t.Width, t.Height, t.FormatName,
+                    () => t.Decodable ? t.Decode() : null, () => DdsWriter.Write(t)))
+                .ToList();
+            Dispatcher.UIThread.Post(() => vm.ShowDictionary(textures, $"{file.Entry.Name}    empty texture dictionary"));
+        }
+        catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or IOException)
+        {
+            Dispatcher.UIThread.Post(() => vm.ShowText("Cannot read this texture dictionary", ex.Message));
+        }
+    });
 
     private static bool LooksLikeText(byte[] data)
     {

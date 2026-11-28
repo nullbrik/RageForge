@@ -1,0 +1,87 @@
+/* RAGEFORGE - RSC7 Resource */
+
+using System.Buffers.Binary;
+using System.IO.Compression;
+using System.Text;
+using RageForge.Gta5.Rpf7;
+
+namespace RageForge.Gta5.Resources;
+
+public sealed class Rsc7Resource
+{
+    public const ulong SystemBase = 0x50000000;
+    public const ulong GraphicsBase = 0x60000000;
+
+    public Rsc7Resource(byte[] data, uint systemFlags, uint graphicsFlags)
+    {
+        SystemFlags = systemFlags;
+        GraphicsFlags = graphicsFlags;
+        Version = Rpf7ResourceFlags.Version(systemFlags, graphicsFlags);
+        int systemSize = Math.Min(Rpf7ResourceFlags.PageSize(systemFlags), data.Length);
+        System = data[..systemSize];
+        Graphics = data[systemSize..];
+    }
+
+    public uint SystemFlags { get; }
+    public uint GraphicsFlags { get; }
+    public int Version { get; }
+    public byte[] System { get; }
+    public byte[] Graphics { get; }
+
+    public static Rsc7Resource FromEntry(Rpf7Archive archive, Rpf7Entry entry) =>
+        new(archive.ReadResourceData(entry), entry.SystemFlags, entry.GraphicsFlags);
+
+    public static Rsc7Resource FromFile(byte[] file)
+    {
+        if (file.Length < Rpf7ResourceFlags.HeaderSize || BinaryPrimitives.ReadUInt32LittleEndian(file) != Rpf7ResourceFlags.Rsc7Magic)
+            throw new InvalidDataException("not an RSC7 resource.");
+        uint sys = BinaryPrimitives.ReadUInt32LittleEndian(file.AsSpan(8));
+        uint gfx = BinaryPrimitives.ReadUInt32LittleEndian(file.AsSpan(12));
+        int size = Rpf7ResourceFlags.PageSize(sys) + Rpf7ResourceFlags.PageSize(gfx);
+        var data = new byte[size];
+        using var input = new MemoryStream(file, Rpf7ResourceFlags.HeaderSize, file.Length - Rpf7ResourceFlags.HeaderSize);
+        using var inflate = new DeflateStream(input, CompressionMode.Decompress);
+        int read = 0;
+        while (read < size && inflate.Read(data, read, size - read) is var n and > 0)
+            read += n;
+        if (read != size)
+            throw new InvalidDataException($"RSC7 payload inflated to {read} bytes, expected {size}.");
+        return new Rsc7Resource(data, sys, gfx);
+    }
+
+    public bool TryResolve(ulong pointer, out byte[] block, out int offset)
+    {
+        offset = (int)(pointer & 0x0FFFFFFF);
+        block = (pointer >> 28) switch
+        {
+            5 => System,
+            6 => Graphics,
+            _ => [],
+        };
+        return block.Length > 0 && offset < block.Length;
+    }
+
+    public ReadOnlySpan<byte> Span(ulong pointer, int length)
+    {
+        if (!TryResolve(pointer, out var block, out int offset))
+            throw new InvalidDataException($"invalid resource pointer 0x{pointer:x}.");
+        return block.AsSpan(offset, Math.Min(length, block.Length - offset));
+    }
+
+    public ushort U16(ulong pointer) => BinaryPrimitives.ReadUInt16LittleEndian(Span(pointer, 2));
+
+    public uint U32(ulong pointer) => BinaryPrimitives.ReadUInt32LittleEndian(Span(pointer, 4));
+
+    public ulong U64(ulong pointer) => BinaryPrimitives.ReadUInt64LittleEndian(Span(pointer, 8));
+
+    public byte U8(ulong pointer) => Span(pointer, 1)[0];
+
+    public string? String(ulong pointer)
+    {
+        if (!TryResolve(pointer, out var block, out int offset))
+            return null;
+        int end = Array.IndexOf(block, (byte)0, offset);
+        if (end < 0) end = block.Length;
+        return Encoding.ASCII.GetString(block, offset, end - offset);
+    }
+}

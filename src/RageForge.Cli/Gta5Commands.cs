@@ -2,6 +2,8 @@
 
 using System.Diagnostics;
 using RageForge.Gta5;
+using RageForge.Gta5.Writers;
+using RageForge.Gta5.Resources;
 using RageForge.Gta5.Rpf7;
 
 static class Gta5Commands
@@ -21,6 +23,9 @@ static class Gta5Commands
                 ["ls", var root, ..] => List(root, rest.Length >= 3 ? rest[2] : "", Count(rest, 3, 200)),
                 ["find", var root, var text, ..] => Find(root, text, Count(rest, 3, 100)),
                 ["extract", var root, var path, var outDir] => Extract(root, path, outDir),
+                ["textures", var root, var path, "--check"] => CheckTextures(root, path),
+                ["textures", var root, var path] => Textures(root, path, null, false),
+                ["textures", var root, var path, var outDir, ..] => Textures(root, path, outDir, rest.Contains("--dds")),
                 _ => Usage(),
             };
         }
@@ -40,6 +45,8 @@ static class Gta5Commands
         Console.WriteLine("  rageforge gtav ls <gameRoot> [path] [n]                List files under a path");
         Console.WriteLine("  rageforge gtav find <gameRoot> <text> [n]              Search files by name");
         Console.WriteLine("  rageforge gtav extract <gameRoot> <path> <outDir>      Extract a file or a whole folder");
+        Console.WriteLine("  rageforge gtav textures <gameRoot> <ytd> [outDir] [--dds]  List or export a texture dictionary as PNG (and DDS)");
+        Console.WriteLine("  rageforge gtav textures <gameRoot> <path> --check      Decode every .ytd under a path and report failures");
     }
 
     private static int Usage()
@@ -146,6 +153,72 @@ static class Gta5Commands
             }
         }
         Console.WriteLine($"{ok:N0} files extracted to {Path.GetFullPath(outDir)}{(failed > 0 ? $", {failed} failed" : "")}");
+        return failed > 0 ? 1 : 0;
+    }
+
+    private static int Textures(string root, string path, string? outDir, bool dds)
+    {
+        using var fs = OpenFs(root);
+        if (fs.Find(path) is not { } file || !file.Entry.IsResource)
+        {
+            Console.Error.WriteLine($"No resource at '{path}'.");
+            return 1;
+        }
+        var textures = Gta5TextureDictionary.Read(Rsc7Resource.FromEntry(file.Archive, file.Entry));
+        int failed = 0;
+        foreach (var t in textures)
+        {
+            Console.WriteLine($"{t.Name,-48} {t.Width,5} x {t.Height,-5} {t.FormatName,-9} {t.Levels,2} mips");
+            if (outDir is null) continue;
+            try
+            {
+                Directory.CreateDirectory(outDir);
+                var image = t.Decode();
+                File.WriteAllBytes(Path.Combine(outDir, t.Name + ".png"), PngWriter.Write(image.Rgba, image.Width, image.Height));
+                if (dds)
+                    File.WriteAllBytes(Path.Combine(outDir, t.Name + ".dds"), DdsWriter.Write(t));
+            }
+            catch (Exception e) when (e is NotSupportedException or InvalidDataException or IOException)
+            {
+                Console.Error.WriteLine($"  ! {t.Name}: {e.Message}");
+                failed++;
+            }
+        }
+        if (outDir is not null)
+            Console.WriteLine($"{textures.Count - failed} textures written to {Path.GetFullPath(outDir)}");
+        return failed > 0 ? 1 : 0;
+    }
+
+    private static int CheckTextures(string root, string path)
+    {
+        using var fs = OpenFs(root);
+        var files = fs.Under(path).Where(f => f.Entry.IsResource && f.Entry.Extension == ".ytd").ToList();
+        int dicts = 0, textures = 0, failed = 0;
+        var formats = new Dictionary<string, (int Count, string Example)>();
+        var sw = Stopwatch.StartNew();
+        foreach (var f in files)
+        {
+            try
+            {
+                foreach (var t in Gta5TextureDictionary.Read(Rsc7Resource.FromEntry(f.Archive, f.Entry)))
+                {
+                    var seen = formats.GetValueOrDefault(t.FormatName, (0, $"{f.Path} : {t.Name}"));
+                    formats[t.FormatName] = (seen.Item1 + 1, seen.Item2);
+                    if (t.ReadData((int)t.Levels).Length != t.DataSize())
+                        throw new InvalidDataException($"{t.Name}: pixel data truncated.");
+                    textures++;
+                }
+                dicts++;
+            }
+            catch (Exception e) when (e is NotSupportedException or InvalidDataException or ArgumentException or IOException)
+            {
+                if (failed++ < 20)
+                    Console.Error.WriteLine($"  ! {f.Path}: {e.Message}");
+            }
+        }
+        Console.WriteLine($"{dicts:N0}/{files.Count:N0} dictionaries, {textures:N0} textures read in {sw.Elapsed.TotalSeconds:F1} s, {failed:N0} failed");
+        foreach (var (name, (n, example)) in formats.OrderByDescending(k => k.Value.Count))
+            Console.WriteLine($"  {name,-12} {n,8:N0}   e.g. {example}");
         return failed > 0 ? 1 : 0;
     }
 }
