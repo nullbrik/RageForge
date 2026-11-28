@@ -49,6 +49,20 @@ public sealed class Rsc7Resource
         return new Rsc7Resource(data, sys, gfx);
     }
 
+    public byte[] ToFile()
+    {
+        using var output = new MemoryStream();
+        var header = new byte[Rpf7ResourceFlags.HeaderSize];
+        Rpf7ResourceFlags.WriteHeader(header, SystemFlags, GraphicsFlags);
+        output.Write(header);
+        using (var deflate = new DeflateStream(output, CompressionLevel.Optimal, leaveOpen: true))
+        {
+            deflate.Write(System);
+            deflate.Write(Graphics);
+        }
+        return output.ToArray();
+    }
+
     public bool TryResolve(ulong pointer, out byte[] block, out int offset)
     {
         offset = (int)(pointer & 0x0FFFFFFF);

@@ -1,6 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <PackageReference Include="BCnEncoder.Net" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\RageForge.Core\RageForge.Core.csproj" />
   </ItemGroup>
 

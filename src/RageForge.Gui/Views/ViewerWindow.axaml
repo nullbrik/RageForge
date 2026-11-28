@@ -56,6 +56,19 @@
                         </StackPanel>
                     </Button>
 
+                    <Button Classes="tool" IsVisible="{Binding CanEdit}" Name="ReplaceTextureButton" ToolTip.Tip="Replace the selected texture with an image of your choice">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Classes="icon" Text="&#xE8AB;" />
+                            <TextBlock Text="Replace..." VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button Classes="tool accent" IsVisible="{Binding IsDirty}" Command="{Binding SaveCommand}" ToolTip.Tip="Write your changes to the file (Ctrl+S)" HotKey="Ctrl+S">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Classes="icon" Text="&#xE74E;" />
+                            <TextBlock Text="Save" VerticalAlignment="Center" FontWeight="SemiBold" />
+                        </StackPanel>
+                    </Button>
+
                     <Button Classes="tool" IsVisible="{Binding ShowSaveAudio}" Name="SaveWavButton" ToolTip.Tip="Save the selected track as WAV">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <TextBlock Classes="icon" Text="&#xE74E;" />

@@ -52,6 +52,26 @@ public partial class ViewerWindow : Window
                 vm.Status = $"Export failed: {ex.Message}";
             }
         };
+        ReplaceTextureButton.Click += async (_, _) =>
+        {
+            if (Vm is not { SelectedDictTexture: { } texture } vm) return;
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = $"Replace {texture.Name} ({texture.Width}x{texture.Height} {texture.Format})",
+                AllowMultiple = false,
+                FileTypeFilter = [new FilePickerFileType("Images") { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.bmp", "*.webp"] }],
+            });
+            if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path) return;
+            try
+            {
+                var rgba = await Task.Run(() => RageForge.Gui.Imaging.ImageLoader.LoadRgba(path, (int)texture.Width, (int)texture.Height));
+                await vm.ReplaceSelectedAsync(rgba);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException or ArgumentException or UnauthorizedAccessException)
+            {
+                vm.Status = $"Replace failed: {ex.Message}";
+            }
+        };
         SaveWavButton.Click += async (_, _) => await SaveAsync("wav", Vm?.SelectedTrackName, vm => vm.SelectedWav());
         TrackList.DoubleTapped += (_, _) => Vm?.PlayAudioCommand.Execute(null);
 

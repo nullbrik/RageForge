@@ -64,6 +64,20 @@ public sealed class Gta5Texture
         return data;
     }
 
+    public bool CanReplace => Gta5TextureEncoder.CanEncode(Format) && Depth <= 1;
+
+    public void Replace(byte[] rgba)
+    {
+        if (!CanReplace)
+            throw new NotSupportedException($"{Name}: format {FormatName} cannot be replaced.");
+        var data = Gta5TextureEncoder.Encode(Format, rgba, Width, Height, (int)Levels);
+        if (data.Length != DataSize())
+            throw new InvalidDataException($"{Name}: encoded {data.Length} bytes, the texture holds {DataSize()}.");
+        if (!_resource.TryResolve(DataPointer, out var block, out int offset) || offset + data.Length > block.Length)
+            throw new InvalidDataException($"{Name}: pixel data is outside the resource.");
+        data.CopyTo(block, offset);
+    }
+
     public DecodedImage Decode() => Decode(0);
 
     public DecodedImage Decode(uint maxDim)

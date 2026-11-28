@@ -505,11 +505,16 @@ public sealed class Gta5Source : IGameSource
     {
         try
         {
-            var textures = Gta5TextureDictionary.Read(file.ReadResource())
+            var resource = file.ReadResource();
+            bool editable = file.IsLoose;
+            var textures = Gta5TextureDictionary.Read(resource)
                 .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
                 .Select(t => new DictTexture(t.Name, t.Width, t.Height, t.FormatName,
-                    () => t.Decodable ? t.Decode() : null, () => DdsWriter.Write(t)))
+                    () => t.Decodable ? t.Decode() : null, () => DdsWriter.Write(t),
+                    editable && t.CanReplace ? t.Replace : null))
                 .ToList();
+            if (editable && file.LoosePath is { } path)
+                vm.SaveChanges = () => Task.Run(() => File.WriteAllBytes(path, resource.ToFile()));
             Dispatcher.UIThread.Post(() => vm.ShowDictionary(textures, $"{file.Entry.Name}    empty texture dictionary"));
         }
         catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or IOException)

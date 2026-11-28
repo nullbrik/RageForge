@@ -34,7 +34,7 @@ public enum PreviewMode
     Shader,
 }
 
-public sealed record DictTexture(string Name, uint Width, uint Height, string Format, Func<DecodedImage?> Decode, Func<byte[]>? Dds = null)
+public sealed record DictTexture(string Name, uint Width, uint Height, string Format, Func<DecodedImage?> Decode, Func<byte[]>? Dds = null, Action<byte[]>? Replace = null)
 {
     public string Display => $"{Name}    {Width}x{Height}    {Format}";
 }
@@ -93,6 +93,43 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
 
     public bool ShowSaveAudio => CanSave && IsAudio && Tracks.Count > 0;
 
+    public Func<Task>? SaveChanges { get; set; }
+
+    public bool CanEdit => SaveChanges is not null && IsImage && HasDictionary;
+
+    [ObservableProperty] private bool _isDirty;
+
+    public async Task ReplaceSelectedAsync(byte[] rgba)
+    {
+        if (SelectedDictTexture is not { } texture) return;
+        if (texture.Replace is not { } replace)
+        {
+            Status = $"{texture.Name}: format {texture.Format} cannot be replaced.";
+            return;
+        }
+        Status = $"Encoding {texture.Name} as {texture.Format}...";
+        await Task.Run(() => replace(rgba));
+        IsDirty = true;
+        Status = $"{texture.Name} replaced, press Save to write the file.";
+        _ = ShowDictTextureAsync(texture);
+    }
+
+    [RelayCommand]
+    private async Task SaveAsync()
+    {
+        if (SaveChanges is not { } save || !IsDirty) return;
+        try
+        {
+            await save();
+            IsDirty = false;
+            Status = $"Saved {Title}";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Status = $"Save failed: {ex.Message}";
+        }
+    }
+
     public Func<RageForge.Gta5.Models.Gta5ModelExport, string, IProgress<string>, Task<RageForge.Gta5.Models.Gta5ExportResult>>? ModelExport { get; set; }
 
     public bool ExportHasParts { get; set; }
@@ -147,6 +184,7 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
         OnPropertyChanged(nameof(HasDictionary));
         Mode = PreviewMode.Image;
         OnPropertyChanged(nameof(ShowSaveTextures));
+        OnPropertyChanged(nameof(CanEdit));
         SelectedDictTexture = DictTextures[0];
     }
 
