@@ -321,7 +321,7 @@ static class Gta5Commands
             var map = Gta5MapData.Read(file.ReadResource());
             Console.WriteLine($"{Name(map.Name)}: parent {(map.Parent == 0 ? "-" : Name(map.Parent))}, flags {map.Flags}, content {map.ContentFlags}, {map.Entities.Count} entities");
             Console.WriteLine($"  streaming {map.StreamingMin:F1} .. {map.StreamingMax:F1}");
-            Console.WriteLine($"  {map.Grass.Count} grass batches ({map.Grass.Sum(g => g.Instances.Length):N0} instances), {map.DistantLights.Count:N0} distant lights");
+            Console.WriteLine($"  {map.Grass.Count} grass batches ({map.Grass.Sum(g => g.Instances.Length):N0} instances, {map.Grass.SelectMany(g => g.Instances).Count(i => i.Ao < 255):N0} with ao < 255, min ao {(map.Grass.Count == 0 ? 255 : map.Grass.SelectMany(g => g.Instances).Min(i => i.Ao))}), {map.DistantLights.Count:N0} distant lights");
             foreach (var g in map.Grass.Take(5))
                 Console.WriteLine($"  grass {Name(g.Archetype),-30} {g.Instances.Length,6} inst  box {g.Min:F1}..{g.Max:F1} scale {g.ScaleRange:F2} lod {g.LodDistance:F0} orient {g.OrientToTerrain:F2}  first {g.Transform(0).Translation:F1} rgb {g.Instances[0].R},{g.Instances[0].G},{g.Instances[0].B} ao {g.Instances[0].Ao} scale {g.Instances[0].Scale}");
             foreach (var l in map.DistantLights.Take(3))

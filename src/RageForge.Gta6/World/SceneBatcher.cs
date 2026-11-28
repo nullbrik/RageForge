@@ -37,7 +37,7 @@ public sealed class SceneBatch
     }
 }
 
-public sealed record InstanceGroup(int Model, Matrix4x4[] Transforms, Vector3 Center, float Radius, bool Small, int Tint = 0);
+public sealed record InstanceGroup(int Model, Matrix4x4[] Transforms, Vector3 Center, float Radius, bool Small, int Tint = 0, float MaxDistance = float.PositiveInfinity);
 
 public static class SceneBatcher
 {
@@ -146,7 +146,7 @@ public static class SceneBatcher
                      .GroupBy(i =>
                      {
                          var c = Vector3.Transform(scene.Models[i.Model].Center, i.Transform);
-                         return (i.Model, i.Tint, (int)MathF.Floor(c.X / cellSize), (int)MathF.Floor(c.Y / cellSize));
+                         return (i.Model, i.Tint, (int)MathF.Floor(c.X / cellSize), (int)MathF.Floor(c.Y / cellSize), i.MaxDistance);
                      }))
         {
             var model = scene.Models[g.Key.Model];
@@ -166,7 +166,7 @@ public static class SceneBatcher
                 max = Vector3.Max(max, c);
             }
             float radius = (max - min).Length() * 0.5f + model.Radius * maxScale;
-            result.Add(new InstanceGroup(g.Key.Model, transforms, (min + max) * 0.5f, radius, model.Radius * maxScale < smallRadius, g.Key.Tint));
+            result.Add(new InstanceGroup(g.Key.Model, transforms, (min + max) * 0.5f, radius, model.Radius * maxScale < smallRadius, g.Key.Tint, g.Key.MaxDistance));
         }
         return result;
     }

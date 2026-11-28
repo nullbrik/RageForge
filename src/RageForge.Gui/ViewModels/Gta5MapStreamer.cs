@@ -36,7 +36,7 @@ public sealed class Gta5MapStreamer
     private const float NearRadius = 250f;
     private const float DetailLod = 60f;
     private const float NearLod = 150f;
-    private const int MaxGrassPerChunk = 15_000;
+    private const int MaxGrassPerChunk = 150_000;
     private const uint TextureSize = 128;
     private const uint FarBlockSize = 256;
     private const uint LodBlockSize = 256;

@@ -75,14 +75,15 @@ public sealed record Gta5GrassBatch(uint Archetype, Vector3 Min, Vector3 Max, Ve
     {
         var i = Instances[index];
         var position = Min + (Max - Min) * new Vector3(i.X, i.Y, i.Z) / 65535f;
-        float scale = MathF.Max(ScaleRange.X + (ScaleRange.Y - ScaleRange.X) * i.Scale / 255f, 0.01f);
+        uint seed = (uint)index * 2654435761u ^ i.X ^ ((uint)i.Y << 16);
+        float random = ((seed * 747796405u + 2891336453u) >> 8) / (float)(1 << 24);
+        float scale = MathF.Max(ScaleRange.X + (ScaleRange.Y - ScaleRange.X) * i.Scale / 255f + ScaleRange.Y * ScaleRange.Z * (2f * random - 1f), 0.01f);
         float nx = i.NormalX / 127.5f - 1f, ny = i.NormalY / 127.5f - 1f;
         var normal = new Vector3(nx, ny, MathF.Sqrt(MathF.Max(0f, 1f - nx * nx - ny * ny)));
         var tilt = Quaternion.Identity;
         var axis = Vector3.Cross(Vector3.UnitZ, normal);
         if (axis.LengthSquared() > 1e-8f)
             tilt = Quaternion.CreateFromAxisAngle(Vector3.Normalize(axis), MathF.Acos(Math.Clamp(normal.Z, -1f, 1f)) * Math.Clamp(OrientToTerrain, 0f, 1f));
-        uint seed = (uint)index * 2654435761u ^ i.X ^ ((uint)i.Y << 16);
         float yaw = (seed >> 8) / (float)(1 << 24) * MathF.Tau;
         var m = Matrix4x4.CreateScale(scale)
             * Matrix4x4.CreateFromQuaternion(Quaternion.Concatenate(Quaternion.CreateFromAxisAngle(Vector3.UnitZ, yaw), tilt))

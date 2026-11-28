@@ -34,6 +34,8 @@ public sealed class Gta5WorldLoader
     private const long TextureCacheBytes = 768L << 20;
     private const uint FallbackSize = 16;
     public const uint HdBlockSize = 1024;
+    private const float GrassDistanceScale = 0.75f;
+    private const float GrassGroupCell = 50f;
 
     private readonly Gta5World _world;
     private readonly uint _maxTexture;
@@ -128,11 +130,11 @@ public sealed class Gta5WorldLoader
         foreach (var batch in grass)
             if (indexOf.TryGetValue(batch.Archetype, out int m))
                 for (int i = 0; i < batch.Instances.Length; i++)
-                    instances.Add(new SceneInstance(m, -1, batch.Transform(i)));
+                    instances.Add(new SceneInstance(m, -1, batch.Transform(i), 0, batch.LodDistance * GrassDistanceScale));
 
         int absent = counters.Unknown + counters.WithoutFile + counters.Unreadable;
         var raw = new Scene { Models = models, Instances = instances, MissingModels = absent };
-        var groups = SceneBatcher.Groups(raw, MathF.Max(150f, batchCell));
+        var groups = SceneBatcher.Groups(raw, grass.Count > 0 ? GrassGroupCell : MathF.Max(150f, batchCell));
         var scene = new Scene
         {
             Models = models,

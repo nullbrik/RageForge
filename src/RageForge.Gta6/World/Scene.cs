@@ -15,7 +15,7 @@ public sealed record SceneModel(uint Archetype, string Name, IReadOnlyList<Decod
     public int RowOf(uint tint) => TintRows > 0 ? (int)Math.Min(tint, (uint)TintRows - 1) : 0;
 }
 
-public readonly record struct SceneInstance(int Model, int Entity, Matrix4x4 Transform, int Tint = 0);
+public readonly record struct SceneInstance(int Model, int Entity, Matrix4x4 Transform, int Tint = 0, float MaxDistance = float.PositiveInfinity);
 
 public sealed class Scene
 {

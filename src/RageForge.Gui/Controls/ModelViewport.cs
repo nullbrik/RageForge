@@ -199,7 +199,12 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
 
     private sealed record GpuBatch(GpuMesh Mesh, Vector3 Center, float Radius, bool Small, int Triangles);
 
-    private sealed record GpuGroup(List<(int Vao, GpuMesh Mesh)> Meshes, int InstanceVbo, int Count, Vector3 Center, float Radius, bool Small);
+    private sealed record GpuGroup(List<(int Vao, GpuMesh Mesh)> Meshes, int InstanceVbo, int Count, Vector3 Center, float Radius, bool Small)
+    {
+        public float MaxDistance { get; init; } = float.PositiveInfinity;
+
+        public bool TooFar(Vector3 eye) => MaxDistance < float.PositiveInfinity && Vector3.Distance(eye, Center) - Radius > MaxDistance;
+    }
 
     private sealed class Chunk
     {
@@ -1635,7 +1640,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             gl.BindVertexArray(0);
             vaos.Add((vao, mesh));
         }
-        return new GpuGroup(vaos, instanceVbo, group.Transforms.Length, ToYUp(group.Center), group.Radius, group.Small);
+        return new GpuGroup(vaos, instanceVbo, group.Transforms.Length, ToYUp(group.Center), group.Radius, group.Small) { MaxDistance = group.MaxDistance };
     }
 
     private Chunk UploadMeshes(GlInterface gl, IReadOnlyList<DecodedMesh> meshes)
@@ -2039,7 +2044,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             foreach (var chunk in _chunks.Values)
                 foreach (var g in chunk.Groups)
                 {
-                    if (!InView(planes, eye, g.Center, g.Radius, g.Small)) continue;
+                    if (g.TooFar(eye) || !InView(planes, eye, g.Center, g.Radius, g.Small)) continue;
                     foreach (var (vao, m) in g.Meshes)
                     {
                         if (m.Blend) continue;
@@ -2207,7 +2212,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                     if (chunk.Level != level) continue;
                     foreach (var g in chunk.Groups)
                     {
-                        if (!InView(planes, eye, g.Center, g.Radius, g.Small)) continue;
+                        if (g.TooFar(eye) || !InView(planes, eye, g.Center, g.Radius, g.Small)) continue;
                         foreach (var (vao, m) in g.Meshes)
                         {
                             if (m.Blend != blended) continue;

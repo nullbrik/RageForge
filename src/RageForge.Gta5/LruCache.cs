@@ -61,7 +61,23 @@ public sealed class LruCache<TKey, TValue> where TKey : notnull
                 _order.AddFirst(node);
             }
         }
-        var value = node.Value.Value.Value;
+        TValue value;
+        try
+        {
+            value = node.Value.Value.Value;
+        }
+        catch
+        {
+            lock (_gate)
+            {
+                if (node.List is not null && node.Value.Weight == 0)
+                {
+                    _order.Remove(node);
+                    _map.Remove(key);
+                }
+            }
+            throw;
+        }
         if (node.Value.Weight != 0) return value;
         long weight = Math.Max(1, _weight(value));
         lock (_gate)
