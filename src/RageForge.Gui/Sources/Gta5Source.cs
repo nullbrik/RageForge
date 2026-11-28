@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Avalonia.Threading;
 using RageForge.Gta5;
 using RageForge.Gta5.Writers;
+using RageForge.Gta5.Peds;
 using RageForge.Gta5.Resources;
 using RageForge.Gta5.Rpf7;
 using RageForge.Gta6.Model;
@@ -122,7 +123,7 @@ public sealed class Gta5Source : IGameSource
                 _keys = keys;
                 var opened = Gta5FileSystem.Open(folder, keys);
                 var files = opened.Files.Where(f => !f.Entry.IsArchive).ToList();
-                _dictionaries = Gta5ModelLoader.IndexDictionaries(files);
+                _dictionaries = Gta5ModelResolver.IndexDictionaries(files);
                 return (opened, BuildTree(opened), BuildCategories(files), WorldRows(files), PedRows(files));
             });
             if (folder != FolderPath)
@@ -384,9 +385,11 @@ public sealed class Gta5Source : IGameSource
             OpenAudio(keys, file, vm);
             return vm;
         }
-        if (file.Entry.IsResource && Gta5Drawables.IsModel(file.Entry.Extension) && _fs is { } fs && _dictionaries is { } dictionaries)
+        if (file.Entry.IsResource && Gta5Drawables.IsModel(file.Entry.Extension) && Resolver() is { } resolver)
         {
-            OpenModel(new Gta5ModelLoader(fs, dictionaries), file, vm);
+            if (Gta5ModelResolver.IsPed(file))
+                vm.PedExport = (what, dir, progress) => Task.Run(() => Gta5PedExporter.Export(Resolver()!, file, dir, what, progress));
+            OpenModel(new Gta5ModelLoader(resolver), file, vm);
             return vm;
         }
         _ = Task.Run(() =>
@@ -433,6 +436,18 @@ public sealed class Gta5Source : IGameSource
             Dispatcher.UIThread.Post(() => vm.ShowText("Cannot read this audio file", ex.Message));
         }
     });
+
+    private Gta5ModelResolver? Resolver() =>
+        _fs is { } fs && _dictionaries is { } dictionaries ? new Gta5ModelResolver(fs, dictionaries) : null;
+
+    public bool CanExportPed(RowItem row) => row.Payload is Gta5File file && Gta5ModelResolver.IsPed(file);
+
+    public Task<Gta5PedExportResult> ExportPedAsync(RowItem row, string outDir, Gta5PedExport what, IProgress<string> progress, CancellationToken ct)
+    {
+        if (row.Payload is not Gta5File file || Resolver() is not { } resolver)
+            throw new InvalidOperationException("The GTA V archives are not loaded yet.");
+        return Task.Run(() => Gta5PedExporter.Export(resolver, file, outDir, what, progress, ct), ct);
+    }
 
     private static void OpenModel(Gta5ModelLoader loader, Gta5File file, PreviewViewModel vm) => _ = Task.Run(() =>
     {

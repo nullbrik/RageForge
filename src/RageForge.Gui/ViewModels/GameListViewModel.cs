@@ -17,11 +17,16 @@ public sealed partial class GameListViewModel : ViewModelBase
     private readonly string _pending;
     private readonly Action<string> _status;
     private readonly Action<RowItem>? _open;
+    private readonly Func<RowItem, bool>? _canExport;
+    private readonly Action<RowItem>? _export;
     private IReadOnlyList<RowItem> _all = [];
 
-    public GameListViewModel(string placeholder, string pending, Func<IReadOnlyList<RowItem>> items, Action<string> status, Action<RowItem>? open = null)
+    public GameListViewModel(string placeholder, string pending, Func<IReadOnlyList<RowItem>> items, Action<string> status,
+        Action<RowItem>? open = null, Func<RowItem, bool>? canExport = null, Action<RowItem>? export = null)
     {
         _open = open;
+        _canExport = canExport;
+        _export = export;
         Placeholder = placeholder;
         _pending = pending;
         _items = items;
@@ -30,6 +35,8 @@ public sealed partial class GameListViewModel : ViewModelBase
     }
 
     public string Placeholder { get; }
+
+    public bool CanExport => _export is not null && _all.Count > 0 && _canExport?.Invoke(_all[0]) == true;
 
     public ObservableCollection<string> Filters { get; }
 
@@ -51,6 +58,7 @@ public sealed partial class GameListViewModel : ViewModelBase
         Filter = "All";
         Apply();
         Info = _all.Count == 0 ? "Nothing to show yet: the archives are still loading." : _pending;
+        OnPropertyChanged(nameof(CanExport));
     }
 
     partial void OnSearchChanged(string value) => Apply();
@@ -84,5 +92,21 @@ public sealed partial class GameListViewModel : ViewModelBase
             _open(Selected);
         else
             _status(_pending);
+    }
+
+    [RelayCommand]
+    private void ExportSelected()
+    {
+        if (Selected is null)
+        {
+            _status("Select an item first.");
+            return;
+        }
+        if (_canExport?.Invoke(Selected) != true)
+        {
+            _status($"{Selected.Name} cannot be exported.");
+            return;
+        }
+        _export?.Invoke(Selected);
     }
 }

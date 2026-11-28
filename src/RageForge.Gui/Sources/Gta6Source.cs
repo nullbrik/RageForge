@@ -402,4 +402,9 @@ public sealed class Gta6Source : IGameSource
         throw new NotSupportedException("GTA VI resources are view only.");
 
     public void Dispose() => _indexCts?.Cancel();
+
+    public bool CanExportPed(RowItem row) => false;
+
+    public Task<RageForge.Gta5.Peds.Gta5PedExportResult> ExportPedAsync(RowItem row, string outDir, RageForge.Gta5.Peds.Gta5PedExport what, IProgress<string> progress, CancellationToken ct) =>
+        throw new NotSupportedException("GTA VI is view-only.");
 }

@@ -197,6 +197,8 @@
                     <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding Filters}" SelectedItem="{Binding Filter}" />
                     <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                             Command="{Binding LoadSelectedCommand}" Content="Load selected" />
+                    <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" IsVisible="{Binding CanExport}"
+                            Command="{Binding ExportSelectedCommand}" Content="Export..." />
                 </StackPanel>
                 <TextBlock DockPanel.Dock="Bottom" Text="{Binding ListInfo}" Foreground="{DynamicResource RfSubtle}" Margin="8,4" />
                 <ListBox Name="GameWorldList" ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected}" Classes="details"
@@ -267,6 +269,8 @@
                     <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding Filters}" SelectedItem="{Binding Filter}" />
                     <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                             Command="{Binding LoadSelectedCommand}" Content="Load selected" />
+                    <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" IsVisible="{Binding CanExport}"
+                            Command="{Binding ExportSelectedCommand}" Content="Export..." />
                 </StackPanel>
                 <TextBlock DockPanel.Dock="Bottom" Text="{Binding ListInfo}" Foreground="{DynamicResource RfSubtle}" Margin="8,4" />
                 <ListBox Name="GamePedList" ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected}" Classes="details"

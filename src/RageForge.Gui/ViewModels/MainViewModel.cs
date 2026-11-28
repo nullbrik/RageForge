@@ -54,7 +54,9 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
             "Select a character and press Load selected (or double-click it) to open it in a 3D viewer.",
             () => Source.PedItems,
             s => Status = s,
-            row => Open(row));
+            row => Open(row),
+            row => Source.CanExportPed(row),
+            row => PedExportRequested?.Invoke(row));
         try
         {
             _isDark = File.Exists(ThemePath) && File.ReadAllText(ThemePath).Trim() == "dark";
@@ -192,6 +194,27 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
     }
 
     public event Action<PreviewViewModel>? ViewerRequested;
+
+    public event Action<RowItem>? PedExportRequested;
+
+    public async Task ExportPedAsync(RowItem row, string folder, RageForge.Gta5.Peds.Gta5PedExport what)
+    {
+        IsBusy = true;
+        try
+        {
+            var progress = new Progress<string>(s => Status = s);
+            var result = await Source.ExportPedAsync(row, folder, what, progress, CancellationToken.None);
+            Status = $"{row.Name}: {result.Files:N0} files exported to {folder}" + (result.Failed > 0 ? $", {result.Failed} failed" : string.Empty);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException)
+        {
+            Status = $"Export failed: {ex.Message}";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
 
     [ObservableProperty] private string _status = "Ready.";
     [ObservableProperty] private string _itemsText = string.Empty;

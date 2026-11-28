@@ -50,6 +50,11 @@ public partial class MainWindow : Window
         {
             if (Vm is not { } vm) return;
             vm.ViewerRequested += ShowViewer;
+            vm.PedExportRequested += async row =>
+            {
+                if (await ExportPedWindow.AskAsync(this, row.Name) is { } choice)
+                    await vm.ExportPedAsync(row, choice.Folder, choice.What);
+            };
             vm.World.ChunkReady += (chunk, scene) => WorldViewport.AddChunk(chunk, scene, chunk.Level);
             vm.World.ChunkDropped += cell => WorldViewport.RemoveChunk(cell);
             vm.World.UploadBacklog = () => WorldViewport.UploadBacklog;

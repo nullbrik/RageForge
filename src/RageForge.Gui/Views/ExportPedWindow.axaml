@@ -1,0 +1,44 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="RageForge.Gui.Views.ExportPedWindow"
+        Icon="/Assets/rageforge.ico"
+        Width="380" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource RfSurface}"
+        Title="Export ped">
+
+    <StackPanel Margin="18" Spacing="10">
+        <TextBlock Name="PedName" FontSize="15" FontWeight="SemiBold" />
+        <TextBlock Text="Choose what to export:" Foreground="{DynamicResource RfSubtle}" />
+
+        <CheckBox Name="FullModel" IsChecked="True">
+            <StackPanel>
+                <TextBlock Text="Full ped (glTF .glb)" />
+                <TextBlock Text="The assembled character, textures included" FontSize="11" Foreground="{DynamicResource RfSubtle}" />
+            </StackPanel>
+        </CheckBox>
+        <CheckBox Name="Parts">
+            <StackPanel>
+                <TextBlock Text="Ped parts (one .glb per part)" />
+                <TextBlock Text="Every head, hair, top, legs... variant as its own model" FontSize="11" Foreground="{DynamicResource RfSubtle}" />
+            </StackPanel>
+        </CheckBox>
+        <CheckBox Name="Textures">
+            <StackPanel>
+                <TextBlock Text="Textures (PNG)" />
+                <TextBlock Text="Every texture of the ped" FontSize="11" Foreground="{DynamicResource RfSubtle}" />
+            </StackPanel>
+        </CheckBox>
+        <CheckBox Name="Raw">
+            <StackPanel>
+                <TextBlock Text="Raw game files" />
+                <TextBlock Text="yft, ymt, ydd, ytd... copied as they are" FontSize="11" Foreground="{DynamicResource RfSubtle}" />
+            </StackPanel>
+        </CheckBox>
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,8,0,0">
+            <Button Name="CancelButton" Content="Cancel" MinWidth="80" HorizontalContentAlignment="Center" />
+            <Button Name="ExportButton" Content="Export..." MinWidth="80" HorizontalContentAlignment="Center" Classes="accent" />
+        </StackPanel>
+    </StackPanel>
+</Window>

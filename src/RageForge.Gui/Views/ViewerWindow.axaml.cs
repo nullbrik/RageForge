@@ -37,6 +37,21 @@ public partial class ViewerWindow : Window
         };
         SavePngButton.Click += async (_, _) => await SaveAsync("png", Vm?.SelectedName, vm => vm.SelectedPng(RageForge.Gta5.Writers.PngWriter.Write));
         SaveDdsButton.Click += async (_, _) => await SaveAsync("dds", Vm?.SelectedName, vm => vm.SelectedDds());
+        ExportPedButton.Click += async (_, _) =>
+        {
+            if (Vm is not { PedExport: { } export } vm) return;
+            if (await ExportPedWindow.AskAsync(this, Path.GetFileNameWithoutExtension(vm.Title)) is not { } choice) return;
+            vm.Status = "Exporting...";
+            try
+            {
+                var result = await export(choice.What, choice.Folder, new Progress<string>(s => vm.Status = s));
+                vm.Status = $"{result.Files:N0} files exported to {choice.Folder}" + (result.Failed > 0 ? $", {result.Failed} failed" : string.Empty);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
+            {
+                vm.Status = $"Export failed: {ex.Message}";
+            }
+        };
         SaveWavButton.Click += async (_, _) => await SaveAsync("wav", Vm?.SelectedTrackName, vm => vm.SelectedWav());
         TrackList.DoubleTapped += (_, _) => Vm?.PlayAudioCommand.Execute(null);
 

@@ -3,6 +3,7 @@
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using RageForge.Gta5.Peds;
 using RageForge.Gui.Models;
 using RageForge.Gui.ViewModels;
 
@@ -41,4 +42,6 @@ public interface IGameSource : IDisposable
     IReadOnlyList<RowItem> WorldItems { get; }
     IReadOnlyList<RowItem> PedItems { get; }
     Task<int> ExportAsync(IReadOnlyList<RowItem> rows, string outDir, IProgress<string> progress, CancellationToken ct);
+    bool CanExportPed(RowItem row);
+    Task<Gta5PedExportResult> ExportPedAsync(RowItem row, string outDir, Gta5PedExport what, IProgress<string> progress, CancellationToken ct);
 }

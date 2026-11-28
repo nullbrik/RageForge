@@ -49,6 +49,13 @@
                         </StackPanel>
                     </Button>
 
+                    <Button Classes="tool" IsVisible="{Binding ShowPedExport}" Name="ExportPedButton" ToolTip.Tip="Export this ped (model, parts, textures, raw files)">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Classes="icon" Text="&#xEDE1;" />
+                            <TextBlock Text="Export ped..." VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
                     <Button Classes="tool" IsVisible="{Binding ShowSaveAudio}" Name="SaveWavButton" ToolTip.Tip="Save the selected track as WAV">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <TextBlock Classes="icon" Text="&#xE74E;" />

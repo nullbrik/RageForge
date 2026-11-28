@@ -3,6 +3,7 @@
 using System.Diagnostics;
 using RageForge.Gta5;
 using RageForge.Gta5.Audio;
+using RageForge.Gta5.Peds;
 using RageForge.Gta5.Writers;
 using RageForge.Gta5.Resources;
 using RageForge.Gta5.Rpf7;
@@ -27,6 +28,7 @@ static class Gta5Commands
                 ["textures", var root, var path, "--check"] => CheckTextures(root, path),
                 ["models", var root, var path, "--check"] => CheckModels(root, path),
                 ["audio", var root, var path, "--check"] => CheckAudio(root, path),
+                ["ped", var root, var name, var outDir, ..] => Ped(root, name, outDir, rest[4..]),
                 ["audio", var root, var path] => Audio(root, path, null),
                 ["audio", var root, var path, var outDir] => Audio(root, path, outDir),
                 ["models", var root, var path] => Models(root, path),
@@ -57,6 +59,8 @@ static class Gta5Commands
         Console.WriteLine("  rageforge gtav models <gameRoot> <path> --check        Read every model under a path and report failures");
         Console.WriteLine("  rageforge gtav audio <gameRoot> <awc> [outDir]         List or export the tracks of an .awc as WAV");
         Console.WriteLine("  rageforge gtav audio <gameRoot> <path> --check         Decode every .awc under a path and report failures");
+        Console.WriteLine("  rageforge gtav ped <gameRoot> <name> <outDir> [--model] [--parts] [--textures] [--raw]");
+        Console.WriteLine("                                                         Export a ped (default: --model)");
     }
 
     private static int Usage()
@@ -353,5 +357,34 @@ static class Gta5Commands
         foreach (var (k, (n, example)) in errors.OrderByDescending(e => e.Value.Count).Take(15))
             Console.WriteLine($"  {n,7:N0}  {k}{Environment.NewLine}           e.g. {example}");
         return errors.Count > 0 ? 1 : 0;
+    }
+
+    private static int Ped(string root, string name, string outDir, string[] options)
+    {
+        var what = Gta5PedExport.None;
+        foreach (var o in options)
+            what |= o switch
+            {
+                "--model" => Gta5PedExport.Model,
+                "--parts" => Gta5PedExport.Parts,
+                "--textures" => Gta5PedExport.Textures,
+                "--raw" => Gta5PedExport.Raw,
+                _ => throw new InvalidOperationException($"unknown option {o}"),
+            };
+        if (what == Gta5PedExport.None) what = Gta5PedExport.Model;
+
+        using var fs = OpenFs(root);
+        var ped = fs.Find(name) ?? fs.Files.FirstOrDefault(f => Gta5ModelResolver.IsPed(f) && Path.GetFileNameWithoutExtension(f.Entry.Name).Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (ped is null || !Gta5ModelResolver.IsPed(ped))
+        {
+            Console.Error.WriteLine($"No ped named '{name}'.");
+            return 1;
+        }
+        var files = fs.Files.Where(f => !f.Entry.IsArchive);
+        var resolver = new Gta5ModelResolver(fs, Gta5ModelResolver.IndexDictionaries(files));
+        var sw = Stopwatch.StartNew();
+        var result = Gta5PedExporter.Export(resolver, ped, outDir, what, new Progress<string>(Console.Error.WriteLine));
+        Console.WriteLine($"{ped.Path}: {result.Files:N0} files written to {Path.GetFullPath(outDir)} in {sw.Elapsed.TotalSeconds:F1} s{(result.Failed > 0 ? $", {result.Failed} failed" : "")}");
+        return result.Failed > 0 ? 1 : 0;
     }
 }
