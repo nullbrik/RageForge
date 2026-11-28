@@ -9,11 +9,11 @@ using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using RageForge.Core.Carve;
-using RageForge.Core.Index;
-using RageForge.Core.Model;
-using RageForge.Core.Ttpf;
-using RageForge.Core.World;
+using RageForge.Gta6.Carve;
+using RageForge.Gta6.Index;
+using RageForge.Gta6.Model;
+using RageForge.Gta6.Ttpf;
+using RageForge.Gta6.World;
 
 namespace RageForge.Gui.ViewModels;
 

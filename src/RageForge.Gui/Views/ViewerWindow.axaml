@@ -1,7 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:RageForge.Gui.ViewModels"
-        xmlns:shaders="using:RageForge.Core.Shaders"
+        xmlns:shaders="using:RageForge.Gta6.Shaders"
         xmlns:c="using:RageForge.Gui.Controls"
         x:Class="RageForge.Gui.Views.ViewerWindow"
         x:DataType="vm:PreviewViewModel"

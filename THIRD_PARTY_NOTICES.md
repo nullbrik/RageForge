@@ -13,7 +13,7 @@ repositories where the package only gives an SPDX expression.
 
 ### Microsoft silicon-rans
 
-`src/RageForge.Core/Ttpf/BcPackModels.cs` holds the five rANS model tables (`base_table`,
+`src/RageForge.Gta6/Ttpf/BcPackModels.cs` holds the five rANS model tables (`base_table`,
 `freq_table`, `rf_table`, `rs_table`, `rn_table`, 9 x 16 x 10 entries each) of
 `mdu_minirans.v` from https://github.com/microsoft/silicon-rans, as the arrays `Base`, `Freq`,
 `Reciprocal`, `Shift` and `Offset`. The 7,200 values were compared one by one with the upstream

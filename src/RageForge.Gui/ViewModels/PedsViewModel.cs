@@ -6,9 +6,9 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
-using RageForge.Core.Index;
-using RageForge.Core.Model;
-using RageForge.Core.Peds;
+using RageForge.Gta6.Index;
+using RageForge.Gta6.Model;
+using RageForge.Gta6.Peds;
 
 namespace RageForge.Gui.ViewModels;
 

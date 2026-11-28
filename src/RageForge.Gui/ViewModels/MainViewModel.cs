@@ -8,11 +8,11 @@ using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RageForge.Core.Audio;
-using RageForge.Core.Carve;
+using RageForge.Gta6.Carve;
 using RageForge.Core.Imaging;
-using RageForge.Core.Index;
-using RageForge.Core.Model;
-using RageForge.Core.Ttpf;
+using RageForge.Gta6.Index;
+using RageForge.Gta6.Model;
+using RageForge.Gta6.Ttpf;
 using RageForge.Gui.Models;
 
 namespace RageForge.Gui.ViewModels;
@@ -317,7 +317,7 @@ public sealed partial class MainViewModel : ViewModelBase, IDisposable
 
         _archiveNodes.Clear();
         var dirs = new Dictionary<string, TreeNode>(StringComparer.OrdinalIgnoreCase);
-        foreach (var file in RageForge.Core.Index.GameIndexer.FindFiles(FolderPath, "*.rpf")
+        foreach (var file in RageForge.Gta6.Index.GameIndexer.FindFiles(FolderPath, "*.rpf")
                      .OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
         {
             var rel = Path.GetRelativePath(FolderPath, file).Replace('\\', '/');

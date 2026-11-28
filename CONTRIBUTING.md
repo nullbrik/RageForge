@@ -17,8 +17,9 @@ free of game content and within its scope.
 
 ## Tests and research tools
 
-The public repository contains the application only: `RageForge.Core`, the CLI and the GUI. The
-test suite and the research tools are kept by the maintainer outside the repository.
+The public repository contains the application only: the libraries (`RageForge.Core`, `RageForge.Gta5`,
+`RageForge.Gta6`), the CLI and the GUI. The test suite and the research tools are kept by the
+maintainer outside the repository.
 
 The tests use synthetic data built in code, never bytes taken from game files. When you report a
 format finding or send a change to a parser, describe the format fact in your own words so a

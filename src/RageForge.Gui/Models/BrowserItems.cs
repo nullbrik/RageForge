@@ -2,9 +2,9 @@
 
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
-using RageForge.Core.Carve;
-using RageForge.Core.Index;
-using RageForge.Core.Ttpf;
+using RageForge.Gta6.Carve;
+using RageForge.Gta6.Index;
+using RageForge.Gta6.Ttpf;
 
 namespace RageForge.Gui.Models;
 

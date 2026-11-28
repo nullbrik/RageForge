@@ -10,12 +10,12 @@ using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RageForge.Core.Audio;
-using RageForge.Core.Carve;
+using RageForge.Gta6.Carve;
 using RageForge.Core.Imaging;
-using RageForge.Core.Index;
-using RageForge.Core.Model;
-using RageForge.Core.Shaders;
-using RageForge.Core.Ttpf;
+using RageForge.Gta6.Index;
+using RageForge.Gta6.Model;
+using RageForge.Gta6.Shaders;
+using RageForge.Gta6.Ttpf;
 using RageForge.Core.Video;
 using RageForge.Gui.Audio;
 using RageForge.Gui.Imaging;
@@ -139,7 +139,7 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
     [ObservableProperty] private string _shaderText = string.Empty;
     [ObservableProperty] private string _shaderFilter = string.Empty;
     [ObservableProperty] private IReadOnlyList<DecodedMesh>? _meshes;
-    [ObservableProperty] private RageForge.Core.World.Scene? _scene;
+    [ObservableProperty] private RageForge.Gta6.World.Scene? _scene;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsGpuModel), nameof(IsSoftwareModel))]
@@ -225,7 +225,7 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
         if (e.Tag is "it" or "mp")
         {
             var entries = await Task.Run(() => (_modelEntries?.Invoke() ?? ModelLookup.Empty).Models, ct);
-            var placement = await Task.Run(() => RageForge.Core.World.MapPlacement.Parse(RageResource.Load(path, e.ToCarved(), withGfx: false)), ct);
+            var placement = await Task.Run(() => RageForge.Gta6.World.MapPlacement.Parse(RageResource.Load(path, e.ToCarved(), withGfx: false)), ct);
             ct.ThrowIfCancellationRequested();
             if (placement is not null)
             {
@@ -235,7 +235,7 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
                 Info = $"Loading models...    {summary}";
                 var catalog = (await _catalog()).Resized(256, 1L << 30);
                 var progress = new Progress<(int Done, int Total)>(p => Info = $"Loading models {p.Done:N0}/{p.Total:N0}...");
-                var scene = await Task.Run(() => RageForge.Core.World.Scene.Build(placement, entries, _gameRoot, catalog, progress, ct), ct);
+                var scene = await Task.Run(() => RageForge.Gta6.World.Scene.Build(placement, entries, _gameRoot, catalog, progress, ct), ct);
                 ct.ThrowIfCancellationRequested();
                 Scene = scene;
                 Mode = PreviewMode.Model;
@@ -343,7 +343,7 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
         Info = $"{_row.Type}    {RowItem.FormatSize((ulong)data.Length)}    {Categorizer.Label(e.Category)}";
     }
 
-    private static (string Summary, string Body) DescribePlacement(RageForge.Core.World.MapPlacement mp, IReadOnlyDictionary<uint, string>? names)
+    private static (string Summary, string Body) DescribePlacement(RageForge.Gta6.World.MapPlacement mp, IReadOnlyDictionary<uint, string>? names)
     {
         string N(uint h) => names is not null && names.TryGetValue(h, out var n) ? n : $"0x{h:x8}";
         int resolved = names is null ? 0 : mp.Entities.Count(x => names.ContainsKey(x.Archetype));

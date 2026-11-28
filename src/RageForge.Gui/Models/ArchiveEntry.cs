@@ -1,6 +1,6 @@
 /* RAGEFORGE - Archive Entry */
 
-using RageForge.Core.Rpf9;
+using RageForge.Gta6.Rpf9;
 
 namespace RageForge.Gui.Models;
 

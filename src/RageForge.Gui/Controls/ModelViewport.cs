@@ -8,9 +8,9 @@ using Avalonia;
 using Avalonia.Input;
 using Avalonia.OpenGL;
 using Avalonia.OpenGL.Controls;
-using RageForge.Core.Model;
-using RageForge.Core.Ttpf;
-using RageForge.Core.World;
+using RageForge.Gta6.Model;
+using RageForge.Gta6.Ttpf;
+using RageForge.Gta6.World;
 
 namespace RageForge.Gui.Controls;
 

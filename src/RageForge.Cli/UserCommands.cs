@@ -3,14 +3,14 @@
 using System.Numerics;
 using System.Text;
 using RageForge.Core.Audio;
-using RageForge.Core.Carve;
+using RageForge.Gta6.Carve;
 using RageForge.Core.Imaging;
-using RageForge.Core.Index;
-using RageForge.Core.Model;
-using RageForge.Core.Peds;
-using RageForge.Core.Ttpf;
+using RageForge.Gta6.Index;
+using RageForge.Gta6.Model;
+using RageForge.Gta6.Peds;
+using RageForge.Gta6.Ttpf;
 using RageForge.Core.Video;
-using RageForge.Core.World;
+using RageForge.Gta6.World;
 
 static class UserCommands
 {

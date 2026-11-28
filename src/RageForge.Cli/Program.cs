@@ -1,11 +1,11 @@
 ﻿/* RAGEFORGE - CLI Entry Point */
 
-using RageForge.Core.Rpf9;
-using RageForge.Core.Ttpf;
+using RageForge.Gta6.Rpf9;
+using RageForge.Gta6.Ttpf;
 using RageForge.Core.Imaging;
-using RageForge.Core.Carve;
-using RageForge.Core.Index;
-using RageForge.Core.Model;
+using RageForge.Gta6.Carve;
+using RageForge.Gta6.Index;
+using RageForge.Gta6.Model;
 
 if (Gta5Commands.Run(args) is { } gta5Result)
     return gta5Result;
@@ -54,14 +54,14 @@ if (args is ["shaders", var sArchive, ..])
 {
     var sEntry = Rpf9Carver.ScanArchive(sArchive, null).FirstOrDefault(e => e.Kind == ResourceKind.Shader);
     if (sEntry is null) { Console.Error.WriteLine("No PS09 pipeline cache found."); return 1; }
-    var cache = RageForge.Core.Shaders.Ps09Cache.Parse(RageResource.ReadAll(sArchive, sEntry));
+    var cache = RageForge.Gta6.Shaders.Ps09Cache.Parse(RageResource.ReadAll(sArchive, sEntry));
     if (cache is null) { Console.Error.WriteLine("Invalid PS09 cache."); return 1; }
     if (args.Length >= 3 && int.TryParse(args[2], out var si) && si < cache.Shaders.Count)
     {
         var sh = cache.Shaders[si];
         Console.WriteLine(args is [_, _, _, "--hlsl"]
-            ? RageForge.Core.Shaders.Rdna2Disassembler.PseudoHlsl(sh, cache.Code(sh))
-            : RageForge.Core.Shaders.Rdna2Disassembler.Listing(sh, cache.Code(sh)));
+            ? RageForge.Gta6.Shaders.Rdna2Disassembler.PseudoHlsl(sh, cache.Code(sh))
+            : RageForge.Gta6.Shaders.Rdna2Disassembler.Listing(sh, cache.Code(sh)));
         return 0;
     }
     if (args is [_, _, "--coverage"])
@@ -70,7 +70,7 @@ if (args is ["shaders", var sArchive, ..])
         long total = 0;
         Parallel.ForEach(cache.Shaders, sh =>
         {
-            var insns = RageForge.Core.Shaders.Rdna2Disassembler.Decode(RageForge.Core.Shaders.Rdna2Disassembler.SkipPrologue(cache.Code(sh)));
+            var insns = RageForge.Gta6.Shaders.Rdna2Disassembler.Decode(RageForge.Gta6.Shaders.Rdna2Disassembler.SkipPrologue(cache.Code(sh)));
             Interlocked.Add(ref total, insns.Count);
             foreach (var i in insns.Where(i => i.Mnemonic.Contains("_op") || i.Mnemonic.Contains("_sop") || i.Mnemonic.Contains("_vop") || i.Mnemonic == ".word"))
                 unknown.AddOrUpdate($"{i.Encoding} {i.Mnemonic}", 1, (_, c) => c + 1);
