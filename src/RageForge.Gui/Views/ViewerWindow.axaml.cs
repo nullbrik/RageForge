@@ -5,6 +5,9 @@ using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using RageForge.Gui.ViewModels;
 
@@ -12,7 +15,12 @@ namespace RageForge.Gui.Views;
 
 public partial class ViewerWindow : Window
 {
+    private const double ZoomStep = 1.2;
+    private const double MinZoom = 0.1;
+    private const double MaxZoom = 32;
+
     private Point? _lastDrag;
+    private double _textureZoom = 1;
 
     public ViewerWindow()
     {
@@ -97,6 +105,23 @@ public partial class ViewerWindow : Window
         Viewport.SizeChanged += (_, e) =>
             Vm?.SetViewport((int)(e.NewSize.Width * RenderScaling), (int)(e.NewSize.Height * RenderScaling));
 
+        TextureScroll.AddHandler(PointerWheelChangedEvent, (_, e) =>
+        {
+            if (!e.KeyModifiers.HasFlag(KeyModifiers.Control)) return;
+            ZoomTexture(e.Delta.Y > 0 ? ZoomStep : 1 / ZoomStep, e.GetPosition(TextureScroll));
+            e.Handled = true;
+        }, RoutingStrategies.Tunnel);
+        TextureScroll.DoubleTapped += (_, e) => ZoomTexture(1 / _textureZoom, e.GetPosition(TextureScroll));
+        DataContextChanged += (_, _) =>
+        {
+            if (Vm is not { } vm) return;
+            vm.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(PreviewViewModel.SelectedDictTexture))
+                    SetTextureZoom(1);
+            };
+        };
+
         KeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape)
@@ -106,6 +131,27 @@ public partial class ViewerWindow : Window
     }
 
     private PreviewViewModel? Vm => DataContext as PreviewViewModel;
+
+    private void ZoomTexture(double factor, Point anchor)
+    {
+        var before = TextureScroll.Offset;
+        double old = _textureZoom;
+        SetTextureZoom(_textureZoom * factor);
+        double ratio = _textureZoom / old;
+        if (ratio == 1) return;
+        TextureScroll.UpdateLayout();
+        TextureScroll.Offset = new Vector((before.X + anchor.X) * ratio - anchor.X, (before.Y + anchor.Y) * ratio - anchor.Y);
+        if (Vm is { } vm)
+            vm.Status = $"Zoom {_textureZoom * 100:0}%";
+    }
+
+    private void SetTextureZoom(double zoom)
+    {
+        _textureZoom = Math.Clamp(zoom, MinZoom, MaxZoom);
+        TextureZoom.LayoutTransform = new ScaleTransform(_textureZoom, _textureZoom);
+        RenderOptions.SetBitmapInterpolationMode(TextureImage,
+            _textureZoom > 1 ? BitmapInterpolationMode.None : BitmapInterpolationMode.HighQuality);
+    }
 
     private async Task SaveAsync(string extension, string? name, Func<PreviewViewModel, byte[]?> encode)
     {
