@@ -50,6 +50,9 @@ public partial class MainWindow : Window
         WorldViewport.CameraMoved += (eye, height) => Avalonia.Threading.Dispatcher.UIThread.Post(() => Vm?.World.UpdateCamera(eye, height));
         WorldViewport.SceneLost += () => Avalonia.Threading.Dispatcher.UIThread.Post(() => Vm?.World.Reload());
         WorldViewport.StatsUpdated += text => Avalonia.Threading.Dispatcher.UIThread.Post(() => WorldStats.Text = text);
+        GameWorldViewport.SceneLost += () => Avalonia.Threading.Dispatcher.UIThread.Post(() => Vm?.GameWorld.Reload());
+        GameWorldViewport.StatsUpdated += text => Avalonia.Threading.Dispatcher.UIThread.Post(() => GameWorldStats.Text = text);
+        GameWorldList.DoubleTapped += (_, _) => Vm?.GameWorld.LoadSelectedCommand.Execute(null);
 
         List.DoubleTapped += (_, _) => Vm?.Open(List.SelectedItem as RowItem);
         List.KeyDown += OnListKeyDown;

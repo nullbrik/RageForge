@@ -33,6 +33,7 @@ public sealed class Gta5Mesh
 public sealed class Gta5Drawable
 {
     public required string Name { get; init; }
+    public uint Hash { get; init; }
     public required List<Gta5Mesh> Meshes { get; init; }
     public required List<Gta5Shader> Shaders { get; init; }
     public required List<Gta5Texture> Textures { get; init; }
@@ -99,7 +100,16 @@ public static class Gta5Drawables
             if (item == 0) continue;
             uint hash = hashes != 0 ? r.U32(hashes + (ulong)i * 4) : 0;
             string fallback = hashes != 0 ? $"0x{hash:x8}" : $"drawable_{i}";
-            drawables.Add(ReadDrawable(r, item, fallback, Gta5PedComponents.NameOf(hash)));
+            var drawable = ReadDrawable(r, item, fallback, Gta5PedComponents.NameOf(hash));
+            drawables.Add(new Gta5Drawable
+            {
+                Name = drawable.Name,
+                Hash = hash,
+                Meshes = drawable.Meshes,
+                Shaders = drawable.Shaders,
+                Textures = drawable.Textures,
+                Bones = drawable.Bones,
+            });
         }
         return drawables;
     }

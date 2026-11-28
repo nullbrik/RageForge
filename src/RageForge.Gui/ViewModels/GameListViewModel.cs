@@ -3,9 +3,14 @@
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
+using System.Numerics;
+using System.Threading;
+using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using RageForge.Gta6.World;
 using RageForge.Gui.Models;
+using RageForge.Gui.Sources;
 
 namespace RageForge.Gui.ViewModels;
 
@@ -14,20 +19,27 @@ public sealed partial class GameListViewModel : ViewModelBase
     private const int MaxShown = 5000;
 
     private readonly Func<IReadOnlyList<RowItem>> _items;
+    private readonly Func<RowItem, IProgress<string>, CancellationToken, Task<WorldScene>>? _load;
     private readonly string _pending;
     private readonly Action<string> _status;
     private IReadOnlyList<RowItem> _all = [];
+    private CancellationTokenSource? _loadCts;
+    private RowItem? _loadedRow;
 
-    public GameListViewModel(string placeholder, string pending, Func<IReadOnlyList<RowItem>> items, Action<string> status)
+    public GameListViewModel(string placeholder, string pending, Func<IReadOnlyList<RowItem>> items, Action<string> status,
+        Func<RowItem, IProgress<string>, CancellationToken, Task<WorldScene>>? load = null)
     {
         Placeholder = placeholder;
         _pending = pending;
         _items = items;
         _status = status;
+        _load = load;
         Filters = ["All"];
     }
 
     public string Placeholder { get; }
+
+    public bool CanLoad => _load is not null;
 
     public ObservableCollection<string> Filters { get; }
 
@@ -37,6 +49,14 @@ public sealed partial class GameListViewModel : ViewModelBase
     [ObservableProperty] private string _filter = "All";
     [ObservableProperty] private string _listInfo = string.Empty;
     [ObservableProperty] private string _info = string.Empty;
+    [ObservableProperty] private Scene? _scene;
+    [ObservableProperty] private Vector4 _focus;
+    [ObservableProperty] private bool _isLoading;
+    [ObservableProperty] private string _sceneInfo = string.Empty;
+
+    public bool HasScene => Scene is not null;
+
+    partial void OnSceneChanged(Scene? value) => OnPropertyChanged(nameof(HasScene));
 
     public void Activate()
     {
@@ -71,13 +91,58 @@ public sealed partial class GameListViewModel : ViewModelBase
     }
 
     [RelayCommand]
-    private void LoadSelected()
+    private async Task LoadSelectedAsync()
     {
         if (Selected is null)
         {
             _status("Select an item first.");
             return;
         }
-        _status(_pending);
+        if (_load is null)
+        {
+            _status(_pending);
+            return;
+        }
+        await LoadAsync(Selected);
+    }
+
+    [RelayCommand]
+    private void CancelLoad() => _loadCts?.Cancel();
+
+    public void Reload()
+    {
+        if (_loadedRow is { } row)
+            _ = LoadAsync(row);
+    }
+
+    private async Task LoadAsync(RowItem row)
+    {
+        _loadCts?.Cancel();
+        _loadCts?.Dispose();
+        var cts = _loadCts = new CancellationTokenSource();
+        IsLoading = true;
+        SceneInfo = $"Loading {row.Name}...";
+        try
+        {
+            var result = await _load!(row, new Progress<string>(s => { if (cts == _loadCts) SceneInfo = s; }), cts.Token);
+            if (cts != _loadCts) return;
+            Focus = result.Focus;
+            Scene = result.Scene;
+            SceneInfo = result.Info;
+            _loadedRow = row;
+            _status($"World: {result.Info}");
+        }
+        catch (OperationCanceledException)
+        {
+            if (cts == _loadCts) SceneInfo = "Loading cancelled.";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or System.IO.InvalidDataException or System.IO.IOException)
+        {
+            if (cts == _loadCts) SceneInfo = $"Loading failed: {ex.Message}";
+        }
+        finally
+        {
+            if (cts == _loadCts) IsLoading = false;
+        }
     }
 }

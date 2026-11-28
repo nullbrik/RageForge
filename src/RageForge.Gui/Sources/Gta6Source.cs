@@ -413,4 +413,7 @@ public sealed class Gta6Source : IGameSource
 
     public Task<RageForge.Gta5.Models.Gta5ExportResult> ExportModelAsync(RowItem row, string outDir, RageForge.Gta5.Models.Gta5ModelExport what, IProgress<string> progress, CancellationToken ct) =>
         throw new NotSupportedException("GTA VI is view-only.");
+
+    public Task<WorldScene> LoadWorldAsync(RowItem row, IProgress<string> progress, CancellationToken ct) =>
+        throw new NotSupportedException("GTA VI uses its own World view.");
 }

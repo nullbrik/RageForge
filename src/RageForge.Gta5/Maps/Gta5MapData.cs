@@ -35,6 +35,8 @@ public sealed record Gta5MapEntity
     public bool IsInterior { get; init; }
     public IReadOnlyList<uint> EntitySets { get; init; } = [];
 
+    public bool IsReflectionProxy => Flags is 135790592 or 135790593 or 672661504 or 536870912 or 35127296 or 39321602;
+
     public Quaternion Orientation => IsInterior ? Normalized(Rotation) : Inverted(Rotation);
 
     public Matrix4x4 Transform =>

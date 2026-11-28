@@ -46,9 +46,10 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
             s => Status = s);
         GameWorld = new GameListViewModel(
             "Search places (ymap name)",
-            "The 3D map is not available for this game yet. This list shows the map placements (ymap) found in the archives.",
+            "Double-click a map placement (ymap), or select it and press Load selected, to walk it in 3D.",
             () => Source.WorldItems,
-            s => Status = s);
+            s => Status = s,
+            Source.Kind == GameKind.Gta5 ? (row, progress, ct) => Source.LoadWorldAsync(row, progress, ct) : null);
         try
         {
             _isDark = File.Exists(ThemePath) && File.ReadAllText(ThemePath).Trim() == "dark";

@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Threading;
 using RageForge.Gta5;
+using RageForge.Gta5.Maps;
 using RageForge.Gta5.Writers;
 using RageForge.Gta5.Models;
 using RageForge.Gta5.Resources;
@@ -188,7 +189,10 @@ public sealed class Gta5Source : IGameSource
     }
 
     private static List<RowItem> WorldRows(List<Gta5File> files) =>
-        files.Where(f => f.Entry.Extension == ".ymap")
+        files.Where(f => f.Entry.Extension == ".ymap" && f.Entry.IsResource)
+            .GroupBy(f => f.Entry.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.OrderByDescending(Gta5World.Priority).ThenByDescending(f => f.Path, StringComparer.OrdinalIgnoreCase).First())
+            .OrderBy(f => f.Entry.Name, StringComparer.OrdinalIgnoreCase)
             .Select(f => new RowItem
             {
                 Name = Path.GetFileNameWithoutExtension(f.Entry.Name),
@@ -451,7 +455,10 @@ public sealed class Gta5Source : IGameSource
             }
         }
         if (lastArchive is not null)
+        {
             _dictionaries = await Task.Run(() => Gta5ModelResolver.IndexDictionaries(fs.Files.Where(f => !f.Entry.IsArchive)));
+            _world = null;
+        }
         _openedRoot.Count = _openedRoot.Children.Count + opened.Files.Count;
         _openedRoot.IsExpanded = true;
         if (!_roots.Contains(_openedRoot))
@@ -464,6 +471,28 @@ public sealed class Gta5Source : IGameSource
         }
         Host.Navigate(lastArchive ?? _openedRoot);
         return null;
+    }
+
+    private Task<Gta5World>? _world;
+
+    public async Task<WorldScene> LoadWorldAsync(RowItem row, IProgress<string> progress, CancellationToken ct)
+    {
+        if (row.Payload is not Gta5File { Entry.Extension: ".ymap" } file)
+            throw new InvalidOperationException("Select a map placement (ymap) first.");
+        if (_fs is not { } fs || Resolver() is not { } resolver)
+            throw new InvalidOperationException("The GTA V archives are not loaded yet.");
+        var build = _world ??= Task.Run(() => Gta5World.Build(fs.Files.ToList(), progress));
+        Gta5World world;
+        try
+        {
+            world = await build.WaitAsync(ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            if (_world == build) _world = null;
+            throw;
+        }
+        return await Task.Run(() => new Gta5WorldLoader(world, resolver).Load(file, progress, ct), ct);
     }
 
     private Gta5ModelResolver? Resolver() =>

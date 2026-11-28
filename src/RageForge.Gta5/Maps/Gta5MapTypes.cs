@@ -40,6 +40,13 @@ public sealed record Gta5Archetype
     public uint AssetName { get; init; }
     public IReadOnlyList<Gta5MapEntity> Entities { get; init; } = [];
     public IReadOnlyList<Gta5EntitySet> EntitySets { get; init; } = [];
+    public uint TimeFlags { get; init; }
+
+    public bool IsShadowProxy => (Flags & ShadowProxyFlag) != 0;
+
+    public bool IsActiveAt(int hour) => Kind != Gta5ArchetypeKind.Time || ((TimeFlags >> (((hour % 24) + 24) % 24)) & 1) != 0;
+
+    private const uint ShadowProxyFlag = 2048;
 }
 
 public sealed record Gta5MapTypes
@@ -50,6 +57,7 @@ public sealed record Gta5MapTypes
     public const uint InteriorArchetypeType = 273704021;
     public const uint EntitySetType = 3601308153;
     public const int BaseSize = 144;
+    public const int TimeSize = 160;
     public const int LegacySize = 128;
 
     public required uint Name { get; init; }
@@ -77,7 +85,10 @@ public sealed record Gta5MapTypes
             else if (type == BaseArchetypeType)
                 archetypes.Add(ReadBase(meta.Span(at, BaseSize)));
             else if (type == TimeArchetypeType)
-                archetypes.Add(ReadBase(meta.Span(at, BaseSize)) with { Kind = Gta5ArchetypeKind.Time });
+            {
+                var a = meta.Span(at, TimeSize);
+                archetypes.Add(ReadBase(a) with { Kind = Gta5ArchetypeKind.Time, TimeFlags = U32(a, 0x90) });
+            }
             else if (type == InteriorArchetypeType)
                 archetypes.Add(ReadInterior(meta, at));
         }

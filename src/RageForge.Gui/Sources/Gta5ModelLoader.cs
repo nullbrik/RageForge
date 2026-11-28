@@ -73,7 +73,7 @@ public sealed class Gta5ModelLoader
         return decoded;
     }
 
-    private static DecodedMesh Convert(Gta5Mesh m, Gta5Shader? shader, DecodedTexture? texture, DecodedTexture? normal)
+    internal static DecodedMesh Convert(Gta5Mesh m, Gta5Shader? shader, DecodedTexture? texture, DecodedTexture? normal)
     {
         var pass = shader?.Bucket switch
         {
