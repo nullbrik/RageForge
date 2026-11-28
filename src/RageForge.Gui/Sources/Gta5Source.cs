@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -479,20 +480,38 @@ public sealed class Gta5Source : IGameSource
     {
         if (row.Payload is not Gta5File { Entry.Extension: ".ymap" } file)
             throw new InvalidOperationException("Select a map placement (ymap) first.");
-        if (_fs is not { } fs || Resolver() is not { } resolver)
+        var world = await WorldAsync(progress, ct);
+        return await Task.Run(() => new Gta5WorldLoader(world).Load(file, progress, ct), ct);
+    }
+
+    public async Task<Gta5World> WorldAsync(IProgress<string> progress, CancellationToken ct)
+    {
+        if (_fs is not { } fs)
             throw new InvalidOperationException("The GTA V archives are not loaded yet.");
         var build = _world ??= Task.Run(() => Gta5World.Build(fs.Files.ToList(), progress));
-        Gta5World world;
         try
         {
-            world = await build.WaitAsync(ct);
+            return await build.WaitAsync(ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             if (_world == build) _world = null;
             throw;
         }
-        return await Task.Run(() => new Gta5WorldLoader(world, resolver).Load(file, progress, ct), ct);
+    }
+
+    public static Vector3? CenterOf(RowItem row)
+    {
+        if (row.Payload is not Gta5File { Entry.Extension: ".ymap" } file) return null;
+        try
+        {
+            var map = Gta5MapData.Read(file.ReadResource());
+            return map.Entities.Count == 0 ? null : (map.EntitiesMin + map.EntitiesMax) * 0.5f;
+        }
+        catch (Exception ex) when (ex is NotSupportedException or InvalidDataException or IOException or ArgumentException or IndexOutOfRangeException)
+        {
+            return null;
+        }
     }
 
     private Gta5ModelResolver? Resolver() =>

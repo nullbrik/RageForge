@@ -15,6 +15,11 @@ public enum Gta5RenderBucket : byte
 
 public sealed record Gta5Shader(uint NameHash, Gta5RenderBucket Bucket, string? Diffuse, string? Normal, float OrderNumber = 0)
 {
+    public IReadOnlyList<string?> Layers { get; init; } = [];
+    public string? Lookup { get; init; }
+
+    public bool IsTerrain => Layers.Any(l => l is not null);
+
     public static readonly uint PedHairSpiked = Joaat.Hash("ped_hair_spiked");
 
     public bool IsHiddenHairLayer => NameHash == PedHairSpiked && OrderNumber > 0;
@@ -25,7 +30,9 @@ public sealed class Gta5Mesh
     public required Vector3[] Positions { get; init; }
     public Vector3[]? Normals { get; init; }
     public Vector2[]? Uv { get; init; }
+    public Vector2[]? Uv1 { get; init; }
     public byte[]? Colors { get; init; }
+    public byte[]? Colors1 { get; init; }
     public required uint[] Indices { get; init; }
     public int Shader { get; init; }
 }
@@ -52,6 +59,11 @@ public static class Gta5Drawables
     private static readonly uint DiffuseSampler = Joaat.Hash("diffusesampler");
     private static readonly uint BumpSampler = Joaat.Hash("bumpsampler");
     private static readonly uint OrderNumber = Joaat.Hash("ordernumber");
+    private static readonly uint LookupSampler = Joaat.Hash("lookupsampler");
+    private static readonly uint[] LayerSamplers =
+    [
+        Joaat.Hash("texturesampler_layer0"), Joaat.Hash("texturesampler_layer1"), Joaat.Hash("texturesampler_layer2"), Joaat.Hash("texturesampler_layer3"),
+    ];
     private static readonly uint[] DiffuseFallbacks =
     [
         Joaat.Hash("diffusesampler2"), Joaat.Hash("texturesamp"), Joaat.Hash("platebgsampler"), Joaat.Hash("diffusesamplerextra"),
@@ -162,7 +174,8 @@ public static class Gta5Drawables
         for (int i = 0; i < count; i++)
             hashes += (ulong)r.U8(parameters + (ulong)i * 16) * 16;
 
-        string? diffuse = null, normal = null, fallback = null;
+        string? diffuse = null, normal = null, fallback = null, lookup = null;
+        var layers = new string?[LayerSamplers.Length];
         float order = 0;
         for (int i = 0; i < count; i++)
         {
@@ -178,9 +191,15 @@ public static class Gta5Drawables
             uint hash = r.U32(hashes + (ulong)i * 4);
             if (hash == DiffuseSampler) diffuse = textureName;
             else if (hash == BumpSampler) normal = textureName;
+            else if (hash == LookupSampler) lookup = textureName;
+            else if (Array.IndexOf(LayerSamplers, hash) is var layer and >= 0) layers[layer] = textureName;
             else if (fallback is null && DiffuseFallbacks.Contains(hash)) fallback = textureName;
         }
-        return new Gta5Shader(name, bucket, diffuse ?? fallback, normal, order);
+        return new Gta5Shader(name, bucket, diffuse ?? fallback, normal, order)
+        {
+            Layers = layers.Any(l => l is not null) ? layers : [],
+            Lookup = lookup,
+        };
     }
 
     private static Matrix4x4[] ReadBones(Rsc7Resource r, ulong skeleton)
@@ -268,38 +287,11 @@ public static class Gta5Drawables
             }
         }
 
-        Vector2[]? uv = null;
-        if (layout.Has(Gta5VertexSemantic.TexCoord0))
-        {
-            int uo = layout.Offset(Gta5VertexSemantic.TexCoord0);
-            var type = layout.Type(Gta5VertexSemantic.TexCoord0);
-            if (type is Gta5VertexType.Float2 or Gta5VertexType.Half2)
-            {
-                uv = new Vector2[vertexCount];
-                for (int i = 0; i < vertexCount; i++)
-                {
-                    int o = i * stride + uo;
-                    uv[i] = type == Gta5VertexType.Float2
-                        ? new Vector2(BitConverter.ToSingle(vertices[o..]), BitConverter.ToSingle(vertices[(o + 4)..]))
-                        : new Vector2((float)BitConverter.ToHalf(vertices[o..]), (float)BitConverter.ToHalf(vertices[(o + 2)..]));
-                }
-            }
-        }
-
-        byte[]? colors = null;
-        if (layout.Has(Gta5VertexSemantic.Colour0) && layout.Type(Gta5VertexSemantic.Colour0) == Gta5VertexType.Colour)
-        {
-            colors = new byte[vertexCount * 4];
-            int co = layout.Offset(Gta5VertexSemantic.Colour0);
-            for (int i = 0; i < vertexCount; i++)
-            {
-                int o = i * stride + co;
-                colors[i * 4] = vertices[o + 2];
-                colors[i * 4 + 1] = vertices[o + 1];
-                colors[i * 4 + 2] = vertices[o];
-                colors[i * 4 + 3] = vertices[o + 3];
-            }
-        }
+        var uv = ReadUv(layout, Gta5VertexSemantic.TexCoord0, vertices, stride, vertexCount);
+        var colors = ReadColours(layout, Gta5VertexSemantic.Colour0, vertices, stride, vertexCount);
+        bool terrain = layout.Has(Gta5VertexSemantic.Colour1);
+        var uv1 = terrain ? ReadUv(layout, Gta5VertexSemantic.TexCoord1, vertices, stride, vertexCount) : null;
+        var colors1 = terrain ? ReadColours(layout, Gta5VertexSemantic.Colour1, vertices, stride, vertexCount) : null;
 
         int indexCount = (int)r.U32(ib + 0x08);
         var indexData = r.Span(r.U64(ib + 0x10), indexCount * 2);
@@ -314,7 +306,40 @@ public static class Gta5Drawables
             indices[i] = index;
         }
 
-        return new Gta5Mesh { Positions = positions, Normals = normals, Uv = uv, Colors = colors, Indices = indices, Shader = shader };
+        return new Gta5Mesh { Positions = positions, Normals = normals, Uv = uv, Uv1 = uv1, Colors = colors, Colors1 = colors1, Indices = indices, Shader = shader };
+    }
+
+    private static Vector2[]? ReadUv(Gta5VertexLayout layout, Gta5VertexSemantic semantic, ReadOnlySpan<byte> vertices, int stride, int vertexCount)
+    {
+        if (!layout.Has(semantic)) return null;
+        int uo = layout.Offset(semantic);
+        var type = layout.Type(semantic);
+        if (type is not (Gta5VertexType.Float2 or Gta5VertexType.Half2)) return null;
+        var uv = new Vector2[vertexCount];
+        for (int i = 0; i < vertexCount; i++)
+        {
+            int o = i * stride + uo;
+            uv[i] = type == Gta5VertexType.Float2
+                ? new Vector2(BitConverter.ToSingle(vertices[o..]), BitConverter.ToSingle(vertices[(o + 4)..]))
+                : new Vector2((float)BitConverter.ToHalf(vertices[o..]), (float)BitConverter.ToHalf(vertices[(o + 2)..]));
+        }
+        return uv;
+    }
+
+    private static byte[]? ReadColours(Gta5VertexLayout layout, Gta5VertexSemantic semantic, ReadOnlySpan<byte> vertices, int stride, int vertexCount)
+    {
+        if (!layout.Has(semantic) || layout.Type(semantic) != Gta5VertexType.Colour) return null;
+        var colors = new byte[vertexCount * 4];
+        int co = layout.Offset(semantic);
+        for (int i = 0; i < vertexCount; i++)
+        {
+            int o = i * stride + co;
+            colors[i * 4] = vertices[o + 2];
+            colors[i * 4 + 1] = vertices[o + 1];
+            colors[i * 4 + 2] = vertices[o];
+            colors[i * 4 + 3] = vertices[o + 3];
+        }
+        return colors;
     }
 
     private static Vector3 Vec3(ReadOnlySpan<byte> b, int o) =>

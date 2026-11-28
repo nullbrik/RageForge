@@ -53,6 +53,8 @@ public partial class MainWindow : Window
         GameWorldViewport.SceneLost += () => Avalonia.Threading.Dispatcher.UIThread.Post(() => Vm?.GameWorld.Reload());
         GameWorldViewport.StatsUpdated += text => Avalonia.Threading.Dispatcher.UIThread.Post(() => GameWorldStats.Text = text);
         GameWorldList.DoubleTapped += (_, _) => Vm?.GameWorld.LoadSelectedCommand.Execute(null);
+        GameWorldViewport.CameraMoved += (eye, height) => Avalonia.Threading.Dispatcher.UIThread.Post(() => Vm?.GameWorld.UpdateCamera(eye, height));
+        GameWorldViewport.UploadsDrained += () => Avalonia.Threading.Dispatcher.UIThread.Post(() => Vm?.GameWorld.ResumeStreaming());
 
         List.DoubleTapped += (_, _) => Vm?.Open(List.SelectedItem as RowItem);
         List.KeyDown += OnListKeyDown;
@@ -80,6 +82,11 @@ public partial class MainWindow : Window
             WorldViewport.TextureSource = vm.World.TextureMips;
             WorldViewport.UploadsDrained += () => Avalonia.Threading.Dispatcher.UIThread.Post(vm.World.ResumeStreaming);
             vm.World.StreamStarted += (target, radius, camera) => WorldViewport.BeginStreaming(target, radius, camera);
+            vm.GameWorld.ChunkReady += (chunk, scene) => GameWorldViewport.AddChunk(chunk, scene, chunk.Level);
+            vm.GameWorld.ChunkDropped += chunk => GameWorldViewport.RemoveChunk(chunk);
+            vm.GameWorld.UploadBacklog = () => GameWorldViewport.UploadBacklog;
+            vm.GameWorld.NativeFormats = GameWorldViewport.IsNative;
+            vm.GameWorld.StreamStarted += (target, radius, camera) => GameWorldViewport.BeginStreaming(target, radius, camera);
         };
         Closed += (_, _) => Vm?.Dispose();
     }

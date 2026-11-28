@@ -64,7 +64,34 @@ public sealed class Gta5Texture
         return data;
     }
 
-    public bool CanReplace => Gta5TextureEncoder.CanEncode(Format) && Depth <= 1;
+    public int LevelFor(uint maxDim)
+    {
+        int level = 0;
+        if (maxDim > 0)
+            while (level + 1 < Levels && Math.Max(Width >> level, Height >> level) > maxDim)
+                level++;
+        return level;
+    }
+
+    public byte[][] ReadLevels(int first)
+    {
+        first = Math.Clamp(first, 0, (int)Levels - 1);
+        ulong at = DataPointer;
+        for (int i = 0; i < first; i++)
+            at += (ulong)LevelSize(i);
+        uint largest = Math.Max(Math.Max(Width >> first, Height >> first), 1);
+        int complete = 1 + (int)Math.Log2(largest);
+        var levels = new byte[Math.Min((int)Levels - first, complete)][];
+        for (int i = 0; i < levels.Length; i++)
+        {
+            long size = LevelSize(first + i);
+            levels[i] = _resource.Span(at, (int)size).ToArray();
+            at += (ulong)size;
+        }
+        return levels;
+    }
+
+    public bool CanReplace =>Gta5TextureEncoder.CanEncode(Format) && Depth <= 1;
 
     public void Replace(byte[] rgba)
     {
@@ -84,10 +111,7 @@ public sealed class Gta5Texture
     {
         if (!Decodable)
             throw new NotSupportedException($"{Name}: format {FormatName} not supported.");
-        int level = 0;
-        if (maxDim > 0)
-            while (level + 1 < Levels && Math.Max(Width >> level, Height >> level) > maxDim)
-                level++;
+        int level = LevelFor(maxDim);
         long skip = 0;
         for (int i = 0; i < level; i++)
             skip += LevelSize(i);

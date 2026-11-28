@@ -194,12 +194,15 @@
         <Grid ColumnDefinitions="300,Auto,*" DataContext="{Binding GameWorld}" x:DataType="vm:GameListViewModel">
             <DockPanel Grid.Column="0" Background="{DynamicResource RfSurface}">
                 <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="8">
+                    <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Classes="accent" IsVisible="{Binding CanStream}"
+                            Command="{Binding StreamMapCommand}" Content="Load whole map"
+                            ToolTip.Tip="Fly over the whole map from the selected ymap (or downtown); detail loads as you get closer" />
                     <TextBox Text="{Binding Search}" PlaceholderText="{Binding Placeholder}" />
                     <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding Filters}" SelectedItem="{Binding Filter}" />
                     <Grid ColumnDefinitions="*,6,Auto">
-                        <Button Grid.Column="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Classes="accent"
-                                Command="{Binding LoadSelectedCommand}" Content="Load selected" ToolTip.Tip="Show the selected map placement in 3D" />
-                        <Button Grid.Column="2" Command="{Binding CancelLoadCommand}" Content="Cancel" IsEnabled="{Binding IsLoading}" />
+                        <Button Grid.Column="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                Command="{Binding LoadSelectedCommand}" Content="Load selected" ToolTip.Tip="Show only the selected map placement in 3D" />
+                        <Button Grid.Column="2" Command="{Binding CancelLoadCommand}" Content="Stop" ToolTip.Tip="Cancel loading or stop map streaming" />
                     </Grid>
                 </StackPanel>
                 <TextBlock DockPanel.Dock="Bottom" Text="{Binding ListInfo}" Foreground="{DynamicResource RfSubtle}" Margin="8,4" />
@@ -218,7 +221,7 @@
             </DockPanel>
             <GridSplitter Grid.Column="1" Width="1" Background="{DynamicResource RfBorder}" ResizeDirection="Columns" />
             <Panel Grid.Column="2" Background="{DynamicResource RfViewport}">
-                <c:ModelViewport Name="GameWorldViewport" Scene="{Binding Scene}" SceneFocus="{Binding Focus}" ShowWater="False"
+                <c:ModelViewport Name="GameWorldViewport" Scene="{Binding Scene}" SceneFocus="{Binding Focus}" ShowWater="{Binding IsStreaming}" Exposure="0.5"
                                  IsVisible="{Binding HasScene}" />
                 <TextBlock Text="{Binding Info}" Foreground="#C0FFFFFF" TextWrapping="Wrap" TextAlignment="Center" IsVisible="{Binding !HasScene}"
                            HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="520" />

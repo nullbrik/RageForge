@@ -1,0 +1,199 @@
+/* RAGEFORGE - GTA V Map Index */
+
+using System.Collections.Concurrent;
+using System.Numerics;
+using RageForge.Core.Hashing;
+using RageForge.Gta5.Resources;
+
+namespace RageForge.Gta5.Maps;
+
+public readonly record struct Gta5MapCell(int Level, int X, int Y);
+
+public sealed class Gta5MapIndex
+{
+    public const int MaxLevel = 4;
+    public const float CellSize = 200f;
+    private const int CacheSize = 768;
+
+    private readonly Map[] _maps;
+    private readonly Dictionary<Gta5MapCell, int[]> _cells;
+    private readonly ConcurrentDictionary<int, Gta5MapData?> _cache = new();
+
+    private sealed class Map(Gta5File file, Gta5MapData data)
+    {
+        public Gta5File File { get; } = file;
+        public uint Name { get; } = Joaat.Hash(Path.GetFileNameWithoutExtension(file.Entry.Name).ToLowerInvariant());
+        public uint Parent { get; } = data.Parent;
+        public int Count { get; } = data.Entities.Count;
+        public byte[] Levels { get; } = [.. data.Entities.Select(e => (byte)LevelOf(e.LodLevel))];
+        public int[] Parents { get; } = [.. data.Entities.Select(e => e.ParentIndex)];
+        public bool[] InParent { get; } = [.. data.Entities.Select(e => e.IsLodInParentMap)];
+        public int[] X { get; } = new int[data.Entities.Count];
+        public int[] Y { get; } = new int[data.Entities.Count];
+    }
+
+    private Gta5MapIndex(Map[] maps, Dictionary<Gta5MapCell, int[]> cells, int unreadable, int linked, int orphans, int broken)
+    {
+        _maps = maps;
+        _cells = cells;
+        UnreadableMaps = unreadable;
+        LinkedEntities = linked;
+        OrphanEntities = orphans;
+        BrokenLinks = broken;
+    }
+
+    public int MapCount => _maps.Length;
+    public int EntityCount => _maps.Sum(m => m.Count);
+    public int UnreadableMaps { get; }
+    public int LinkedEntities { get; }
+    public int OrphanEntities { get; }
+    public int BrokenLinks { get; }
+    public IReadOnlyCollection<Gta5MapCell> Cells => _cells.Keys;
+
+    public static float SizeOf(int level) => CellSize * (1 << level);
+
+    public static int LevelOf(Gta5LodLevel level) => level switch
+    {
+        Gta5LodLevel.Lod => 1,
+        Gta5LodLevel.Slod1 => 2,
+        Gta5LodLevel.Slod2 => 3,
+        Gta5LodLevel.Slod3 or Gta5LodLevel.Slod4 => 4,
+        _ => 0,
+    };
+
+    public static Gta5MapIndex Build(IEnumerable<Gta5File> maps, IProgress<string>? progress = null, CancellationToken ct = default)
+    {
+        var files = maps.ToList();
+        var read = new Map?[files.Count];
+        int done = 0, unreadable = 0;
+        var options = new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = Math.Max(2, Environment.ProcessorCount / 2) };
+        Parallel.For(0, files.Count, options, i =>
+        {
+            try
+            {
+                var data = Gta5MapData.Read(files[i].ReadResource());
+                var map = new Map(files[i], data);
+                for (int e = 0; e < map.Count; e++)
+                {
+                    float size = SizeOf(map.Levels[e]);
+                    map.X[e] = (int)MathF.Floor(data.Entities[e].Position.X / size);
+                    map.Y[e] = (int)MathF.Floor(data.Entities[e].Position.Y / size);
+                }
+                read[i] = map;
+            }
+            catch (Exception ex) when (ex is NotSupportedException or InvalidDataException or IOException or ArgumentException or IndexOutOfRangeException)
+            {
+                Interlocked.Increment(ref unreadable);
+            }
+            int d = Interlocked.Increment(ref done);
+            if (d % 500 == 0)
+                progress?.Report($"Indexing map placements {d:N0}/{files.Count:N0}...");
+        });
+        var list = read.OfType<Map>().ToArray();
+        var parentOf = new Dictionary<uint, Map>();
+        foreach (var m in list)
+            parentOf.TryAdd(m.Name, m);
+        return Link(list, parentOf, unreadable, progress);
+    }
+
+    private static Gta5MapIndex Link(Map[] maps, Dictionary<uint, Map> byName, int unreadable, IProgress<string>? progress)
+    {
+        progress?.Report("Linking map levels of detail...");
+        int Depth(Map m)
+        {
+            int depth = 0;
+            var seen = new HashSet<uint>();
+            for (var p = m; p.Parent != 0 && seen.Add(p.Name) && byName.TryGetValue(p.Parent, out var parent); p = parent)
+                depth++;
+            return depth;
+        }
+
+        int linked = 0, orphans = 0, broken = 0;
+        foreach (var map in maps.OrderBy(Depth))
+        {
+            var parent = map.Parent != 0 ? byName.GetValueOrDefault(map.Parent) : null;
+            if (parent == map) parent = null;
+            foreach (int e in Enumerable.Range(0, map.Count).OrderByDescending(e => map.Levels[e]))
+            {
+                if (map.Parents[e] < 0)
+                {
+                    orphans++;
+                    continue;
+                }
+                if (!TryParent(map, parent, e, out Map? owner, out int at))
+                {
+                    broken++;
+                    continue;
+                }
+                int shift = owner.Levels[at] - map.Levels[e];
+                map.X[e] = Math.Clamp(map.X[e], owner.X[at] << shift, ((owner.X[at] + 1) << shift) - 1);
+                map.Y[e] = Math.Clamp(map.Y[e], owner.Y[at] << shift, ((owner.Y[at] + 1) << shift) - 1);
+                linked++;
+            }
+        }
+
+        var cells = new Dictionary<Gta5MapCell, HashSet<int>>();
+        for (int i = 0; i < maps.Length; i++)
+            for (int e = 0; e < maps[i].Count; e++)
+            {
+                var cell = new Gta5MapCell(maps[i].Levels[e], maps[i].X[e], maps[i].Y[e]);
+                if (!cells.TryGetValue(cell, out var set))
+                    cells[cell] = set = [];
+                set.Add(i);
+            }
+        return new Gta5MapIndex(maps, cells.ToDictionary(kv => kv.Key, kv => kv.Value.Order().ToArray()), unreadable, linked, orphans, broken);
+    }
+
+    private static bool TryParent(Map map, Map? parent, int e, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Map? owner, out int at)
+    {
+        at = map.Parents[e];
+        owner = map.InParent[e] ? parent : map;
+        return owner is not null && at < owner.Count && owner.Levels[at] > map.Levels[e];
+    }
+
+    public IEnumerable<Gta5MapCell> CellsWithin(int level, Vector2 p, float radius)
+    {
+        float size = SizeOf(level);
+        int x0 = (int)MathF.Floor((p.X - radius) / size), x1 = (int)MathF.Floor((p.X + radius) / size);
+        int y0 = (int)MathF.Floor((p.Y - radius) / size), y1 = (int)MathF.Floor((p.Y + radius) / size);
+        for (int x = x0; x <= x1; x++)
+            for (int y = y0; y <= y1; y++)
+            {
+                var cell = new Gta5MapCell(level, x, y);
+                if (_cells.ContainsKey(cell)) yield return cell;
+            }
+    }
+
+    public List<Gta5MapEntity> Entities(Gta5MapCell cell, CancellationToken ct = default)
+    {
+        var list = new List<Gta5MapEntity>();
+        if (!_cells.TryGetValue(cell, out var maps)) return list;
+        foreach (int i in maps)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (Data(i) is not { } data) continue;
+            var map = _maps[i];
+            for (int e = 0; e < map.Count && e < data.Entities.Count; e++)
+                if (map.Levels[e] == cell.Level && map.X[e] == cell.X && map.Y[e] == cell.Y)
+                    list.Add(data.Entities[e]);
+        }
+        return list;
+    }
+
+    private Gta5MapData? Data(int i)
+    {
+        if (_cache.TryGetValue(i, out var cached)) return cached;
+        Gta5MapData? data;
+        try
+        {
+            data = Gta5MapData.Read(_maps[i].File.ReadResource());
+        }
+        catch (Exception ex) when (ex is NotSupportedException or InvalidDataException or IOException or ArgumentException or IndexOutOfRangeException)
+        {
+            data = null;
+        }
+        if (_cache.Count >= CacheSize) _cache.Clear();
+        _cache[i] = data;
+        return data;
+    }
+}

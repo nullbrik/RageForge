@@ -15,13 +15,16 @@ public sealed class Gta5World
     private readonly Dictionary<uint, Gta5Archetype> _archetypes;
     private readonly Dictionary<uint, uint> _textureParents;
 
-    private Gta5World(Dictionary<string, Dictionary<uint, Gta5File>> files, Dictionary<uint, Gta5Archetype> archetypes, Dictionary<uint, uint> textureParents, int unreadable)
+    private Gta5World(Dictionary<string, Dictionary<uint, Gta5File>> files, Dictionary<uint, Gta5Archetype> archetypes, Dictionary<uint, uint> textureParents, int unreadable, Gta5MapIndex index)
     {
         _files = files;
         _archetypes = archetypes;
         _textureParents = textureParents;
         UnreadableFiles = unreadable;
+        Index = index;
     }
+
+    public Gta5MapIndex Index { get; }
 
     public int ArchetypeCount => _archetypes.Count;
     public int TextureParentCount => _textureParents.Count;
@@ -29,7 +32,8 @@ public sealed class Gta5World
 
     public static Gta5World Build(IEnumerable<Gta5File> files, IProgress<string>? progress = null, CancellationToken ct = default)
     {
-        var ordered = files.Where(f => !f.Entry.IsArchive).OrderBy(Priority).ToList();
+        var all = files as IReadOnlyCollection<Gta5File> ?? files.ToList();
+        var ordered = all.Where(f => !f.Entry.IsArchive).OrderBy(Priority).ToList();
         var index = Indexed.ToDictionary(e => e, _ => new Dictionary<uint, Gta5File>(), StringComparer.OrdinalIgnoreCase);
         foreach (var f in ordered)
             if (f.Entry.IsResource && index.TryGetValue(f.Entry.Extension, out var byHash))
@@ -65,7 +69,8 @@ public sealed class Gta5World
                 unreadable++;
             }
         }
-        return new Gta5World(index, archetypes, parents, unreadable);
+        var maps = Gta5MapIndex.Build(Gta5MapSelection.Active(all, progress), progress, ct);
+        return new Gta5World(index, archetypes, parents, unreadable, maps);
     }
 
     public static int Priority(Gta5File f) =>

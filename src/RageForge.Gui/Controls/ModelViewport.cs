@@ -31,6 +31,9 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     public static readonly StyledProperty<bool> ShowWaterProperty =
         AvaloniaProperty.Register<ModelViewport, bool>(nameof(ShowWater), true);
 
+    public static readonly StyledProperty<double> ExposureProperty =
+        AvaloniaProperty.Register<ModelViewport, double>(nameof(Exposure), 1.0);
+
     private const int GL_ARRAY_BUFFER = 0x8892;
     private const int GL_ELEMENT_ARRAY_BUFFER = 0x8893;
     private const int GL_STATIC_DRAW = 0x88E4;
@@ -298,6 +301,12 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         set => SetValue(ShowWaterProperty, value);
     }
 
+    public double Exposure
+    {
+        get => GetValue(ExposureProperty);
+        set => SetValue(ExposureProperty, value);
+    }
+
     public bool IsReady { get; private set; }
 
     public Func<ulong, uint, MipChain?>? TextureSource { get; set; }
@@ -325,7 +334,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             FitCamera();
             RequestNextFrameRendering();
         }
-        else if (change.Property == TimeOfDayProperty || change.Property == ShowWaterProperty)
+        else if (change.Property == TimeOfDayProperty || change.Property == ShowWaterProperty || change.Property == ExposureProperty)
         {
             RequestNextFrameRendering();
         }
@@ -439,7 +448,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         out vec2 vUv;
         out vec2 vUv1;
         out float vAlpha;
-        out vec3 vTint;
+        out vec4 vTint;
         void main() {
             vec4 local = vec4(aPos, 1.0);
             vec3 n = aNormal.xyz;
@@ -453,7 +462,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             vUv = aUv;
             vUv1 = aUv1;
             vAlpha = aNormal.w;
-            vTint = aTint.rgb;
+            vTint = aTint;
             gl_Position = uMvp * local;
         }
         """;
@@ -477,7 +486,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         in vec2 vUv;
         in vec2 vUv1;
         in float vAlpha;
-        in vec3 vTint;
+        in vec4 vTint;
         uniform sampler2D uTex;
         uniform sampler2D uNormalTex;
         uniform sampler2D uMask;
@@ -520,7 +529,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         void main() {
             vec4 base = uHasTex == 1 ? texture(uTex, vUv) : vec4(0.62, 0.64, 0.68, 1.0);
             if (uLayers > 0) {
-                vec4 w = texture(uMask, vUv);
+                vec4 w = mix(vTint, texture(uMask, vUv), vTint.a);
                 vec3 l0 = texture(uLayer0, vUv1).rgb;
                 vec3 l1 = uLayers > 1 ? texture(uLayer1, vUv1).rgb : l0;
                 vec3 l2 = uLayers > 2 ? texture(uLayer2, vUv1).rgb : l0;
@@ -529,7 +538,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                 vec3 far = mix(l2, l3, w.b);
                 base = vec4(mix(near, far, w.g), 1.0);
             }
-            base.rgb *= vTint;
+            if (uLayers == 0) base.rgb *= vTint.rgb;
             if (uCutout == 1 && base.a < 0.5) discard;
             if (uBlend == 1) base.a *= vAlpha;
             if (uBlend == 1 && base.a < 0.02) discard;
@@ -1498,11 +1507,12 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         _uniform4f?.Invoke(_uEye, eye.X, eye.Y, eye.Z, 1);
         if (world)
         {
+            float exposure = (float)Exposure;
             SetVec(_uLight, atmosphere.Light, 0);
-            SetVec(_uLightColor, atmosphere.LightColor, 0);
+            SetVec(_uLightColor, atmosphere.LightColor * exposure, 0);
             SetVec(_uFill, Vector3.UnitY, 0);
-            SetVec(_uSkyAmbient, atmosphere.SkyAmbient, 0);
-            SetVec(_uGroundAmbient, atmosphere.GroundAmbient, 0);
+            SetVec(_uSkyAmbient, atmosphere.SkyAmbient * exposure, 0);
+            SetVec(_uGroundAmbient, atmosphere.GroundAmbient * exposure, 0);
             SetVec(_uFog, atmosphere.Horizon, FogDensity(atmosphere));
         }
         else

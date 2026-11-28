@@ -49,7 +49,9 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
             "Double-click a map placement (ymap), or select it and press Load selected, to walk it in 3D.",
             () => Source.WorldItems,
             s => Status = s,
-            Source.Kind == GameKind.Gta5 ? (row, progress, ct) => Source.LoadWorldAsync(row, progress, ct) : null);
+            Source.Kind == GameKind.Gta5 ? (row, progress, ct) => Source.LoadWorldAsync(row, progress, ct) : null,
+            Source is Gta5Source gta5 ? async (progress, ct) => new Gta5MapStreamer(await gta5.WorldAsync(progress, ct)) : null,
+            Gta5Source.CenterOf);
         try
         {
             _isDark = File.Exists(ThemePath) && File.ReadAllText(ThemePath).Trim() == "dark";

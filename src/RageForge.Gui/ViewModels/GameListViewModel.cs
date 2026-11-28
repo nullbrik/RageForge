@@ -20,6 +20,9 @@ public sealed partial class GameListViewModel : ViewModelBase
 
     private readonly Func<IReadOnlyList<RowItem>> _items;
     private readonly Func<RowItem, IProgress<string>, CancellationToken, Task<WorldScene>>? _load;
+    private readonly Func<IProgress<string>, CancellationToken, Task<Gta5MapStreamer>>? _openStream;
+    private readonly Func<RowItem, Vector3?>? _centerOf;
+    private Gta5MapStreamer? _streamer;
     private readonly string _pending;
     private readonly Action<string> _status;
     private IReadOnlyList<RowItem> _all = [];
@@ -27,8 +30,12 @@ public sealed partial class GameListViewModel : ViewModelBase
     private RowItem? _loadedRow;
 
     public GameListViewModel(string placeholder, string pending, Func<IReadOnlyList<RowItem>> items, Action<string> status,
-        Func<RowItem, IProgress<string>, CancellationToken, Task<WorldScene>>? load = null)
+        Func<RowItem, IProgress<string>, CancellationToken, Task<WorldScene>>? load = null,
+        Func<IProgress<string>, CancellationToken, Task<Gta5MapStreamer>>? openStream = null,
+        Func<RowItem, Vector3?>? centerOf = null)
     {
+        _openStream = openStream;
+        _centerOf = centerOf;
         Placeholder = placeholder;
         _pending = pending;
         _items = items;
@@ -40,6 +47,16 @@ public sealed partial class GameListViewModel : ViewModelBase
     public string Placeholder { get; }
 
     public bool CanLoad => _load is not null;
+
+    public bool CanStream => _openStream is not null;
+
+    public event Action<Gta5Chunk, Scene>? ChunkReady;
+    public event Action<Gta5Chunk>? ChunkDropped;
+    public event Action<Vector3, float, float>? StreamStarted;
+
+    public Func<int> UploadBacklog { get; set; } = () => 0;
+
+    public Func<RageForge.Gta6.Ttpf.TtpfFormat, bool> NativeFormats { get; set; } = _ => false;
 
     public ObservableCollection<string> Filters { get; }
 
@@ -53,10 +70,81 @@ public sealed partial class GameListViewModel : ViewModelBase
     [ObservableProperty] private Vector4 _focus;
     [ObservableProperty] private bool _isLoading;
     [ObservableProperty] private string _sceneInfo = string.Empty;
+    [ObservableProperty] private bool _isStreaming;
 
-    public bool HasScene => Scene is not null;
+    public bool HasScene => Scene is not null || IsStreaming;
 
     partial void OnSceneChanged(Scene? value) => OnPropertyChanged(nameof(HasScene));
+
+    partial void OnIsStreamingChanged(bool value) => OnPropertyChanged(nameof(HasScene));
+
+    [RelayCommand]
+    private async Task StreamMapAsync()
+    {
+        if (_openStream is null)
+        {
+            _status(_pending);
+            return;
+        }
+        _loadCts?.Cancel();
+        _loadCts?.Dispose();
+        var cts = _loadCts = new CancellationTokenSource();
+        IsLoading = true;
+        SceneInfo = "Preparing map streaming...";
+        try
+        {
+            var streamer = await _openStream(new Progress<string>(s => { if (cts == _loadCts) SceneInfo = s; }), cts.Token);
+            if (cts != _loadCts) return;
+            Attach(streamer);
+            var center = (Selected is { } row ? _centerOf?.Invoke(row) : null) ?? Gta5MapStreamer.Downtown;
+            _loadedRow = null;
+            Scene = null;
+            Focus = Vector4.Zero;
+            IsStreaming = true;
+            StreamStarted?.Invoke(center, Gta5MapStreamer.ViewRadius, 180f);
+            streamer.Start(new Vector2(center.X, center.Y), 270f);
+            _status($"World: streaming the GTA V map from {center.X:F0}, {center.Y:F0}");
+        }
+        catch (OperationCanceledException)
+        {
+            if (cts == _loadCts) SceneInfo = "Loading cancelled.";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or System.IO.InvalidDataException or System.IO.IOException)
+        {
+            if (cts == _loadCts) SceneInfo = $"Loading failed: {ex.Message}";
+        }
+        finally
+        {
+            if (cts == _loadCts && !IsStreaming) IsLoading = false;
+        }
+    }
+
+    private void Attach(Gta5MapStreamer streamer)
+    {
+        if (ReferenceEquals(streamer, _streamer)) return;
+        StopStreaming();
+        _streamer = streamer;
+        streamer.UploadBacklog = () => UploadBacklog();
+        streamer.NativeFormats = f => NativeFormats(f);
+        streamer.ChunkReady += (chunk, scene) => ChunkReady?.Invoke(chunk, scene);
+        streamer.ChunkDropped += chunk => ChunkDropped?.Invoke(chunk);
+        streamer.InfoChanged += (info, loading) =>
+        {
+            if (!IsStreaming) return;
+            SceneInfo = info;
+            IsLoading = loading;
+        };
+    }
+
+    public void UpdateCamera(Vector3 target, float height) => _streamer?.UpdateCamera(target, height);
+
+    public void ResumeStreaming() => _streamer?.Resume();
+
+    private void StopStreaming()
+    {
+        _streamer?.Stop();
+        IsStreaming = false;
+    }
 
     public void Activate()
     {
@@ -107,16 +195,28 @@ public sealed partial class GameListViewModel : ViewModelBase
     }
 
     [RelayCommand]
-    private void CancelLoad() => _loadCts?.Cancel();
+    private void CancelLoad()
+    {
+        _loadCts?.Cancel();
+        if (IsStreaming)
+        {
+            StopStreaming();
+            SceneInfo = "Map streaming stopped.";
+            IsLoading = false;
+        }
+    }
 
     public void Reload()
     {
-        if (_loadedRow is { } row)
+        if (IsStreaming)
+            _streamer?.Reload();
+        else if (_loadedRow is { } row)
             _ = LoadAsync(row);
     }
 
     private async Task LoadAsync(RowItem row)
     {
+        StopStreaming();
         _loadCts?.Cancel();
         _loadCts?.Dispose();
         var cts = _loadCts = new CancellationTokenSource();

@@ -29,6 +29,7 @@ static class Gta5Commands
                 ["textures", var root, var path, "--check"] => CheckTextures(root, path),
                 ["models", var root, var path, "--check"] => CheckModels(root, path),
                 ["audio", var root, var path, "--check"] => CheckAudio(root, path),
+                ["maps", var root, "--index"] => IndexMaps(root),
                 ["maps", var root, var path, "--check"] => CheckMaps(root, path),
                 ["maps", var root, var path] => Maps(root, path),
                 ["export", var root, var name, var outDir, ..] => ExportModel(root, name, outDir, rest[4..]),
@@ -64,6 +65,7 @@ static class Gta5Commands
         Console.WriteLine("  rageforge gtav audio <gameRoot> <awc> [outDir]         List or export the tracks of an .awc as WAV");
         Console.WriteLine("  rageforge gtav audio <gameRoot> <path> --check         Decode every .awc under a path and report failures");
         Console.WriteLine("  rageforge gtav maps <gameRoot> <ymap|ytyp>             Describe the entities of a map or the archetypes of a map type");
+        Console.WriteLine("  rageforge gtav maps <gameRoot> --index                 Index every map placement by level of detail and report the cells");
         Console.WriteLine("  rageforge gtav maps <gameRoot> <path> --check          Read every .ymap and .ytyp under a path and resolve their models");
         Console.WriteLine("  rageforge gtav export <gameRoot> <name|path> <outDir> [--model] [--parts] [--textures] [--raw]");
         Console.WriteLine("                                                         Export a ped, prop or any model (default: --model)");
@@ -329,6 +331,21 @@ static class Gta5Commands
             foreach (var a in types.Archetypes.Take(200))
                 Console.WriteLine($"  {a.Kind,-8} {Name(a.Name),-36} {a.AssetType,-18} txd {(a.TextureDictionary == 0 ? "-" : Name(a.TextureDictionary)),-28} lod {a.LodDistance:F0}{(a.Kind == Gta5ArchetypeKind.Interior ? $" {a.Entities.Count} entities, {a.EntitySets.Count} sets" : "")}");
         }
+        return 0;
+    }
+
+    private static int IndexMaps(string root)
+    {
+        using var fs = OpenFs(root);
+        var sw = Stopwatch.StartNew();
+        var maps = Gta5MapSelection.Active(fs.Files);
+        int names = fs.Files.Where(f => f.Entry.Extension == ".ymap").Select(f => f.Entry.Name.ToLowerInvariant()).Distinct().Count();
+        Console.WriteLine($"{maps.Count:N0} active ymap out of {names:N0} names in {sw.Elapsed.TotalSeconds:F1} s");
+        sw.Restart();
+        var index = Gta5MapIndex.Build(maps);
+        Console.WriteLine($"{index.MapCount:N0}/{maps.Count:N0} ymap indexed in {sw.Elapsed.TotalSeconds:F1} s ({index.UnreadableMaps:N0} unreadable): {index.EntityCount:N0} entities, {index.LinkedEntities:N0} linked to a parent, {index.OrphanEntities:N0} without parent, {index.BrokenLinks:N0} broken links");
+        foreach (var g in index.Cells.GroupBy(c => c.Level).OrderBy(g => g.Key))
+            Console.WriteLine($"  level {g.Key}: {g.Count(),6:N0} cells of {Gta5MapIndex.SizeOf(g.Key):F0} m");
         return 0;
     }
 
