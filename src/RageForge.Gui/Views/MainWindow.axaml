@@ -61,6 +61,15 @@
                     <MenuItem Header="_Night" ToggleType="Radio" GroupName="GameTimeOfDay" IsChecked="{Binding GameWorld.IsNight, Mode=OneWay}"
                               Command="{Binding GameWorld.SetTimeCommand}" CommandParameter="night" />
                 </MenuItem>
+                <MenuItem Header="_Weather" IsVisible="{Binding !IsNativeWorld}" ItemsSource="{Binding GameWorld.WeatherNames}">
+                    <MenuItem.ItemContainerTheme>
+                        <ControlTheme TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}" x:DataType="x:String">
+                            <Setter Property="Header" Value="{Binding}" />
+                            <Setter Property="Command" Value="{Binding $parent[Window].((vm:MainViewModel)DataContext).GameWorld.SetWeatherCommand}" />
+                            <Setter Property="CommandParameter" Value="{Binding}" />
+                        </ControlTheme>
+                    </MenuItem.ItemContainerTheme>
+                </MenuItem>
                 <MenuItem Header="Show _water" ToggleType="CheckBox" IsVisible="{Binding !IsNativeWorld}" IsChecked="{Binding GameWorld.ShowWater, Mode=OneWay}"
                           Command="{Binding GameWorld.ToggleWaterCommand}" />
                 <Separator />

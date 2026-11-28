@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using RageForge.Gta5.Maps;
 using RageForge.Gta6.World;
 using RageForge.Gui.Models;
 using RageForge.Gui.Sources;
@@ -75,6 +76,22 @@ public sealed partial class GameListViewModel : ViewModelBase
     [ObservableProperty] private bool _isStreaming;
     [ObservableProperty] private double _timeOfDay = DayHour;
     [ObservableProperty] private bool _showWater = true;
+    [ObservableProperty] private string _weather = "EXTRASUNNY";
+
+    public IReadOnlyList<string> WeatherNames { get; } = ["EXTRASUNNY", "CLEAR", "CLOUDS", "OVERCAST", "RAIN", "THUNDER", "FOGGY", "SMOG", "SNOW", "XMAS"];
+
+    public event Action<Gta5Timecycle?>? WeatherChanged;
+
+    [RelayCommand]
+    private void SetWeather(string name) => Weather = name;
+
+    partial void OnWeatherChanged(string value) => ApplyWeather();
+
+    private void ApplyWeather()
+    {
+        if (_streamer is { } streamer)
+            WeatherChanged?.Invoke(streamer.Weather(Weather));
+    }
 
     private const double DawnHour = 6.75;
     private const double DayHour = 13.0;
@@ -140,6 +157,7 @@ public sealed partial class GameListViewModel : ViewModelBase
             Attach(streamer);
             WaterReady?.Invoke(streamer.WaterTriangles, streamer.WaterHoles);
             LightsReady?.Invoke(streamer.Lights);
+            ApplyWeather();
             var center = (Selected is { } row ? _centerOf?.Invoke(row) : null) ?? Gta5MapStreamer.Downtown;
             _loadedRow = null;
             Scene = null;

@@ -332,6 +332,18 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
 
     public Func<ulong, uint, MipChain?>? TextureSource { get; set; }
 
+    public Func<double, Atmosphere>? AtmosphereSource
+    {
+        get => _atmosphereSource;
+        set
+        {
+            _atmosphereSource = value;
+            RequestNextFrameRendering();
+        }
+    }
+
+    private Func<double, Atmosphere>? _atmosphereSource;
+
     public bool IsNative(TtpfFormat format) => Volatile.Read(ref _native).ContainsKey(format);
 
     public int ChunkCount => _chunks.Count;
@@ -1566,7 +1578,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         var mvp = model * vp;
 
         bool world = _streaming || Scene is not null;
-        var atmosphere = world ? Atmosphere.At(TimeOfDay) : default;
+        var atmosphere = world ? AtmosphereSource?.Invoke(TimeOfDay) ?? Atmosphere.At(TimeOfDay) : default;
         if (world)
             DrawSky(gl, vp, eye, atmosphere);
         else

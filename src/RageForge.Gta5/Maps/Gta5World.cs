@@ -29,6 +29,8 @@ public sealed class Gta5World
 
     public IReadOnlyList<Gta5WaterArea> Water { get; }
 
+    public IReadOnlyDictionary<string, Gta5Timecycle> Weathers { get; private init; } = new Dictionary<string, Gta5Timecycle>();
+
     public int ArchetypeCount => _archetypes.Count;
     public int TextureParentCount => _textureParents.Count;
     public int UnreadableFiles { get; }
@@ -73,6 +75,32 @@ public sealed class Gta5World
             }
         }
         var maps = Gta5MapIndex.Build(Gta5MapSelection.Active(all, progress), progress, ct);
+        var hours = Gta5Timecycle.DefaultHours;
+        if (ordered.LastOrDefault(f => f.Entry.Name.Equals("time.xml", StringComparison.OrdinalIgnoreCase)
+                && f.Path.Contains(@"\levels\gta5\", StringComparison.OrdinalIgnoreCase)) is { } timeFile)
+        {
+            try
+            {
+                hours = Gta5Timecycle.ReadHours(timeFile.Read());
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or System.Xml.XmlException or ArgumentException)
+            {
+                unreadable++;
+            }
+        }
+        var weathers = new Dictionary<string, Gta5Timecycle>(StringComparer.OrdinalIgnoreCase);
+        foreach (var f in ordered.Where(f => f.Path.Contains(@"\data\timecycle\w_", StringComparison.OrdinalIgnoreCase) && f.Entry.Extension == ".xml"
+                     && !Path.GetFileNameWithoutExtension(f.Entry.Name).EndsWith("_pc", StringComparison.OrdinalIgnoreCase)))
+        {
+            try
+            {
+                weathers[Path.GetFileNameWithoutExtension(f.Entry.Name)[2..].ToUpperInvariant()] = Gta5Timecycle.Read(f.Read(), hours);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or System.Xml.XmlException or ArgumentException)
+            {
+                unreadable++;
+            }
+        }
         var water = new List<Gta5WaterArea>();
         foreach (var f in ordered.Where(f => Gta5Water.IsWaterFile(f.Entry.Name) && f.Path.Contains(@"\levels\gta5\", StringComparison.OrdinalIgnoreCase))
                      .GroupBy(f => f.Entry.Name, StringComparer.OrdinalIgnoreCase).Select(g => g.Last()))
@@ -86,7 +114,7 @@ public sealed class Gta5World
                 unreadable++;
             }
         }
-        return new Gta5World(index, archetypes, parents, unreadable, maps, water);
+        return new Gta5World(index, archetypes, parents, unreadable, maps, water) { Weathers = weathers };
     }
 
     public static int Priority(Gta5File f) =>

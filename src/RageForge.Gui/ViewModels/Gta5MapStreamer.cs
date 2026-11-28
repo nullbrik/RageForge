@@ -88,6 +88,8 @@ public sealed class Gta5MapStreamer
 
     public Gta5MapIndex Index => _world.Index;
 
+    public Gta5Timecycle? Weather(string name) => _world.Weathers.GetValueOrDefault(name);
+
     public float[] WaterTriangles => _waterTriangles ??= Gta5Water.Triangles(_world.Water.SelectMany(a => a.Quads));
 
     public IReadOnlyList<Vector4> WaterHoles => [.. _world.Water.Select(a => a.Bounds)];

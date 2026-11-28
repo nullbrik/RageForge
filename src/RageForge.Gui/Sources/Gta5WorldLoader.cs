@@ -29,7 +29,7 @@ public sealed class Gta5WorldLoader
     private const float BatchCell = 200f;
     private const long DictionaryCacheBytes = 384L << 20;
     private const long DrawableCacheBytes = 512L << 20;
-    private const long TextureCacheBytes = 256L << 20;
+    private const long TextureCacheBytes = 768L << 20;
     private const uint FallbackSize = 16;
     public const uint HdBlockSize = 1024;
 
@@ -57,6 +57,7 @@ public sealed class Gta5WorldLoader
     {
         public int Textured, Untextured, Unknown, WithoutFile, Unreadable;
         public uint Blocks;
+        public readonly ConcurrentDictionary<(string Dictionary, string Name, uint Size), DecodedTexture?> Textures = new();
         public readonly ConcurrentDictionary<string, byte> MissingTextures = new(StringComparer.OrdinalIgnoreCase);
     }
 
@@ -183,7 +184,7 @@ public sealed class Gta5WorldLoader
             DecodedTexture? texture = null;
             if (shader?.Diffuse is { } wanted && m.Uv is not null)
             {
-                texture = Texture(wanted, drawable, archetype, source, counters.Blocks);
+                texture = Texture(wanted, drawable, archetype, source, counters);
                 if (texture is null)
                 {
                     Interlocked.Increment(ref counters.Untextured);
@@ -193,7 +194,7 @@ public sealed class Gta5WorldLoader
             }
             var mesh = Gta5ModelLoader.Convert(m, shader, texture, null);
             if (texture is null && shader is { IsTerrain: true } && m.Uv is not null)
-                Terrain(mesh, m, shader, drawable, archetype, source, counters.Blocks);
+                Terrain(mesh, m, shader, drawable, archetype, source, counters);
             else if (shader is not { IsGrass: true } && m.Colors is { } colours && colours.Length == m.Positions.Length * 4)
                 mesh.VertexTint = Occlusion(colours);
             if (mesh.Pass == MaterialPass.Decal && mesh.Texture is null && mesh.Terrain is null) continue;
@@ -220,13 +221,13 @@ public sealed class Gta5WorldLoader
 
     private static readonly DecodedTexture WhiteMask = new() { Rgba = [255, 255, 255, 255], Width = 1, Height = 1, Mip = 0 };
 
-    private void Terrain(DecodedMesh mesh, Gta5Mesh m, Gta5Shader shader, Gta5Drawable drawable, Gta5Archetype archetype, Gta5ModelSource source, uint blocks)
+    private void Terrain(DecodedMesh mesh, Gta5Mesh m, Gta5Shader shader, Gta5Drawable drawable, Gta5Archetype archetype, Gta5ModelSource source, Counters counters)
     {
         var layers = new DecodedTexture?[4];
         DecodedTexture? previous = null;
         for (int i = 0; i < layers.Length; i++)
         {
-            var layer = i < shader.Layers.Count && shader.Layers[i] is { } name ? Texture(name, drawable, archetype, source, blocks) : null;
+            var layer = i < shader.Layers.Count && shader.Layers[i] is { } name ? Texture(name, drawable, archetype, source, counters) : null;
             layers[i] = layer ?? previous;
             previous = layers[i];
         }
@@ -234,7 +235,7 @@ public sealed class Gta5WorldLoader
             for (int i = 0; i < layers.Length && layers[i] is null; i++)
                 layers[i] = first;
         if (layers[0] is null) return;
-        var lookup = shader.Lookup is { } l ? Texture(l, drawable, archetype, source, blocks) : null;
+        var lookup = shader.Lookup is { } l ? Texture(l, drawable, archetype, source, counters) : null;
         int count = m.Positions.Length;
         var weights = new byte[count * 4];
         for (int i = 0; i < count; i++)
@@ -268,29 +269,30 @@ public sealed class Gta5WorldLoader
         }
     }
 
-    private DecodedTexture? Texture(string name, Gta5Drawable drawable, Gta5Archetype archetype, Gta5ModelSource source, uint blocks)
+    private DecodedTexture? Texture(string name, Gta5Drawable drawable, Gta5Archetype archetype, Gta5ModelSource source, Counters counters)
     {
+        uint blocks = counters.Blocks;
         string key = name.ToLowerInvariant();
         if (drawable.Textures.FirstOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } embedded)
-            return Cached(($"{source.File.Path}#{drawable.Hash}", key, blocks), () => Decode(embedded, blocks));
+            return Cached(counters, ($"{source.File.Path}#{drawable.Hash}", key, blocks), () => Decode(embedded, blocks));
         foreach (var ytd in _world.TextureDictionaries(archetype.TextureDictionary))
         {
             if (blocks >= HdBlockSize && _world.HdTextures(ytd) is { } hd)
             {
-                var sharp = Cached((hd.Path, key, blocks), () =>
+                var sharp = Cached(counters, (hd.Path, key, blocks), () =>
                     Dictionary(hd)?.FirstOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } t ? Decode(t, blocks) : null);
                 if (sharp is not null) return sharp;
             }
-            var hit = Cached((ytd.Path, key, blocks), () =>
+            var hit = Cached(counters, (ytd.Path, key, blocks), () =>
                 Dictionary(ytd)?.FirstOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } t ? Decode(t, blocks) : null);
             if (hit is not null) return hit;
         }
         return null;
     }
 
-    private DecodedTexture? Cached((string Dictionary, string Name, uint Size) key, Func<DecodedTexture?> decode)
+    private DecodedTexture? Cached(Counters counters, (string Dictionary, string Name, uint Size) key, Func<DecodedTexture?> decode)
     {
-        return _textures.GetOrAdd(key, _ => decode());
+        return counters.Textures.GetOrAdd(key, k => _textures.GetOrAdd(k, _ => decode()));
     }
 
     private List<Gta5Texture>? Dictionary(Gta5File ytd)
