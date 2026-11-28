@@ -114,6 +114,9 @@ public sealed class Gta5World
         return File(asset, ".ydr") is { } any ? new Gta5ModelSource(any, 0) : null;
     }
 
+    public Gta5File? HdTextures(Gta5File ytd) =>
+        File(Joaat.Hash(Path.GetFileNameWithoutExtension(ytd.Entry.Name).ToLowerInvariant() + "+hi"), ".ytd");
+
     public IEnumerable<Gta5File> TextureDictionaries(uint dictionary)
     {
         foreach (var hash in Gta5TextureParents.Chain(_textureParents, dictionary))

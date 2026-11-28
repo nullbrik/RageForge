@@ -38,7 +38,6 @@ public sealed class Gta5MapStreamer
     private const float NearLod = 150f;
     private const int MaxGrassPerChunk = 15_000;
     private const uint TextureSize = 128;
-    private const uint NearBlockSize = 512;
     private const uint FarBlockSize = 256;
     private const uint LodBlockSize = 256;
     private const uint DistantBlockSize = 128;
@@ -343,7 +342,7 @@ public sealed class Gta5MapStreamer
         var placed = _world.Expand(entities);
         uint blocks = chunk.Level switch
         {
-            0 => chunk.Tier == Gta5StreamTier.Far ? FarBlockSize : NearBlockSize,
+            0 => chunk.Tier == Gta5StreamTier.Far ? FarBlockSize : Gta5WorldLoader.HdBlockSize,
             1 => LodBlockSize,
             _ => DistantBlockSize,
         };

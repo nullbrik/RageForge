@@ -31,6 +31,7 @@ public sealed class Gta5WorldLoader
     private const long DrawableCacheBytes = 512L << 20;
     private const long TextureCacheBytes = 256L << 20;
     private const uint FallbackSize = 16;
+    public const uint HdBlockSize = 1024;
 
     private readonly Gta5World _world;
     private readonly uint _maxTexture;
@@ -193,6 +194,8 @@ public sealed class Gta5WorldLoader
             var mesh = Gta5ModelLoader.Convert(m, shader, texture, null);
             if (texture is null && shader is { IsTerrain: true } && m.Uv is not null)
                 Terrain(mesh, m, shader, drawable, archetype, source, counters.Blocks);
+            else if (shader is not { IsGrass: true } && m.Colors is { } colours && colours.Length == m.Positions.Length * 4)
+                mesh.VertexTint = Occlusion(colours);
             if (mesh.Pass == MaterialPass.Decal && mesh.Texture is null && mesh.Terrain is null) continue;
             mesh.Positions.TrimExcess();
             mesh.Indices.TrimExcess();
@@ -202,6 +205,17 @@ public sealed class Gta5WorldLoader
         if (meshes.Count == 0) return null;
         var (center, radius) = Bounds(meshes);
         return new SceneModel(archetype.Name, drawable.Name, meshes, center, radius);
+    }
+
+    private static byte[] Occlusion(byte[] colours)
+    {
+        var tint = new byte[colours.Length];
+        for (int i = 0; i < colours.Length; i += 4)
+        {
+            tint[i] = tint[i + 1] = tint[i + 2] = 255;
+            tint[i + 3] = colours[i];
+        }
+        return tint;
     }
 
     private static readonly DecodedTexture WhiteMask = new() { Rgba = [255, 255, 255, 255], Width = 1, Height = 1, Mip = 0 };
@@ -261,6 +275,12 @@ public sealed class Gta5WorldLoader
             return Cached(($"{source.File.Path}#{drawable.Hash}", key, blocks), () => Decode(embedded, blocks));
         foreach (var ytd in _world.TextureDictionaries(archetype.TextureDictionary))
         {
+            if (blocks >= HdBlockSize && _world.HdTextures(ytd) is { } hd)
+            {
+                var sharp = Cached((hd.Path, key, blocks), () =>
+                    Dictionary(hd)?.FirstOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } t ? Decode(t, blocks) : null);
+                if (sharp is not null) return sharp;
+            }
             var hit = Cached((ytd.Path, key, blocks), () =>
                 Dictionary(ytd)?.FirstOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } t ? Decode(t, blocks) : null);
             if (hit is not null) return hit;

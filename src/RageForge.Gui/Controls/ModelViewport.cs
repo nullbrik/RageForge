@@ -31,6 +31,9 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     public static readonly StyledProperty<bool> ShowWaterProperty =
         AvaloniaProperty.Register<ModelViewport, bool>(nameof(ShowWater), true);
 
+    public static readonly StyledProperty<bool> VertexOcclusionProperty =
+        AvaloniaProperty.Register<ModelViewport, bool>(nameof(VertexOcclusion));
+
     public static readonly StyledProperty<double> ExposureProperty =
         AvaloniaProperty.Register<ModelViewport, double>(nameof(Exposure), 1.0);
 
@@ -244,6 +247,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private int _program, _gridProgram, _gridVao, _gridVbo, _gridCount;
     private int _uMvp, _uModel, _uInstanced, _uTex, _uNormalTex, _uHasTex, _uHasNormal, _uCutout, _uBlend, _uLight, _uEye, _gMvp, _uEmissive;
     private float _emissiveAlways, _emissiveNight;
+    private int _uVertexAo;
     private int _uLightColor, _uFill, _uSkyAmbient, _uGroundAmbient, _uFog;
     private int _uLayers, _uMask;
     private readonly int[] _uLayer = new int[4];
@@ -310,6 +314,12 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     {
         get => GetValue(ShowWaterProperty);
         set => SetValue(ShowWaterProperty, value);
+    }
+
+    public bool VertexOcclusion
+    {
+        get => GetValue(VertexOcclusionProperty);
+        set => SetValue(VertexOcclusionProperty, value);
     }
 
     public double Exposure
@@ -512,6 +522,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         uniform int uHasNormal;
         uniform int uCutout;
         uniform float uEmissive;
+        uniform float uVertexAo;
         uniform int uBlend;
         uniform vec4 uLight;
         uniform vec4 uLightColor;
@@ -567,6 +578,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             float dKey = max(dot(n, key), 0.0);
             float dFill = max(dot(n, normalize(uFill.xyz)), 0.0) * uFill.w;
             vec3 ambient = mix(uGroundAmbient.rgb, uSkyAmbient.rgb, n.y * 0.5 + 0.5);
+            if (uLayers == 0) ambient *= mix(1.0, vTint.a, uVertexAo);
             vec3 h = normalize(key + v);
             float spec = pow(max(dot(n, h), 0.0), 48.0) * 0.22 * step(0.0, dKey);
             float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0) * 0.12;
@@ -739,6 +751,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _uHasNormal = gl.GetUniformLocationString(_program, "uHasNormal");
             _uCutout = gl.GetUniformLocationString(_program, "uCutout");
             _uEmissive = gl.GetUniformLocationString(_program, "uEmissive");
+            _uVertexAo = gl.GetUniformLocationString(_program, "uVertexAo");
             _uBlend = gl.GetUniformLocationString(_program, "uBlend");
             _uLight = gl.GetUniformLocationString(_program, "uLight");
             _uEye = gl.GetUniformLocationString(_program, "uEye");
@@ -1581,6 +1594,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         if (world)
         {
             float exposure = (float)Exposure;
+            gl.Uniform1f(_uVertexAo, VertexOcclusion ? 1f : 0f);
             SetVec(_uLight, atmosphere.Light, 0);
             SetVec(_uLightColor, atmosphere.LightColor * exposure, 0);
             SetVec(_uFill, Vector3.UnitY, 0);
@@ -1602,6 +1616,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             SetVec(_uGroundAmbient, new Vector3(0.16f, 0.15f, 0.14f), 0);
             _emissiveAlways = 0.25f;
             _emissiveNight = 0f;
+            gl.Uniform1f(_uVertexAo, 0f);
             SetVec(_uFog, Vector3.Zero, 0);
         }
 
