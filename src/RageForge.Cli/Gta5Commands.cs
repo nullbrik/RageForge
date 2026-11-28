@@ -3,6 +3,7 @@
 using System.Diagnostics;
 using RageForge.Gta5;
 using RageForge.Gta5.Audio;
+using RageForge.Gta5.Maps;
 using RageForge.Gta5.Models;
 using RageForge.Gta5.Writers;
 using RageForge.Gta5.Resources;
@@ -28,6 +29,8 @@ static class Gta5Commands
                 ["textures", var root, var path, "--check"] => CheckTextures(root, path),
                 ["models", var root, var path, "--check"] => CheckModels(root, path),
                 ["audio", var root, var path, "--check"] => CheckAudio(root, path),
+                ["maps", var root, var path, "--check"] => CheckMaps(root, path),
+                ["maps", var root, var path] => Maps(root, path),
                 ["export", var root, var name, var outDir, ..] => ExportModel(root, name, outDir, rest[4..]),
                 ["ped", var root, var name, var outDir, ..] => ExportModel(root, name, outDir, rest[4..]),
                 ["audio", var root, var path] => Audio(root, path, null),
@@ -60,6 +63,8 @@ static class Gta5Commands
         Console.WriteLine("  rageforge gtav models <gameRoot> <path> --check        Read every model under a path and report failures");
         Console.WriteLine("  rageforge gtav audio <gameRoot> <awc> [outDir]         List or export the tracks of an .awc as WAV");
         Console.WriteLine("  rageforge gtav audio <gameRoot> <path> --check         Decode every .awc under a path and report failures");
+        Console.WriteLine("  rageforge gtav maps <gameRoot> <ymap|ytyp>             Describe the entities of a map or the archetypes of a map type");
+        Console.WriteLine("  rageforge gtav maps <gameRoot> <path> --check          Read every .ymap and .ytyp under a path and resolve their models");
         Console.WriteLine("  rageforge gtav export <gameRoot> <name|path> <outDir> [--model] [--parts] [--textures] [--raw]");
         Console.WriteLine("                                                         Export a ped, prop or any model (default: --model)");
     }
@@ -292,6 +297,106 @@ static class Gta5Commands
             }
         }
         Console.WriteLine($"{ok:N0}/{files.Count:N0} models read in {sw.Elapsed.TotalSeconds:F1} s, {meshes:N0} meshes ({withDiffuse:N0} with a diffuse texture, {withUv:N0} with UVs)");
+        foreach (var (k, (n, example)) in errors.OrderByDescending(e => e.Value.Count).Take(25))
+            Console.WriteLine($"  {n,7:N0}  {k}{Environment.NewLine}           e.g. {example}");
+        return failed > 0 ? 1 : 0;
+    }
+
+    private static int Maps(string root, string path)
+    {
+        using var fs = OpenFs(root);
+        if (Locate(fs, path) is not { } file || !file.Entry.IsResource || file.Entry.Extension is not (".ymap" or ".ytyp"))
+        {
+            Console.Error.WriteLine($"No map file at '{path}'.");
+            return 1;
+        }
+        var names = fs.Files.Select(f => Path.GetFileNameWithoutExtension(f.Entry.Name).ToLowerInvariant())
+            .GroupBy(RageForge.Core.Hashing.Joaat.Hash)
+            .ToDictionary(g => g.Key, g => g.First());
+        string Name(uint hash) => names.GetValueOrDefault(hash) ?? $"0x{hash:x8}";
+        if (file.Entry.Extension == ".ymap")
+        {
+            var map = Gta5MapData.Read(file.ReadResource());
+            Console.WriteLine($"{Name(map.Name)}: parent {(map.Parent == 0 ? "-" : Name(map.Parent))}, flags {map.Flags}, content {map.ContentFlags}, {map.Entities.Count} entities");
+            Console.WriteLine($"  streaming {map.StreamingMin:F1} .. {map.StreamingMax:F1}");
+            foreach (var e in map.Entities.Take(200))
+                Console.WriteLine($"  {e.LodLevel,-8} {Name(e.Archetype),-36} {e.Position:F2} scale {e.ScaleXY:F2}/{e.ScaleZ:F2} lod {e.LodDistance:F0} parent {e.ParentIndex}{(e.IsInterior ? " interior" : "")}");
+        }
+        else
+        {
+            var types = Gta5MapTypes.Read(file.ReadResource());
+            Console.WriteLine($"{Name(types.Name)}: {types.Archetypes.Count} archetypes");
+            foreach (var a in types.Archetypes.Take(200))
+                Console.WriteLine($"  {a.Kind,-8} {Name(a.Name),-36} {a.AssetType,-18} txd {(a.TextureDictionary == 0 ? "-" : Name(a.TextureDictionary)),-28} lod {a.LodDistance:F0}{(a.Kind == Gta5ArchetypeKind.Interior ? $" {a.Entities.Count} entities, {a.EntitySets.Count} sets" : "")}");
+        }
+        return 0;
+    }
+
+    private static int CheckMaps(string root, string path)
+    {
+        using var fs = OpenFs(root);
+        var files = fs.Under(path).Where(f => f.Entry.IsResource && f.Entry.Extension is ".ymap" or ".ytyp").ToList();
+        int ok = 0, failed = 0, maps = 0, types = 0;
+        long entities = 0, interiors = 0, interiorEntities = 0;
+        var archetypes = new Dictionary<uint, Gta5Archetype>();
+        var used = new HashSet<uint>();
+        var errors = new Dictionary<string, (int Count, string Example)>();
+        var sw = Stopwatch.StartNew();
+        foreach (var f in files)
+        {
+            try
+            {
+                if (f.Entry.Extension == ".ymap")
+                {
+                    var map = Gta5MapData.Read(f.ReadResource());
+                    maps++;
+                    entities += map.Entities.Count;
+                    foreach (var e in map.Entities)
+                    {
+                        used.Add(e.Archetype);
+                        if (e.IsInterior) interiors++;
+                    }
+                }
+                else
+                {
+                    var t = Gta5MapTypes.Read(f.ReadResource());
+                    types++;
+                    foreach (var a in t.Archetypes)
+                    {
+                        archetypes[a.Name] = a;
+                        foreach (var e in a.Entities.Concat(a.EntitySets.SelectMany(s => s.Entities)))
+                        {
+                            used.Add(e.Archetype);
+                            interiorEntities++;
+                        }
+                    }
+                }
+                ok++;
+            }
+            catch (Exception e) when (e is NotSupportedException or InvalidDataException or ArgumentException or IOException or IndexOutOfRangeException)
+            {
+                failed++;
+                var key = $"{f.Entry.Extension} {e.GetType().Name}: {System.Text.RegularExpressions.Regex.Replace(e.Message, @"[0-9a-fx]{2,}", "#")}";
+                var seen = errors.GetValueOrDefault(key, (0, f.Path));
+                errors[key] = (seen.Item1 + 1, seen.Item2);
+            }
+        }
+        var models = fs.Files.Where(f => f.Entry.IsResource && Gta5Drawables.IsModel(f.Entry.Extension))
+            .Select(f => (Hash: RageForge.Core.Hashing.Joaat.Hash(Path.GetFileNameWithoutExtension(f.Entry.Name).ToLowerInvariant()), f.Entry.Extension))
+            .ToLookup(x => x.Hash, x => x.Extension);
+        int known = used.Count(archetypes.ContainsKey);
+        int withModel = 0, byType = 0;
+        foreach (var h in used)
+        {
+            if (!archetypes.TryGetValue(h, out var a)) continue;
+            if (a.AssetType == Gta5AssetType.Assetless || a.Kind == Gta5ArchetypeKind.Interior) { withModel++; byType++; continue; }
+            bool found = a.AssetType == Gta5AssetType.DrawableDictionary
+                ? models[a.DrawableDictionary].Contains(".ydd")
+                : models[a.AssetName].Any(x => x is ".ydr" or ".yft");
+            if (found) withModel++;
+        }
+        Console.WriteLine($"{ok:N0}/{files.Count:N0} files read in {sw.Elapsed.TotalSeconds:F1} s: {maps:N0} ymap ({entities:N0} entities, {interiors:N0} interiors), {types:N0} ytyp ({archetypes.Count:N0} archetypes, {interiorEntities:N0} interior entities)");
+        Console.WriteLine($"{used.Count:N0} archetypes placed: {known:N0} defined in a ytyp, {withModel:N0} with a model file ({byType:N0} interiors or assetless)");
         foreach (var (k, (n, example)) in errors.OrderByDescending(e => e.Value.Count).Take(25))
             Console.WriteLine($"  {n,7:N0}  {k}{Environment.NewLine}           e.g. {example}");
         return failed > 0 ? 1 : 0;
