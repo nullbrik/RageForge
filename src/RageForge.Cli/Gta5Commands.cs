@@ -2,6 +2,7 @@
 
 using System.Diagnostics;
 using RageForge.Gta5;
+using RageForge.Gta5.Audio;
 using RageForge.Gta5.Writers;
 using RageForge.Gta5.Resources;
 using RageForge.Gta5.Rpf7;
@@ -25,6 +26,9 @@ static class Gta5Commands
                 ["extract", var root, var path, var outDir] => Extract(root, path, outDir),
                 ["textures", var root, var path, "--check"] => CheckTextures(root, path),
                 ["models", var root, var path, "--check"] => CheckModels(root, path),
+                ["audio", var root, var path, "--check"] => CheckAudio(root, path),
+                ["audio", var root, var path] => Audio(root, path, null),
+                ["audio", var root, var path, var outDir] => Audio(root, path, outDir),
                 ["models", var root, var path] => Models(root, path),
                 ["textures", var root, var path] => Textures(root, path, null, false),
                 ["textures", var root, var path, var outDir, ..] => Textures(root, path, outDir, rest.Contains("--dds")),
@@ -51,6 +55,8 @@ static class Gta5Commands
         Console.WriteLine("  rageforge gtav textures <gameRoot> <path> --check      Decode every .ytd under a path and report failures");
         Console.WriteLine("  rageforge gtav models <gameRoot> <ydr|yft|ydd>         Describe the meshes and textures of a model");
         Console.WriteLine("  rageforge gtav models <gameRoot> <path> --check        Read every model under a path and report failures");
+        Console.WriteLine("  rageforge gtav audio <gameRoot> <awc> [outDir]         List or export the tracks of an .awc as WAV");
+        Console.WriteLine("  rageforge gtav audio <gameRoot> <path> --check         Decode every .awc under a path and report failures");
     }
 
     private static int Usage()
@@ -281,5 +287,71 @@ static class Gta5Commands
         foreach (var (k, (n, example)) in errors.OrderByDescending(e => e.Value.Count).Take(25))
             Console.WriteLine($"  {n,7:N0}  {k}{Environment.NewLine}           e.g. {example}");
         return failed > 0 ? 1 : 0;
+    }
+
+    private static int Audio(string root, string path, string? outDir)
+    {
+        var keys = Gta5Game.LoadKeys(root);
+        using var fs = OpenFs(root);
+        if (fs.Find(path) is not { } file || file.Entry.Extension != ".awc")
+        {
+            Console.Error.WriteLine($"No .awc at '{path}'.");
+            return 1;
+        }
+        var raw = fs.ReadFile(file);
+        var tracks = Gta5Awc.Decode(raw, keys.AwcKey);
+        Console.WriteLine($"{(Gta5Awc.IsEncrypted(raw) ? "encrypted, " : "")}{tracks.Count} streams");
+        foreach (var t in tracks)
+            Console.WriteLine($"  0x{t.Id:x8}  {t.Codec,-5} {t.SampleRate,6} Hz  {t.Audio.Seconds,7:F2} s");
+        if (outDir is null) return 0;
+        Directory.CreateDirectory(outDir);
+        var stem = Path.GetFileNameWithoutExtension(file.Entry.Name);
+        var outputs = Gta5Awc.Pair(tracks);
+        for (int i = 0; i < outputs.Count; i++)
+            File.WriteAllBytes(Path.Combine(outDir, outputs.Count == 1 ? $"{stem}.wav" : $"{stem}_{i:D2}.wav"), WavWriter.Write(outputs[i]));
+        Console.WriteLine($"{outputs.Count} WAV written to {Path.GetFullPath(outDir)}");
+        return 0;
+    }
+
+    private static int CheckAudio(string root, string path)
+    {
+        var keys = Gta5Game.LoadKeys(root);
+        using var fs = OpenFs(root);
+        var files = fs.Under(path).Where(f => f.Entry.Extension == ".awc").ToList();
+        int ok = 0, empty = 0, encrypted = 0;
+        long tracks = 0;
+        double seconds = 0;
+        var codecs = new Dictionary<string, int>();
+        var errors = new Dictionary<string, (int Count, string Example)>();
+        var sw = Stopwatch.StartNew();
+        foreach (var f in files)
+        {
+            try
+            {
+                var raw = fs.ReadFile(f);
+                if (Gta5Awc.IsEncrypted(raw)) encrypted++;
+                var decoded = Gta5Awc.Decode(raw, keys.AwcKey);
+                if (decoded.Count == 0) empty++;
+                foreach (var t in decoded)
+                {
+                    tracks++;
+                    seconds += t.Audio.Seconds;
+                    codecs[t.Codec.ToString()] = codecs.GetValueOrDefault(t.Codec.ToString()) + 1;
+                }
+                ok++;
+            }
+            catch (Exception e) when (e is InvalidDataException or ArgumentException or IndexOutOfRangeException or IOException)
+            {
+                var key = $"{e.GetType().Name}: {e.Message}";
+                var seen = errors.GetValueOrDefault(key, (0, f.Path));
+                errors[key] = (seen.Item1 + 1, seen.Item2);
+            }
+        }
+        Console.WriteLine($"{ok:N0}/{files.Count:N0} AWC decoded in {sw.Elapsed.TotalSeconds:F1} s ({encrypted:N0} encrypted, {empty:N0} without audio), {tracks:N0} streams, {seconds / 3600:F1} h");
+        foreach (var (c, n) in codecs)
+            Console.WriteLine($"  {c,-6} {n,8:N0}");
+        foreach (var (k, (n, example)) in errors.OrderByDescending(e => e.Value.Count).Take(15))
+            Console.WriteLine($"  {n,7:N0}  {k}{Environment.NewLine}           e.g. {example}");
+        return errors.Count > 0 ? 1 : 0;
     }
 }

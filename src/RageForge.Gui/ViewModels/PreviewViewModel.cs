@@ -87,16 +87,37 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
 
     public bool HasDictionary => DictTextures.Count > 0;
 
-    public bool CanSaveTextures { get; init; }
+    public bool CanSave { get; init; }
 
-    public bool ShowSaveTextures => CanSaveTextures && IsImage && HasDictionary;
+    public bool ShowSaveTextures => CanSave && IsImage && HasDictionary;
+
+    public bool ShowSaveAudio => CanSave && IsAudio && Tracks.Count > 0;
+
+    public string? SelectedTrackName => SelectedTrack is { } t ? $"{Path.GetFileNameWithoutExtension(Title)}_{t.Index:D2}" : null;
+
+    public byte[]? SelectedWav() => CanSave && SelectedTrack is { } t ? RageForge.Gta5.Writers.WavWriter.Write(t.Audio) : null;
+
+    public void ShowAudio(IReadOnlyList<DecodedAudio> tracks, string info)
+    {
+        if (tracks.Count == 0)
+        {
+            ShowText(info, "No playable stream in this file.");
+            return;
+        }
+        for (int i = 0; i < tracks.Count; i++)
+            Tracks.Add(new AudioTrack(i, tracks[i]));
+        SelectedTrack = Tracks[0];
+        Mode = PreviewMode.Audio;
+        OnPropertyChanged(nameof(ShowSaveAudio));
+        Info = info;
+    }
 
     public string? SelectedName => SelectedDictTexture?.Name;
 
     public byte[]? SelectedPng(Func<byte[], uint, uint, byte[]> encode) =>
-        _decoded is { } i && CanSaveTextures ? encode(i.Rgba, i.Width, i.Height) : null;
+        _decoded is { } i && CanSave ? encode(i.Rgba, i.Width, i.Height) : null;
 
-    public byte[]? SelectedDds() => CanSaveTextures ? SelectedDictTexture?.Dds?.Invoke() : null;
+    public byte[]? SelectedDds() => CanSave ? SelectedDictTexture?.Dds?.Invoke() : null;
 
     public void ShowMeshes(List<DecodedMesh> meshes, string info)
     {

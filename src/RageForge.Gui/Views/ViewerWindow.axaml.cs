@@ -35,8 +35,9 @@ public partial class ViewerWindow : Window
                     vm.UseSoftware = true;
             };
         };
-        SavePngButton.Click += async (_, _) => await SaveTextureAsync("png", vm => vm.SelectedPng(RageForge.Gta5.Writers.PngWriter.Write));
-        SaveDdsButton.Click += async (_, _) => await SaveTextureAsync("dds", vm => vm.SelectedDds());
+        SavePngButton.Click += async (_, _) => await SaveAsync("png", Vm?.SelectedName, vm => vm.SelectedPng(RageForge.Gta5.Writers.PngWriter.Write));
+        SaveDdsButton.Click += async (_, _) => await SaveAsync("dds", Vm?.SelectedName, vm => vm.SelectedDds());
+        SaveWavButton.Click += async (_, _) => await SaveAsync("wav", Vm?.SelectedTrackName, vm => vm.SelectedWav());
         TrackList.DoubleTapped += (_, _) => Vm?.PlayAudioCommand.Execute(null);
 
         Viewport.PointerPressed += (_, e) =>
@@ -71,9 +72,9 @@ public partial class ViewerWindow : Window
 
     private PreviewViewModel? Vm => DataContext as PreviewViewModel;
 
-    private async Task SaveTextureAsync(string extension, Func<PreviewViewModel, byte[]?> encode)
+    private async Task SaveAsync(string extension, string? name, Func<PreviewViewModel, byte[]?> encode)
     {
-        if (Vm is not { SelectedName: { } name } vm) return;
+        if (Vm is not { } vm || name is null) return;
         var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
             Title = $"Save {name}.{extension}",

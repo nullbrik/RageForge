@@ -64,6 +64,7 @@ public sealed class Gta5Source : IGameSource
     private IBrowserHost? _host;
     private Gta5FileSystem? _fs;
     private ILookup<string, Gta5File>? _dictionaries;
+    private RageForge.Gta5.Crypto.Gta5Keys? _keys;
 
     public Gta5Source(string folder)
     {
@@ -102,6 +103,7 @@ public sealed class Gta5Source : IGameSource
         _fs?.Dispose();
         _fs = null;
         _dictionaries = null;
+        _keys = null;
         Host.Navigate(_root);
 
         if (!Directory.Exists(folder))
@@ -117,6 +119,7 @@ public sealed class Gta5Source : IGameSource
             var (fs, children, categories, world, peds) = await Task.Run(() =>
             {
                 var keys = Gta5Game.LoadKeys(folder);
+                _keys = keys;
                 var opened = Gta5FileSystem.Open(folder, keys);
                 var files = opened.Files.Where(f => !f.Entry.IsArchive).ToList();
                 _dictionaries = Gta5ModelLoader.IndexDictionaries(files);
@@ -369,11 +372,16 @@ public sealed class Gta5Source : IGameSource
     public PreviewViewModel? Open(RowItem row)
     {
         if (row.Payload is not Gta5File file) return null;
-        var vm = new PreviewViewModel(row, FolderPath, () => Task.FromResult(new TextureCatalog())) { CanSaveTextures = true };
+        var vm = new PreviewViewModel(row, FolderPath, () => Task.FromResult(new TextureCatalog())) { CanSave = true };
         vm.ShowText("Loading...", string.Empty);
         if (file.Entry.IsResource && file.Entry.Extension == ".ytd")
         {
             OpenTextureDictionary(file, vm);
+            return vm;
+        }
+        if (file.Entry.Extension == ".awc" && _keys is { } keys)
+        {
+            OpenAudio(keys, file, vm);
             return vm;
         }
         if (file.Entry.IsResource && Gta5Drawables.IsModel(file.Entry.Extension) && _fs is { } fs && _dictionaries is { } dictionaries)
@@ -408,6 +416,23 @@ public sealed class Gta5Source : IGameSource
         });
         return vm;
     }
+
+    private static void OpenAudio(RageForge.Gta5.Crypto.Gta5Keys keys, Gta5File file, PreviewViewModel vm) => _ = Task.Run(() =>
+    {
+        try
+        {
+            var raw = file.Archive.ReadFile(file.Entry);
+            var streams = RageForge.Gta5.Audio.Gta5Awc.Decode(raw, keys.AwcKey);
+            var tracks = RageForge.Gta5.Audio.Gta5Awc.Pair(streams);
+            var codecs = string.Join("/", streams.Select(s => s.Codec).Distinct());
+            var info = $"{file.Entry.Name}    {tracks.Count} track(s)    {codecs}    {RowItem.FormatSize((ulong)raw.Length)}";
+            Dispatcher.UIThread.Post(() => vm.ShowAudio(tracks, info));
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or ArgumentException or IndexOutOfRangeException)
+        {
+            Dispatcher.UIThread.Post(() => vm.ShowText("Cannot read this audio file", ex.Message));
+        }
+    });
 
     private static void OpenModel(Gta5ModelLoader loader, Gta5File file, PreviewViewModel vm) => _ = Task.Run(() =>
     {
