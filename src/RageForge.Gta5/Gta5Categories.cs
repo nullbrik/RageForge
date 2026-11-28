@@ -99,6 +99,4 @@ public static class Gta5Categorizer
         var p = path.ToLowerInvariant();
         return p.EndsWith(".yft", StringComparison.Ordinal) && Of(p) == Gta5Category.Peds && !p.Contains("pedprops") && !p.Contains("\\p_");
     }
-
-    public static bool IsAnimal(string name) => name.StartsWith("a_c_", StringComparison.OrdinalIgnoreCase);
 }

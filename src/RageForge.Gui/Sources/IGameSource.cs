@@ -40,8 +40,8 @@ public interface IGameSource : IDisposable
     PreviewViewModel? Properties(RowItem row);
     string PathOf(RowItem row);
     IReadOnlyList<RowItem> WorldItems { get; }
-    IReadOnlyList<RowItem> PedItems { get; }
     Task<int> ExportAsync(IReadOnlyList<RowItem> rows, string outDir, IProgress<string> progress, CancellationToken ct);
     bool CanExportModel(RowItem row);
+    bool ExportHasParts(RowItem row);
     Task<Gta5ExportResult> ExportModelAsync(RowItem row, string outDir, Gta5ModelExport what, IProgress<string> progress, CancellationToken ct);
 }

@@ -55,8 +55,7 @@ public partial class MainWindow : Window
             vm.ViewerRequested += ShowViewer;
             vm.ModelExportRequested += async row =>
             {
-                bool parts = row.Name.EndsWith(".ydd", StringComparison.OrdinalIgnoreCase) || vm.IsPedsMode;
-                if (await ExportModelWindow.AskAsync(this, row.Name, parts) is { } choice)
+                if (await ExportModelWindow.AskAsync(this, row.Name, vm.Source.ExportHasParts(row)) is { } choice)
                     await vm.ExportModelAsync(row, choice.Folder, choice.What);
             };
             vm.World.ChunkReady += (chunk, scene) => WorldViewport.AddChunk(chunk, scene, chunk.Level);

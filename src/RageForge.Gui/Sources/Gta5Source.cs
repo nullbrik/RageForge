@@ -61,7 +61,6 @@ public sealed class Gta5Source : IGameSource
     private readonly TreeNode _categoriesRoot = new() { Kind = NodeKind.CategoriesRoot, Name = "Categories" };
     private readonly TreeNode _root = new() { Kind = NodeKind.ArchivesRoot, Name = "Archives" };
     private IReadOnlyList<RowItem> _worldItems = [];
-    private IReadOnlyList<RowItem> _pedItems = [];
     private IBrowserHost? _host;
     private Gta5FileSystem? _fs;
     private ILookup<string, Gta5File>? _dictionaries;
@@ -100,7 +99,6 @@ public sealed class Gta5Source : IGameSource
         _categoriesRoot.Children.Clear();
         _categoriesRoot.Count = -1;
         _worldItems = [];
-        _pedItems = [];
         _fs?.Dispose();
         _fs = null;
         _dictionaries = null;
@@ -117,14 +115,14 @@ public sealed class Gta5Source : IGameSource
         Host.Status = "Loading GTA V keys and archives...";
         try
         {
-            var (fs, children, categories, world, peds) = await Task.Run(() =>
+            var (fs, children, categories, world) = await Task.Run(() =>
             {
                 var keys = Gta5Game.LoadKeys(folder);
                 _keys = keys;
                 var opened = Gta5FileSystem.Open(folder, keys);
                 var files = opened.Files.Where(f => !f.Entry.IsArchive).ToList();
                 _dictionaries = Gta5ModelResolver.IndexDictionaries(files);
-                return (opened, BuildTree(opened), BuildCategories(files), WorldRows(files), PedRows(files));
+                return (opened, BuildTree(opened), BuildCategories(files), WorldRows(files));
             });
             if (folder != FolderPath)
             {
@@ -140,7 +138,6 @@ public sealed class Gta5Source : IGameSource
             _categoriesRoot.Count = categories.Sum(c => c.Count);
             _categoriesRoot.IsExpanded = true;
             _worldItems = world;
-            _pedItems = peds;
             Host.SourceDataChanged();
             Host.Navigate(_categoriesRoot, record: false);
             var errors = fs.Errors.Count > 0 ? $", {fs.Errors.Count} could not be read" : string.Empty;
@@ -163,7 +160,6 @@ public sealed class Gta5Source : IGameSource
 
     public IReadOnlyList<RowItem> WorldItems => _worldItems;
 
-    public IReadOnlyList<RowItem> PedItems => _pedItems;
 
     private List<TreeNode> BuildCategories(List<Gta5File> files)
     {
@@ -195,21 +191,6 @@ public sealed class Gta5Source : IGameSource
                 Location = f.Archive.Path,
                 Glyph = "\uE909",
                 Payload = f,
-            })
-            .OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-    private static List<RowItem> PedRows(List<Gta5File> files) =>
-        files.Where(f => Gta5Categorizer.IsPedModel(f.Path))
-            .GroupBy(f => Path.GetFileNameWithoutExtension(f.Entry.Name), StringComparer.OrdinalIgnoreCase)
-            .Select(g => new RowItem
-            {
-                Name = g.Key,
-                Type = Gta5Categorizer.IsAnimal(g.Key) ? "Animal" : "Character",
-                Size = (ulong)g.First().Entry.Size,
-                Location = g.First().Archive.Path,
-                Glyph = "\uE77B",
-                Payload = g.First(),
             })
             .OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -387,7 +368,7 @@ public sealed class Gta5Source : IGameSource
         }
         if (file.Entry.IsResource && Gta5Drawables.IsModel(file.Entry.Extension) && Resolver() is { } resolver)
         {
-            vm.ExportHasParts = Gta5ModelResolver.IsPed(file) || file.Entry.Extension == ".ydd";
+            vm.ExportHasParts = HasParts(file);
             vm.ModelExport = (what, dir, progress) => Task.Run(() => Gta5ModelExporter.Export(Resolver()!, file, dir, what, progress));
             OpenModel(new Gta5ModelLoader(resolver), file, vm);
             return vm;
@@ -439,6 +420,10 @@ public sealed class Gta5Source : IGameSource
 
     private Gta5ModelResolver? Resolver() =>
         _fs is { } fs && _dictionaries is { } dictionaries ? new Gta5ModelResolver(fs, dictionaries) : null;
+
+    public bool ExportHasParts(RowItem row) => row.Payload is Gta5File file && HasParts(file);
+
+    private static bool HasParts(Gta5File file) => Gta5ModelResolver.IsPed(file) || file.Entry.Extension == ".ydd";
 
     public bool CanExportModel(RowItem row) => row.Payload is Gta5File file && file.Entry.IsResource && Gta5Drawables.IsModel(file.Entry.Extension);
 

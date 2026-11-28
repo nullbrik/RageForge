@@ -76,7 +76,7 @@
                         <TextBlock Text="World" VerticalAlignment="Center" />
                     </StackPanel>
                 </ToggleButton>
-                <ToggleButton Classes="mode" IsVisible="{Binding HasWorld}" IsChecked="{Binding IsPedsMode}" ToolTip.Tip="Characters and animals assembled in 3D (Ctrl+3)">
+                <ToggleButton Classes="mode" IsVisible="{Binding IsNativeWorld}" IsChecked="{Binding IsPedsMode}" ToolTip.Tip="Characters and animals assembled in 3D (Ctrl+3)">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <TextBlock Classes="icon" Text="&#xE77B;" />
                         <TextBlock Text="Peds" VerticalAlignment="Center" />
@@ -197,8 +197,6 @@
                     <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding Filters}" SelectedItem="{Binding Filter}" />
                     <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                             Command="{Binding LoadSelectedCommand}" Content="Load selected" />
-                    <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" IsVisible="{Binding CanExport}"
-                            Command="{Binding ExportSelectedCommand}" Content="Export..." />
                 </StackPanel>
                 <TextBlock DockPanel.Dock="Bottom" Text="{Binding ListInfo}" Foreground="{DynamicResource RfSubtle}" Margin="8,4" />
                 <ListBox Name="GameWorldList" ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected}" Classes="details"
@@ -261,38 +259,6 @@
             </Panel>
         </Grid>
         </Grid>
-        <Panel IsVisible="{Binding !IsNativeWorld}">
-        <Grid ColumnDefinitions="300,Auto,*" DataContext="{Binding GamePeds}" x:DataType="vm:GameListViewModel">
-            <DockPanel Grid.Column="0" Background="{DynamicResource RfSurface}">
-                <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="8">
-                    <TextBox Text="{Binding Search}" PlaceholderText="{Binding Placeholder}" />
-                    <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding Filters}" SelectedItem="{Binding Filter}" />
-                    <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                            Command="{Binding LoadSelectedCommand}" Content="Load selected" />
-                    <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" IsVisible="{Binding CanExport}"
-                            Command="{Binding ExportSelectedCommand}" Content="Export..." />
-                </StackPanel>
-                <TextBlock DockPanel.Dock="Bottom" Text="{Binding ListInfo}" Foreground="{DynamicResource RfSubtle}" Margin="8,4" />
-                <ListBox Name="GamePedList" ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected}" Classes="details"
-                         Background="{DynamicResource RfSurface}">
-                    <ListBox.ItemTemplate>
-                        <DataTemplate x:DataType="m:RowItem">
-                            <Grid ColumnDefinitions="Auto,*,Auto" Margin="8,2" Background="Transparent">
-                                <TextBlock Classes="icon" Text="{Binding Glyph}" Foreground="{DynamicResource RfGlyph}" Margin="0,0,8,0" />
-                                <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                <TextBlock Grid.Column="2" Text="{Binding Type}" Foreground="{DynamicResource RfSubtle}" VerticalAlignment="Center" Margin="8,0,0,0" />
-                            </Grid>
-                        </DataTemplate>
-                    </ListBox.ItemTemplate>
-                </ListBox>
-            </DockPanel>
-            <GridSplitter Grid.Column="1" Width="1" Background="{DynamicResource RfBorder}" ResizeDirection="Columns" />
-            <Panel Grid.Column="2" Background="{DynamicResource RfViewport}">
-                <TextBlock Text="{Binding Info}" Foreground="#C0FFFFFF" TextWrapping="Wrap" TextAlignment="Center"
-                           HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="520" />
-            </Panel>
-        </Grid>
-        </Panel>
         </Panel>
 
         <Grid ColumnDefinitions="290,Auto,*" IsVisible="{Binding IsExplorerMode}">

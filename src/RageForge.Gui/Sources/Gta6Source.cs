@@ -46,7 +46,6 @@ public sealed class Gta6Source : IGameSource
     public bool HasWorld => true;
     public bool CanExport => false;
     public IReadOnlyList<RowItem> WorldItems => [];
-    public IReadOnlyList<RowItem> PedItems => [];
     public bool HasIndex => _all.Count > 0;
     public List<IndexEntry> All => _all;
     public bool IsIndexing => _indexCts is not null;
@@ -404,6 +403,8 @@ public sealed class Gta6Source : IGameSource
     public void Dispose() => _indexCts?.Cancel();
 
     public bool CanExportModel(RowItem row) => false;
+
+    public bool ExportHasParts(RowItem row) => false;
 
     public Task<RageForge.Gta5.Models.Gta5ExportResult> ExportModelAsync(RowItem row, string outDir, RageForge.Gta5.Models.Gta5ModelExport what, IProgress<string> progress, CancellationToken ct) =>
         throw new NotSupportedException("GTA VI is view-only.");

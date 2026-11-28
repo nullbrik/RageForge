@@ -49,14 +49,6 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
             "The 3D map is not available for this game yet. This list shows the map placements (ymap) found in the archives.",
             () => Source.WorldItems,
             s => Status = s);
-        GamePeds = new GameListViewModel(
-            "Search characters (a_m_, csb_, a_c_...)",
-            "Select a character and press Load selected (or double-click it) to open it in a 3D viewer.",
-            () => Source.PedItems,
-            s => Status = s,
-            row => Open(row),
-            row => Source.CanExportModel(row),
-            row => ModelExportRequested?.Invoke(row));
         try
         {
             _isDark = File.Exists(ThemePath) && File.ReadAllText(ThemePath).Trim() == "dark";
@@ -80,7 +72,6 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
 
     public GameListViewModel GameWorld { get; }
 
-    public GameListViewModel GamePeds { get; }
 
     public bool IsNativeWorld => Gta6 is not null;
 
@@ -151,16 +142,13 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
     partial void OnIsPedsModeChanged(bool value)
     {
         if (!value) return;
-        if (!HasWorld)
+        if (!IsNativeWorld)
         {
             IsPedsMode = false;
             return;
         }
         IsWorldMode = false;
-        if (IsNativeWorld)
-            Peds.Activate();
-        else
-            GamePeds.Activate();
+        Peds.Activate();
     }
 
     public void OpenWorldByName(string name)
