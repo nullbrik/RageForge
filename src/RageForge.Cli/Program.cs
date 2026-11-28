@@ -7,6 +7,9 @@ using RageForge.Core.Carve;
 using RageForge.Core.Index;
 using RageForge.Core.Model;
 
+if (Gta5Commands.Run(args) is { } gta5Result)
+    return gta5Result;
+
 if (UserCommands.Run(args) is { } userResult)
     return userResult;
 
@@ -148,6 +151,8 @@ if (args is ["info", var path])
 }
 
 UserCommands.PrintUsage();
+Console.WriteLine();
+Gta5Commands.PrintUsage();
 return args.Length == 0 ? 0 : 1;
 
 sealed class SyncProgress(Action<string> report) : IProgress<string>
