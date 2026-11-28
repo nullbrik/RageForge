@@ -178,7 +178,7 @@ public static class Gta5Drawables
             ulong list = r.U64(models);
             int count = Count(r.U16(models + 8));
             for (int i = 0; i < count; i++)
-                ReadModel(r, r.U64(list + (ulong)i * 8), bones, meshes);
+                ReadModel(r, r.U64(list + (ulong)i * 8), bones, meshes, shaders);
         }
 
         string name = overrideName ?? (r.String(r.U64(p + 0xA8)) is { Length: > 0 } n ? n.Split(".#")[0] : fallbackName ?? "drawable");
@@ -258,7 +258,7 @@ public static class Gta5Drawables
 
     private static float F(ReadOnlySpan<byte> b, int i) => BitConverter.ToSingle(b[(i * 4)..]);
 
-    private static void ReadModel(Rsc7Resource r, ulong p, Matrix4x4[] bones, List<Gta5Mesh> meshes)
+    private static void ReadModel(Rsc7Resource r, ulong p, Matrix4x4[] bones, List<Gta5Mesh> meshes, List<Gta5Shader> shaders)
     {
         if (p == 0 || (r.U16(p + 0x2C) & 1) == 0) return;
         ulong geometries = r.U64(p + 0x08);
@@ -272,13 +272,14 @@ public static class Gta5Drawables
         for (int i = 0; i < count; i++)
         {
             int shader = mapping != 0 ? r.U16(mapping + (ulong)i * 2) : -1;
-            var mesh = ReadGeometry(r, r.U64(geometries + (ulong)i * 8), shader, transform);
+            bool terrainShader = shader >= 0 && shader < shaders.Count && shaders[shader].IsTerrain;
+            var mesh = ReadGeometry(r, r.U64(geometries + (ulong)i * 8), shader, transform, terrainShader);
             if (mesh is not null)
                 meshes.Add(mesh);
         }
     }
 
-    private static Gta5Mesh? ReadGeometry(Rsc7Resource r, ulong p, int shader, Matrix4x4? transform)
+    private static Gta5Mesh? ReadGeometry(Rsc7Resource r, ulong p, int shader, Matrix4x4? transform, bool terrainShader)
     {
         if (p == 0) return null;
         ulong vb = r.U64(p + 0x18);
@@ -323,7 +324,7 @@ public static class Gta5Drawables
 
         var uv = ReadUv(layout, Gta5VertexSemantic.TexCoord0, vertices, stride, vertexCount);
         var colors = ReadColours(layout, Gta5VertexSemantic.Colour0, vertices, stride, vertexCount);
-        bool terrain = layout.Has(Gta5VertexSemantic.Colour1);
+        bool terrain = terrainShader || layout.Has(Gta5VertexSemantic.Colour1);
         var uv1 = terrain ? ReadUv(layout, Gta5VertexSemantic.TexCoord1, vertices, stride, vertexCount) : null;
         var colors1 = terrain ? ReadColours(layout, Gta5VertexSemantic.Colour1, vertices, stride, vertexCount) : null;
 

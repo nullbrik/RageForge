@@ -49,6 +49,9 @@ public sealed class Gta5MapStreamer
     private readonly Dictionary<Gta5Chunk, long> _loaded = [];
     private readonly Dictionary<Gta5Chunk, CancellationTokenSource> _loading = [];
     private readonly Dictionary<Gta5Chunk, double> _retiring = [];
+    private readonly Dictionary<Gta5Chunk, long> _stale = [];
+    private readonly HashSet<Gta5Chunk> _timed = [];
+    private int _hour = 13;
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
     private bool _streaming;
     private int _generation;
@@ -77,12 +80,12 @@ public sealed class Gta5MapStreamer
 
     public int Hour
     {
-        get => _loader.Hour;
+        get => _hour;
         set
         {
-            if (value == _loader.Hour) return;
-            _loader.Hour = value;
-            Reload();
+            if (value == _hour) return;
+            _hour = value;
+            Refresh(_timed.Contains);
         }
     }
 
@@ -140,11 +143,21 @@ public sealed class Gta5MapStreamer
         if (_streaming) Pump();
     }
 
-    public void Reload()
+    public void Reload() => Refresh(_ => true);
+
+    private void Refresh(Func<Gta5Chunk, bool> which)
     {
         if (!_streaming) return;
-        _loaded.Clear();
-        _retiring.Clear();
+        _generation++;
+        foreach (var cts in _loading.Values)
+            cts.Cancel();
+        _loading.Clear();
+        foreach (var (chunk, bytes) in _loaded.Where(kv => which(kv.Key)).ToList())
+        {
+            _stale[chunk] = bytes;
+            _loaded.Remove(chunk);
+            _retiring.Remove(chunk);
+        }
         Pump();
     }
 
@@ -154,9 +167,11 @@ public sealed class Gta5MapStreamer
         foreach (var cts in _loading.Values)
             cts.Cancel();
         _loading.Clear();
-        foreach (var chunk in _loaded.Keys)
+        foreach (var chunk in _loaded.Keys.Concat(_stale.Keys))
             ChunkDropped?.Invoke(chunk);
         _loaded.Clear();
+        _stale.Clear();
+        _timed.Clear();
         _retiring.Clear();
         _streaming = false;
     }
@@ -255,6 +270,11 @@ public sealed class Gta5MapStreamer
         }
         foreach (var chunk in _retiring.Keys.Where(c => !_loaded.ContainsKey(c) || Rendered(c, Hysteresis)).ToList())
             _retiring.Remove(chunk);
+        foreach (var chunk in _stale.Keys.Where(c => !Rendered(c, Hysteresis)).ToList())
+        {
+            _stale.Remove(chunk);
+            if (!_loaded.ContainsKey(chunk)) ChunkDropped?.Invoke(chunk);
+        }
     }
 
     private static bool IsOptional(Gta5Chunk chunk) => chunk.Tier != Gta5StreamTier.Far;
@@ -263,7 +283,7 @@ public sealed class Gta5MapStreamer
     {
         if (!_streaming) return;
         var wanted = Wanted();
-        long total = _loaded.Values.Sum();
+        long total = _loaded.Values.Sum() + _stale.Values.Sum();
         List<Gta5Chunk>? evictable = null;
         foreach (var chunk in wanted)
         {
@@ -296,10 +316,15 @@ public sealed class Gta5MapStreamer
         _loading[chunk] = cts;
         try
         {
-            var (scene, bytes) = await Task.Run(() => Build(chunk, cts.Token), cts.Token);
+            int hour = _hour;
+            var (scene, bytes, timed) = await Task.Run(() => Build(chunk, hour, cts.Token), cts.Token);
             if (generation != _generation || cts.IsCancellationRequested) return;
             _loaded[chunk] = bytes;
+            bool replaced = _stale.Remove(chunk);
+            if (timed) _timed.Add(chunk);
+            else _timed.Remove(chunk);
             if (scene is not null) ChunkReady?.Invoke(chunk, scene);
+            else if (replaced) ChunkDropped?.Invoke(chunk);
         }
         catch (OperationCanceledException)
         {
@@ -323,8 +348,18 @@ public sealed class Gta5MapStreamer
     {
         long total = batches.Sum(b => (long)b.Instances.Length);
         if (total <= MaxGrassPerChunk) return batches;
-        int stride = (int)((total + MaxGrassPerChunk - 1) / MaxGrassPerChunk);
-        return batches.ConvertAll(b => b with { Instances = [.. b.Instances.Where((_, i) => i % stride == 0)] });
+        uint keep = (uint)(uint.MaxValue * ((double)MaxGrassPerChunk / total));
+        return batches.ConvertAll(b => b with { Instances = [.. b.Instances.Where(i => Spread(i) <= keep)] });
+    }
+
+    private static uint Spread(Gta5GrassInstance i)
+    {
+        uint h = (uint)i.X * 73856093u ^ (uint)i.Y * 19349663u ^ (uint)i.Z * 83492791u;
+        h ^= h >> 16;
+        h *= 0x7feb352du;
+        h ^= h >> 15;
+        h *= 0x846ca68bu;
+        return h ^ (h >> 16);
     }
 
     private Gta5StreamTier TierOf(Gta5MapEntity e)
@@ -334,13 +369,13 @@ public sealed class Gta5MapStreamer
         return lod <= 0 ? Gta5StreamTier.Far : lod <= DetailLod ? Gta5StreamTier.Detail : lod <= NearLod ? Gta5StreamTier.Near : Gta5StreamTier.Far;
     }
 
-    private (Scene? Scene, long Bytes) Build(Gta5Chunk chunk, CancellationToken ct)
+    private (Scene? Scene, long Bytes, bool Timed) Build(Gta5Chunk chunk, int hour, CancellationToken ct)
     {
         var entities = Index.Entities(chunk.Cell, ct);
         if (chunk.Level == 0)
             entities = entities.FindAll(e => TierOf(e) == chunk.Tier);
         var grass = chunk.Level == 0 && chunk.Tier == Gta5StreamTier.Detail ? Thin(Index.Grass(chunk.Cell, ct)) : [];
-        if (entities.Count == 0 && grass.Count == 0) return (null, 0);
+        if (entities.Count == 0 && grass.Count == 0) return (null, 0, false);
         var placed = _world.Expand(entities);
         uint blocks = chunk.Level switch
         {
@@ -348,12 +383,12 @@ public sealed class Gta5MapStreamer
             1 => LodBlockSize,
             _ => DistantBlockSize,
         };
-        var (scene, _, _) = _loader.Build(placed, SizeOf(chunk.Level), ct, null, blocks, grass);
-        if (scene.Instances.Count == 0) return (null, 0);
+        var (scene, stats, _) = _loader.Build(placed, SizeOf(chunk.Level), ct, null, blocks, grass, hour);
+        if (scene.Instances.Count == 0) return (null, 0, stats.Timed > 0);
         long bytes = scene.Batches.Concat(scene.ModelBatches.Values.SelectMany(l => l))
             .Sum(b => (long)b.Vertices.Length * sizeof(float) + (long)b.Indices.Length * (b.Vertices.Length / SceneBatcher.Stride <= ushort.MaxValue + 1 ? sizeof(ushort) : sizeof(uint)));
         bytes += scene.InstanceGroups.Sum(g => (long)g.Transforms.Length * 64);
-        return (scene, bytes);
+        return (scene, bytes, stats.Timed > 0);
     }
 
     private void Report()

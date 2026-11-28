@@ -72,8 +72,9 @@ public sealed class Gta5Timecycle
         return samples[at] + (samples[next] - samples[at]) * t;
     }
 
-    public Vector3 Colour(string prefix, double hour) =>
-        new(Value(prefix + "_r", hour), Value(prefix + "_g", hour), Value(prefix + "_b", hour));
+    public Vector3 Colour(string prefix, double hour) => Colour(prefix + "_r", prefix + "_g", prefix + "_b", hour);
+
+    public Vector3 Colour(string r, string g, string b, double hour) => new(Value(r, hour), Value(g, hour), Value(b, hour));
 
     public bool Has(string name) => _values.ContainsKey(name);
 

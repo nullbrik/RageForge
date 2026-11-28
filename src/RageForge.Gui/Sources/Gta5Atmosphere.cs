@@ -16,15 +16,26 @@ public static class Gta5Atmosphere
     private const float AdaptedKey = 1.1f;
     private const float MaxAdaptation = 3f;
 
+    private static readonly (string R, string G, string B) ZenithCol = Names("sky_zenith_col");
+    private static readonly (string R, string G, string B) EastCol = Names("sky_azimuth_east_col");
+    private static readonly (string R, string G, string B) LightCol = Names("light_dir_col");
+    private static readonly (string R, string G, string B) UpCol = Names("light_natural_amb_up_col");
+    private static readonly (string R, string G, string B) DownCol = Names("light_natural_amb_down_col");
+
+    private static (string, string, string) Names(string prefix) => (prefix + "_r", prefix + "_g", prefix + "_b");
+
+    private static Vector3 Colour(Gta5Timecycle cycle, (string R, string G, string B) names, double hours) =>
+        cycle.Colour(names.R, names.G, names.B, hours);
+
     public static Atmosphere From(Gta5Timecycle cycle, double hours)
     {
         var baseline = Atmosphere.At(hours);
         float sky = Adapt(cycle.Value("sky_hdr", hours)) * SkyScale;
-        var zenith = Positive(cycle.Colour("sky_zenith_col", hours)) * sky;
-        var horizon = Positive(cycle.Colour("sky_azimuth_east_col", hours)) * sky;
-        var light = Positive(cycle.Colour("light_dir_col", hours)) * Adapt(cycle.Value("light_dir_mult", hours)) * LightScale;
-        var up = Positive(cycle.Colour("light_natural_amb_up_col", hours)) * Adapt(cycle.Value("light_natural_amb_up_intensity", hours)) * AmbientScale;
-        var down = Positive(cycle.Colour("light_natural_amb_down_col", hours)) * Adapt(cycle.Value("light_natural_amb_down_intensity", hours)) * AmbientScale;
+        var zenith = Positive(Colour(cycle, ZenithCol, hours)) * sky;
+        var horizon = Positive(Colour(cycle, EastCol, hours)) * sky;
+        var light = Positive(Colour(cycle, LightCol, hours)) * Adapt(cycle.Value("light_dir_mult", hours)) * LightScale;
+        var up = Positive(Colour(cycle, UpCol, hours)) * Adapt(cycle.Value("light_natural_amb_up_intensity", hours)) * AmbientScale;
+        var down = Positive(Colour(cycle, DownCol, hours)) * Adapt(cycle.Value("light_natural_amb_down_intensity", hours)) * AmbientScale;
         float key = Luminance(light) * 0.5f + Luminance(up);
         float adapt = Math.Clamp(AdaptedKey / MathF.Max(key, 1e-3f), 1f, MaxAdaptation);
         light *= adapt;

@@ -15,6 +15,7 @@ public sealed class SceneBatch
     public DecodedTexture? Normal { get; set; }
     public DecodedTexture? Mask { get; set; }
     public DecodedTexture?[]? Layers { get; set; }
+    public IReadOnlyList<DecodedTexture>? TextureArray { get; set; }
     public bool Cutout { get; init; }
     public byte Emissive { get; init; }
     public bool Blend { get; init; }
@@ -32,6 +33,7 @@ public sealed class SceneBatch
         Normal = null;
         Mask = null;
         Layers = null;
+        TextureArray = null;
     }
 }
 
@@ -42,9 +44,11 @@ public static class SceneBatcher
     public const long DuplicationBudget = 50_000;
     public const int Stride = 9;
     private const int MaxVertices = 1 << 16;
+    public const int MaxArrayLayers = 256;
 
     private readonly record struct Key(int CellX, int CellY, bool Small, byte[]? Texture, byte[]? Normal, bool Cutout, bool Blend, bool Decal,
-        byte[]? Mask, byte[]? Layer0, byte[]? Layer1, byte[]? Layer2, byte[]? Layer3, byte Emissive = 0);
+        byte[]? Mask, byte[]? Layer0, byte[]? Layer1, byte[]? Layer2, byte[]? Layer3, byte Emissive = 0,
+        TtpfFormat? ArrayFormat = null, uint ArrayWidth = 0, uint ArrayHeight = 0, int ArrayLevels = 0);
 
     private sealed class KeyComparer : IEqualityComparer<Key>
     {
@@ -54,19 +58,28 @@ public static class SceneBatcher
             a.CellX == b.CellX && a.CellY == b.CellY && a.Small == b.Small && ReferenceEquals(a.Texture, b.Texture)
             && ReferenceEquals(a.Normal, b.Normal) && a.Cutout == b.Cutout && a.Blend == b.Blend && a.Decal == b.Decal
             && ReferenceEquals(a.Mask, b.Mask) && ReferenceEquals(a.Layer0, b.Layer0) && ReferenceEquals(a.Layer1, b.Layer1)
-            && ReferenceEquals(a.Layer2, b.Layer2) && ReferenceEquals(a.Layer3, b.Layer3) && a.Emissive == b.Emissive;
+            && ReferenceEquals(a.Layer2, b.Layer2) && ReferenceEquals(a.Layer3, b.Layer3) && a.Emissive == b.Emissive
+            && a.ArrayFormat == b.ArrayFormat && a.ArrayWidth == b.ArrayWidth && a.ArrayHeight == b.ArrayHeight && a.ArrayLevels == b.ArrayLevels;
 
         public int GetHashCode(Key k) => HashCode.Combine(HashCode.Combine(k.CellX, k.CellY, k.Small, Id(k.Texture), Id(k.Normal), k.Cutout, k.Blend, k.Decal),
-            Id(k.Mask), Id(k.Layer0), Id(k.Layer1), Id(k.Layer2), Id(k.Layer3), k.Emissive);
+            Id(k.Mask), Id(k.Layer0), Id(k.Layer1), Id(k.Layer2), HashCode.Combine(Id(k.Layer3), k.Emissive, k.ArrayFormat, k.ArrayWidth, k.ArrayHeight, k.ArrayLevels));
 
         private static int Id(byte[]? a) => a is null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(a);
     }
 
-    private readonly record struct Part(DecodedMesh Mesh, Matrix4x4 Transform, List<Vec2>? Uv, List<Vec2>? Uv1, int Vertices, int Triangles, int Row)
+    private readonly record struct Part(DecodedMesh Mesh, Matrix4x4 Transform, List<Vec2>? Uv, List<Vec2>? Uv1, int Vertices, int Triangles, int Row, int Layer = -1)
     {
         public byte[]? Alpha => Mesh.VertexAlpha is { } a && a.Length == Vertices ? a : null;
 
-        public float Tint(int vertex) => Mesh.TintColour(Row, vertex) is { } c ? BitConverter.UInt32BitsToSingle(c) : White;
+        public float Tint(int vertex)
+        {
+            uint c = Mesh.TintColour(Row, vertex) ?? 0xFFFF_FFFFu;
+            float r = 1f - Transform.M14, g = 1f - Transform.M24, b = 1f - Transform.M34;
+            if (r == 1f && g == 1f && b == 1f) return BitConverter.UInt32BitsToSingle(c);
+            static uint Scale(uint channel, float f) => (uint)Math.Clamp(MathF.Round(channel * f), 0f, 255f);
+            uint packed = Scale(c & 0xFF, r) | Scale((c >> 8) & 0xFF, g) << 8 | Scale((c >> 16) & 0xFF, b) << 16 | (c & 0xFF00_0000u);
+            return BitConverter.UInt32BitsToSingle(packed);
+        }
     }
 
     private sealed class Group(Key key, DecodedTexture? texture, DecodedTexture? normal, TerrainLayers? terrain)
@@ -76,11 +89,27 @@ public static class SceneBatcher
         public readonly DecodedTexture? Normal = normal;
         public readonly TerrainLayers? Terrain = terrain;
         public readonly List<Part> Parts = [];
+        public readonly List<DecodedTexture> ArrayLayers = [];
+        public readonly Dictionary<byte[], int> LayerOf = new(ReferenceEqualityComparer.Instance);
         public int Vertices;
+
+        public bool Accepts(int vertices, DecodedTexture? layer) =>
+            Vertices + vertices <= MaxVertices
+            && (layer is not { } l || LayerOf.ContainsKey(l.Rgba) || ArrayLayers.Count < MaxArrayLayers);
+
+        public int LayerFor(DecodedTexture? layer)
+        {
+            if (layer is not { } l) return -1;
+            if (LayerOf.TryGetValue(l.Rgba, out int index)) return index;
+            index = ArrayLayers.Count;
+            ArrayLayers.Add(l);
+            LayerOf[l.Rgba] = index;
+            return index;
+        }
     }
 
     private static (Key Key, DecodedTexture? Texture, DecodedTexture? Normal, TerrainLayers? Terrain, List<Vec2>? Uv, List<Vec2>? Uv1) KeyOf(
-        int cellX, int cellY, bool small, DecodedMesh mesh)
+        int cellX, int cellY, bool small, DecodedMesh mesh, bool arrays = false)
     {
         int vc = mesh.Positions.Count;
         var uv = mesh.Uvs.Count > 0 && mesh.Uvs[0].Uv.Count == vc ? mesh.Uvs[0].Uv : null;
@@ -90,8 +119,10 @@ public static class SceneBatcher
         bool cutout = tex is not null && mesh.TextureCutout;
         bool blend = tex is not null && !cutout && mesh.Pass is MaterialPass.Alpha or MaterialPass.Decal;
         var layers = terrain?.Layers;
-        var key = new Key(cellX, cellY, small, tex?.Rgba, nrm?.Rgba, cutout, blend, mesh.Pass == MaterialPass.Decal,
-            terrain?.Mask.Rgba, Layer(layers, 0), Layer(layers, 1), Layer(layers, 2), Layer(layers, 3), tex is not null ? mesh.Emissive : (byte)0);
+        var blocks = arrays && nrm is null ? tex?.Blocks : null;
+        var key = new Key(cellX, cellY, small, blocks is null ? tex?.Rgba : null, nrm?.Rgba, cutout, blend, mesh.Pass == MaterialPass.Decal,
+            terrain?.Mask.Rgba, Layer(layers, 0), Layer(layers, 1), Layer(layers, 2), Layer(layers, 3), tex is not null ? mesh.Emissive : (byte)0,
+            blocks?.Format, blocks?.Width ?? 0, blocks?.Height ?? 0, blocks?.Levels.Length ?? 0);
         return (key, tex, nrm, terrain, uv, terrain?.LayerUv);
     }
 
@@ -140,7 +171,7 @@ public static class SceneBatcher
         return result;
     }
 
-    public static List<SceneBatch> Build(Scene scene, float cellSize = 200f, float smallRadius = 3f)
+    public static List<SceneBatch> Build(Scene scene, float cellSize = 200f, float smallRadius = 3f, bool textureArrays = false)
     {
         var normals = new ConcurrentDictionary<DecodedMesh, Vector3[]>();
         var instanced = InstancedModels(scene);
@@ -167,13 +198,14 @@ public static class SceneBatcher
                 {
                     int vc = mesh.Positions.Count;
                     if (vc == 0 || mesh.Indices.Count < 3) continue;
-                    var (key, tex, nrm, terrain, uv, uv1) = KeyOf(cell.Key.Item1, cell.Key.Item2, small, mesh);
+                    var (key, tex, nrm, terrain, uv, uv1) = KeyOf(cell.Key.Item1, cell.Key.Item2, small, mesh, textureArrays);
+                    var layer = key.ArrayFormat is null ? null : tex;
                     if (!groups.TryGetValue(key, out var list))
-                        groups[key] = list = [new Group(key, tex, nrm, terrain)];
+                        groups[key] = list = [new Group(key, layer is null ? tex : null, nrm, terrain)];
                     var g = list[^1];
-                    if (g.Vertices + vc > MaxVertices)
-                        list.Add(g = new Group(key, tex, nrm, terrain));
-                    g.Parts.Add(new Part(mesh, t, uv, uv1, vc, mesh.Indices.Count / 3, inst.Tint));
+                    if (!g.Accepts(vc, layer))
+                        list.Add(g = new Group(key, layer is null ? tex : null, nrm, terrain));
+                    g.Parts.Add(new Part(mesh, t, uv, layer is null ? uv1 : null, vc, mesh.Indices.Count / 3, inst.Tint, g.LayerFor(layer)));
                     g.Vertices += vc;
                 }
             }
@@ -249,7 +281,7 @@ public static class SceneBatcher
                 vertices[vo++] = PackNormal(nn, part.Alpha is { } alpha ? alpha[i] : (byte)255);
                 vertices[vo++] = part.Uv is null ? 0f : part.Uv[i].U;
                 vertices[vo++] = part.Uv is null ? 0f : part.Uv[i].V;
-                vertices[vo++] = part.Uv1 is null ? 0f : part.Uv1[i].U;
+                vertices[vo++] = part.Layer >= 0 ? part.Layer : part.Uv1 is null ? 0f : part.Uv1[i].U;
                 vertices[vo++] = part.Uv1 is null ? 0f : part.Uv1[i].V;
                 vertices[vo++] = part.Tint(i);
                 min = Vector3.Min(min, p);
@@ -274,6 +306,7 @@ public static class SceneBatcher
             Vertices = vertices,
             Indices = indices,
             Texture = g.Texture,
+            TextureArray = g.ArrayLayers.Count > 0 ? g.ArrayLayers : null,
             Normal = g.Normal,
             Mask = g.Terrain?.Mask,
             Layers = g.Terrain?.Layers,

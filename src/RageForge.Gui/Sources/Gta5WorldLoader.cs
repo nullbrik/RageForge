@@ -21,6 +21,8 @@ public sealed record WorldScene(Scene Scene, Vector4 Focus, string Info);
 
 public sealed record Gta5SceneStats(int Objects, int Models, int Textured, int Untextured, int MissingTextures, int Hidden, int Unknown, int WithoutFile, int Unreadable)
 {
+    public int Timed { get; init; }
+
     public int Absent => Unknown + WithoutFile + Unreadable;
 }
 
@@ -77,10 +79,12 @@ public sealed class Gta5WorldLoader
     }
 
     public (Scene Scene, Gta5SceneStats Stats, List<Gta5MapEntity> Shown) Build(IReadOnlyList<Gta5MapEntity> placed, float batchCell, CancellationToken ct,
-        Action<string>? progress = null, uint blocks = 0, IReadOnlyList<Gta5GrassBatch>? grass = null)
+        Action<string>? progress = null, uint blocks = 0, IReadOnlyList<Gta5GrassBatch>? grass = null, int? hour = null)
     {
+        int at = hour ?? Hour;
         var finite = placed.Where(IsFinite).ToList();
-        var entities = finite.Where(IsShown).ToList();
+        var entities = finite.Where(e => IsShown(e, at)).ToList();
+        int timed = finite.Count(e => _world.Archetype(e.Archetype) is { Kind: Gta5ArchetypeKind.Time });
         grass ??= [];
         var archetypes = entities.Select(e => e.Archetype).Concat(grass.Select(g => g.Archetype)).Distinct().ToList();
         var counters = new Counters { Blocks = blocks > 0 ? blocks : _maxBlocks };
@@ -134,7 +138,7 @@ public sealed class Gta5WorldLoader
             Models = models,
             Instances = instances,
             MissingModels = absent,
-            Batches = SceneBatcher.Build(raw, batchCell),
+            Batches = SceneBatcher.Build(raw, batchCell, textureArrays: counters.Blocks < HdBlockSize),
             InstanceGroups = groups,
             ModelBatches = SceneBatcher.MergeModels(raw, groups.Select(g => (g.Model, g.Tint)).Distinct()),
         };
@@ -142,12 +146,12 @@ public sealed class Gta5WorldLoader
             foreach (var mesh in model.Meshes)
                 mesh.ReleaseGeometry();
         var stats = new Gta5SceneStats(instances.Count, models.Count, counters.Textured, counters.Untextured, counters.MissingTextures.Count,
-            finite.Count - entities.Count, counters.Unknown, counters.WithoutFile, counters.Unreadable);
+            finite.Count - entities.Count, counters.Unknown, counters.WithoutFile, counters.Unreadable) { Timed = timed };
         return (scene, stats, entities);
     }
 
-    public bool IsShown(Gta5MapEntity e) =>
-        !e.IsReflectionProxy && (_world.Archetype(e.Archetype) is not { } a || !a.IsShadowProxy && a.IsActiveAt(Hour));
+    public bool IsShown(Gta5MapEntity e, int hour) =>
+        !e.IsReflectionProxy && (_world.Archetype(e.Archetype) is not { } a || !a.IsShadowProxy && a.IsActiveAt(hour));
 
     public static bool IsFinite(Gta5MapEntity e) =>
         float.IsFinite(e.Position.X) && float.IsFinite(e.Position.Y) && float.IsFinite(e.Position.Z)
@@ -256,12 +260,25 @@ public sealed class Gta5WorldLoader
         mesh.VertexTint = weights;
     }
 
+    private static ulong StableKey((string Dictionary, string Name, uint Size) id)
+    {
+        ulong hash = 14695981039346656037UL;
+        foreach (char c in $"{id.Dictionary}|{id.Name}|{id.Size}")
+            hash = (hash ^ c) * 1099511628211UL;
+        return hash == 0 ? 1 : hash;
+    }
+
+    private static long ParsedBytes(List<Gta5Drawable> drawables) =>
+        drawables.Sum(d => d.Meshes.Sum(m => m.Positions.Length * 12L + (m.Normals?.Length ?? 0) * 12L + (m.Uv?.Length ?? 0) * 8L
+            + (m.Uv1?.Length ?? 0) * 8L + (m.Colors?.Length ?? 0) + (m.Colors1?.Length ?? 0) + m.Indices.Length * 4L));
+
     private static (List<Gta5Drawable>? List, long Bytes) Read(Gta5File file)
     {
         try
         {
             var r = file.ReadResource();
-            return (Gta5Drawables.Read(r, file.Entry.Extension), r.System.LongLength + r.Graphics.LongLength);
+            var drawables = Gta5Drawables.Read(r, file.Entry.Extension);
+            return (drawables, r.System.LongLength + r.Graphics.LongLength + ParsedBytes(drawables));
         }
         catch (Exception ex) when (ex is NotSupportedException or InvalidDataException or IOException or ArgumentException or IndexOutOfRangeException)
         {
@@ -292,7 +309,7 @@ public sealed class Gta5WorldLoader
 
     private DecodedTexture? Cached(Counters counters, (string Dictionary, string Name, uint Size) key, Func<DecodedTexture?> decode)
     {
-        return counters.Textures.GetOrAdd(key, k => _textures.GetOrAdd(k, _ => decode()));
+        return counters.Textures.GetOrAdd(key, k => _textures.GetOrAdd(k, id => decode() is { } d ? d with { Key = StableKey(id) } : null));
     }
 
     private List<Gta5Texture>? Dictionary(Gta5File ytd)

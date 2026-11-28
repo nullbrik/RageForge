@@ -88,11 +88,17 @@ public sealed class LruCache<TKey, TValue> where TKey : notnull
 
     private void Trim(LinkedListNode<Entry> keep)
     {
-        while (_total > _capacity && _order.Last is { } last && last != keep)
+        var node = _order.Last;
+        while (_total > _capacity && node is not null)
         {
-            _order.RemoveLast();
-            _map.Remove(last.Value.Key);
-            _total -= last.Value.Weight;
+            var previous = node.Previous;
+            if (node != keep && node.Value.Weight > 0)
+            {
+                _order.Remove(node);
+                _map.Remove(node.Value.Key);
+                _total -= node.Value.Weight;
+            }
+            node = previous;
         }
     }
 }
