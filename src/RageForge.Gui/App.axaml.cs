@@ -28,7 +28,7 @@ public partial class App : Application
             {
                 CrashLog.Install();
                 LegacyFiles.Clean();
-                desktop.MainWindow = CreateGta6Window(args);
+                desktop.MainWindow = CreateMainWindow(new Gta6Source(GameFolders.Get(GameKind.Gta6) ?? string.Empty), args);
             }
             else
             {
@@ -58,20 +58,31 @@ public partial class App : Application
             ("Ready", () => Task.CompletedTask),
         ]);
 
-        var launcher = new LauncherWindow();
-        launcher.GameChosen += (game, _) => OnGameChosen(desktop, launcher, game);
-        SwitchTo(desktop, splash, launcher);
+        SwitchTo(desktop, splash, CreateLauncher(desktop));
     }
 
-    private static void OnGameChosen(IClassicDesktopStyleApplicationLifetime desktop, LauncherWindow launcher, GameKind game)
+    public static void BackToLauncher(Window from)
+    {
+        if (Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+            SwitchTo(desktop, from, CreateLauncher(desktop));
+    }
+
+    private static LauncherWindow CreateLauncher(IClassicDesktopStyleApplicationLifetime desktop)
+    {
+        var launcher = new LauncherWindow();
+        launcher.GameChosen += (game, folder) => OnGameChosen(desktop, launcher, game, folder);
+        return launcher;
+    }
+
+    private static void OnGameChosen(IClassicDesktopStyleApplicationLifetime desktop, LauncherWindow launcher, GameKind game, string folder)
     {
         switch (game)
         {
             case GameKind.Gta6:
-                SwitchTo(desktop, launcher, CreateGta6Window([]));
+                SwitchTo(desktop, launcher, CreateMainWindow(new Gta6Source(folder), []));
                 break;
             case GameKind.Gta5:
-                launcher.ShowStatus("GTA V keys loaded. The GTA V explorer is not in the GUI yet: use 'rageforge gtav' in the meantime.");
+                SwitchTo(desktop, launcher, CreateMainWindow(new Gta5Source(folder), []));
                 break;
             default:
                 launcher.ShowStatus("Red Dead Redemption 2 folder saved. RDR2 support is not available yet.");
@@ -89,9 +100,9 @@ public partial class App : Application
         to.Topmost = false;
     }
 
-    private static MainWindow CreateGta6Window(string[] args)
+    private static MainWindow CreateMainWindow(IGameSource source, string[] args)
     {
-        var vm = new MainViewModel(new Gta6Source(GameFolders.Get(GameKind.Gta6) ?? string.Empty));
+        var vm = new MainViewModel(source);
         CrashLog.Report = message => Avalonia.Threading.Dispatcher.UIThread.Post(() => vm.Status = message);
         var window = new MainWindow { DataContext = vm };
         int at = Array.IndexOf(args, "--open");

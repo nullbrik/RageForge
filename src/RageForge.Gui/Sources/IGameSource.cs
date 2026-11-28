@@ -38,4 +38,5 @@ public interface IGameSource : IDisposable
     PreviewViewModel? Open(RowItem row);
     PreviewViewModel? Properties(RowItem row);
     string PathOf(RowItem row);
+    Task<int> ExportAsync(IReadOnlyList<RowItem> rows, string outDir, IProgress<string> progress, CancellationToken ct);
 }

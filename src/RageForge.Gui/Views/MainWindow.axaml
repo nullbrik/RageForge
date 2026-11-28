@@ -21,6 +21,9 @@
         <Menu DockPanel.Dock="Top" Background="{DynamicResource RfChrome}" Padding="2,0">
             <MenuItem Header="_File">
                 <MenuItem Header="_Open game folder..." Name="MenuOpenFolder" InputGesture="Ctrl+O" HotKey="Ctrl+O" />
+                <MenuItem Header="_Change game..." Name="MenuChangeGame" />
+                <Separator IsVisible="{Binding CanExport}" />
+                <MenuItem Header="_Export selection..." Name="MenuExport" InputGesture="Ctrl+E" HotKey="Ctrl+E" IsVisible="{Binding CanExport}" />
                 <Separator />
                 <MenuItem Header="E_xit" Name="MenuExit" />
             </MenuItem>
@@ -267,6 +270,8 @@
                             <MenuItem Header="Copy path" Name="CtxCopyPath" />
                             <Separator />
                             <MenuItem Header="Properties" Name="CtxProperties" />
+                            <Separator IsVisible="{Binding CanExport}" />
+                            <MenuItem Header="Export..." Name="CtxExport" IsVisible="{Binding CanExport}" />
                             <Separator />
                             <MenuItem Header="Open in World" Name="CtxOpenWorld" IsVisible="{Binding HasWorld}" />
                         </ContextMenu>

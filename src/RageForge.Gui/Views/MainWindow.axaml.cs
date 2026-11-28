@@ -19,6 +19,9 @@ public partial class MainWindow : Window
 
         MenuOpenFolder.Click += async (_, _) => await PickGameFolderAsync();
         MenuExit.Click += (_, _) => Close();
+        MenuChangeGame.Click += (_, _) => App.BackToLauncher(this);
+        MenuExport.Click += async (_, _) => await ExportAsync();
+        CtxExport.Click += async (_, _) => await ExportAsync();
         MenuOpen.Click += (_, _) => Vm?.Open(List.SelectedItem as RowItem);
         CtxOpen.Click += (_, _) => Vm?.Open(List.SelectedItem as RowItem);
         MenuCopyName.Click += async (_, _) => await CopyAsync(r => r.Name);
@@ -130,6 +133,18 @@ public partial class MainWindow : Window
             CrashLog.Write("open game folder", ex);
             vm.Status = $"Cannot open the folder: {ex.Message} (details in {CrashLog.PathName})";
         }
+    }
+
+    private async Task ExportAsync()
+    {
+        if (Vm is not { CanExport: true } vm) return;
+        var rows = List.SelectedItems?.OfType<RowItem>().ToList() ?? [];
+        if (rows.Count == 0 && vm.CurrentNode is { } node && node.Kind != NodeKind.Search)
+            rows = [RowItem.ForFolder(node)];
+        if (rows.Count == 0) return;
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Export to", AllowMultiple = false });
+        if (folders.FirstOrDefault()?.TryGetLocalPath() is not { } outDir) return;
+        await vm.ExportAsync(rows, outDir);
     }
 
     private async Task CopyAsync(Func<RowItem, string> pick)

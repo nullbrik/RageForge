@@ -396,5 +396,8 @@ public sealed class Gta6Source : IGameSource
         ? $"{e.Archive}@0x{e.Offset:x}/{e.Display}"
         : row.Store is { } s ? $"{Path.GetRelativePath(FolderPath, s.Path)}/{row.Name}" : row.Folder?.Path ?? row.Name;
 
+    public Task<int> ExportAsync(IReadOnlyList<RowItem> rows, string outDir, IProgress<string> progress, CancellationToken ct) =>
+        throw new NotSupportedException("GTA VI resources are view only.");
+
     public void Dispose() => _indexCts?.Cancel();
 }

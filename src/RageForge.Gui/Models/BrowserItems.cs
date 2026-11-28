@@ -30,6 +30,8 @@ public sealed partial class TreeNode : ObservableObject
     public string? Archive { get; init; }
     public TtpfStore? Store { get; init; }
     public string? Query { get; init; }
+    public string? TypeName { get; init; }
+    public object? Payload { get; init; }
 
     [ObservableProperty] private int _count = -1;
     [ObservableProperty] private bool _isExpanded;
@@ -66,6 +68,7 @@ public sealed class RowItem
     public IndexEntry? Entry { get; init; }
     public TtpfStore? Store { get; init; }
     public TtpfTexture? Texture { get; init; }
+    public object? Payload { get; init; }
 
     public bool IsFolder => Folder is not null;
 
@@ -96,7 +99,7 @@ public sealed class RowItem
     public static RowItem ForFolder(TreeNode n) => new()
     {
         Name = n.Name,
-        Type = n.Kind switch
+        Type = n.TypeName ?? n.Kind switch
         {
             NodeKind.Archive => "RPF9 archive",
             NodeKind.TextureStore => "TTPF store",

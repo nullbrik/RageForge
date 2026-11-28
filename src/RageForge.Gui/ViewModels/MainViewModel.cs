@@ -73,6 +73,26 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
 
     public bool HasIndexMenu => Gta6 is not null;
 
+    public bool CanExport => Source.CanExport;
+
+    public async Task ExportAsync(IReadOnlyList<RowItem> rows, string outDir)
+    {
+        if (!CanExport || rows.Count == 0) return;
+        IsBusy = true;
+        try
+        {
+            await Source.ExportAsync(rows, outDir, new Progress<string>(s => Status = s), CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            Status = $"Export failed: {ex.Message}";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsExplorerMode))]
     private bool _isWorldMode;
