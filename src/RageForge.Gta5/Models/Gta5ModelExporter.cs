@@ -1,12 +1,12 @@
-/* RAGEFORGE - GTA V Ped Exporter */
+/* RAGEFORGE - GTA V Model Exporter */
 
 using RageForge.Gta5.Resources;
 using RageForge.Gta5.Writers;
 
-namespace RageForge.Gta5.Peds;
+namespace RageForge.Gta5.Models;
 
 [Flags]
-public enum Gta5PedExport
+public enum Gta5ModelExport
 {
     None = 0,
     Textures = 1,
@@ -15,14 +15,18 @@ public enum Gta5PedExport
     Raw = 8,
 }
 
-public sealed record Gta5PedExportResult(int Files, int Failed);
+public sealed record Gta5ExportResult(int Files, int Failed);
 
-public static class Gta5PedExporter
+public static class Gta5ModelExporter
 {
-    public static Gta5PedExportResult Export(Gta5ModelResolver resolver, Gta5File ped, string outDir, Gta5PedExport what,
+    public static bool HasParts(Gta5ModelResolver resolver, Gta5File file) =>
+        Gta5ModelResolver.IsPed(file) || (file.Entry.Extension == ".ydd" && resolver.AllParts(file).Count > 1);
+
+    public static Gta5ExportResult Export(Gta5ModelResolver resolver, Gta5File file, string outDir, Gta5ModelExport what,
         IProgress<string>? progress = null, CancellationToken ct = default)
     {
-        string stem = Path.GetFileNameWithoutExtension(ped.Entry.Name);
+        bool ped = Gta5ModelResolver.IsPed(file);
+        string stem = Path.GetFileNameWithoutExtension(file.Entry.Name);
         string root = Path.Combine(outDir, GltfWriter.SafeName(stem));
         Directory.CreateDirectory(root);
         int files = 0, failed = 0;
@@ -44,57 +48,101 @@ public static class Gta5PedExporter
             }
         }
 
-        if (what.HasFlag(Gta5PedExport.Model))
+        var (defaultParts, _) = resolver.Load(file);
+
+        if (what.HasFlag(Gta5ModelExport.Model))
         {
-            progress?.Report($"{stem}: full model...");
-            var (parts, _) = resolver.Load(ped);
-            Write(Path.Combine(root, stem + ".glb"), () => BuildGlb(resolver, ped, parts));
+            progress?.Report($"{stem}: model...");
+            Write(Path.Combine(root, stem + ".glb"), () => BuildGlb(resolver, file, defaultParts));
         }
 
-        if (what.HasFlag(Gta5PedExport.Parts))
+        if (what.HasFlag(Gta5ModelExport.Parts))
         {
-            var parts = resolver.AllParts(ped);
+            var groups = resolver.AllParts(file).GroupBy(PartName).Where(g => g.Any(HasVisibleGeometry)).ToList();
             int i = 0;
-            foreach (var group in parts.GroupBy(p => PartName(p)).Where(g => g.Any(HasVisibleGeometry)))
+            foreach (var group in groups)
             {
-                progress?.Report($"{stem}: part {++i} ({group.Key})...");
+                progress?.Report($"{stem}: part {++i}/{groups.Count} ({group.Key})...");
                 var list = group.ToList();
-                Write(Path.Combine(root, "parts", GltfWriter.SafeName(group.Key) + ".glb"), () => BuildGlb(resolver, ped, list));
+                Write(Path.Combine(root, "parts", GltfWriter.SafeName(group.Key) + ".glb"), () => BuildGlb(resolver, file, list));
             }
         }
 
-        var raw = what.HasFlag(Gta5PedExport.Raw) || what.HasFlag(Gta5PedExport.Textures) ? resolver.PedFiles(ped) : [];
-
-        if (what.HasFlag(Gta5PedExport.Textures))
+        if (what.HasFlag(Gta5ModelExport.Textures))
         {
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var ytd in raw.Where(f => f.Entry.IsResource && f.Entry.Extension == ".ytd"))
+            foreach (var t in Textures(resolver, file, ped, defaultParts).Where(t => t.Decodable && seen.Add(t.Name)))
             {
-                progress?.Report($"{stem}: textures {ytd.Entry.Name}...");
-                foreach (var t in resolver.Dictionary(ytd).Where(t => t.Decodable && seen.Add(t.Name)))
-                    Write(Path.Combine(root, "textures", GltfWriter.SafeName(t.Name) + ".png"), () =>
-                    {
-                        var image = t.Decode();
-                        return PngWriter.Write(image.Rgba, image.Width, image.Height);
-                    });
+                progress?.Report($"{stem}: texture {t.Name}");
+                Write(Path.Combine(root, "textures", GltfWriter.SafeName(t.Name) + ".png"), () =>
+                {
+                    var image = t.Decode();
+                    return PngWriter.Write(image.Rgba, image.Width, image.Height);
+                });
             }
         }
 
-        if (what.HasFlag(Gta5PedExport.Raw))
+        if (what.HasFlag(Gta5ModelExport.Raw))
         {
-            string baseFolder = Gta5ModelResolver.FolderOf(ped);
-            foreach (var f in raw)
+            string baseFolder = Gta5ModelResolver.FolderOf(file);
+            var raw = ped ? resolver.PedFiles(file) : RawFiles(resolver, file, defaultParts);
+            foreach (var f in raw.DistinctBy(f => f.Path, StringComparer.OrdinalIgnoreCase))
             {
                 string rel = f.Path.StartsWith(baseFolder + "\\", StringComparison.OrdinalIgnoreCase)
                     ? f.Path[(baseFolder.Length + 1)..]
-                    : Path.Combine("pedprops", f.Entry.Name);
+                    : Path.Combine(ped ? "pedprops" : "shared", f.Entry.Name);
                 progress?.Report($"{stem}: {rel}");
                 Write(Path.Combine(root, "raw", rel), () => f.Archive.ReadFile(f.Entry));
             }
         }
 
-        return new Gta5PedExportResult(files, failed);
+        return new Gta5ExportResult(files, failed);
     }
+
+    private static IEnumerable<Gta5Texture> Textures(Gta5ModelResolver resolver, Gta5File file, bool ped, List<Gta5Part> parts)
+    {
+        if (ped)
+        {
+            foreach (var ytd in resolver.PedFiles(file).Where(f => f.Entry.IsResource && f.Entry.Extension == ".ytd"))
+                foreach (var t in resolver.Dictionary(ytd))
+                    yield return t;
+            yield break;
+        }
+        foreach (var part in parts)
+        {
+            foreach (var t in part.Drawable.Textures)
+                yield return t;
+            foreach (var name in UsedTextures(part))
+                if (resolver.FindTextureSource(name, part, file).Texture is { } t)
+                    yield return t;
+        }
+        foreach (var ytd in Siblings(resolver, file).Where(f => f.Entry.Extension == ".ytd"))
+            foreach (var t in resolver.Dictionary(ytd))
+                yield return t;
+    }
+
+    private static List<Gta5File> RawFiles(Gta5ModelResolver resolver, Gta5File file, List<Gta5Part> parts)
+    {
+        var raw = new List<Gta5File> { file };
+        raw.AddRange(Siblings(resolver, file));
+        foreach (var part in parts)
+            foreach (var name in UsedTextures(part))
+                if (resolver.FindTextureSource(name, part, file).Dictionary is { } ytd)
+                    raw.Add(ytd);
+        return raw;
+    }
+
+    private static IEnumerable<Gta5File> Siblings(Gta5ModelResolver resolver, Gta5File file)
+    {
+        string stem = Path.GetFileNameWithoutExtension(file.Entry.Name);
+        string baseName = stem.EndsWith("_hi", StringComparison.OrdinalIgnoreCase) ? stem[..^3] : stem;
+        var names = new HashSet<string>([stem, baseName, baseName + "_hi", stem + "+hi", baseName + "+hi"], StringComparer.OrdinalIgnoreCase);
+        return resolver.FilesIn(Gta5ModelResolver.FolderOf(file))
+            .Where(f => f.Path != file.Path && names.Contains(Path.GetFileNameWithoutExtension(f.Entry.Name)));
+    }
+
+    private static IEnumerable<string> UsedTextures(Gta5Part part) =>
+        part.Drawable.Shaders.SelectMany(s => new[] { s.Diffuse, s.Normal }).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase);
 
     private static bool HasVisibleGeometry(Gta5Part p) =>
         p.Drawable.Meshes.Any(m => p.Drawable.ShaderOf(m)?.IsHiddenHairLayer != true);

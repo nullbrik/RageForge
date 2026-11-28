@@ -93,9 +93,11 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
 
     public bool ShowSaveAudio => CanSave && IsAudio && Tracks.Count > 0;
 
-    public Func<RageForge.Gta5.Peds.Gta5PedExport, string, IProgress<string>, Task<RageForge.Gta5.Peds.Gta5PedExportResult>>? PedExport { get; set; }
+    public Func<RageForge.Gta5.Models.Gta5ModelExport, string, IProgress<string>, Task<RageForge.Gta5.Models.Gta5ExportResult>>? ModelExport { get; set; }
 
-    public bool ShowPedExport => PedExport is not null && IsModel;
+    public bool ExportHasParts { get; set; }
+
+    public bool ShowModelExport => ModelExport is not null && IsModel;
 
     public string? SelectedTrackName => SelectedTrack is { } t ? $"{Path.GetFileNameWithoutExtension(Title)}_{t.Index:D2}" : null;
 
@@ -130,7 +132,7 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
         Mode = PreviewMode.Model;
         RequestRender();
         Info = info;
-        OnPropertyChanged(nameof(ShowPedExport));
+        OnPropertyChanged(nameof(ShowModelExport));
     }
 
     public void ShowDictionary(IReadOnlyList<DictTexture> textures, string emptyInfo)

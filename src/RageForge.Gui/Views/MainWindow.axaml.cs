@@ -22,6 +22,9 @@ public partial class MainWindow : Window
         MenuChangeGame.Click += (_, _) => App.BackToLauncher(this);
         MenuExport.Click += async (_, _) => await ExportAsync();
         CtxExport.Click += async (_, _) => await ExportAsync();
+        CtxExportModel.Click += (_, _) => Vm?.RequestModelExport(List.SelectedItem as RowItem);
+        List.ContextRequested += (_, _) =>
+            CtxExportModel.IsVisible = Vm is { } v && List.SelectedItem is RowItem r && v.Source.CanExportModel(r);
         MenuOpen.Click += (_, _) => Vm?.Open(List.SelectedItem as RowItem);
         CtxOpen.Click += (_, _) => Vm?.Open(List.SelectedItem as RowItem);
         MenuCopyName.Click += async (_, _) => await CopyAsync(r => r.Name);
@@ -50,10 +53,11 @@ public partial class MainWindow : Window
         {
             if (Vm is not { } vm) return;
             vm.ViewerRequested += ShowViewer;
-            vm.PedExportRequested += async row =>
+            vm.ModelExportRequested += async row =>
             {
-                if (await ExportPedWindow.AskAsync(this, row.Name) is { } choice)
-                    await vm.ExportPedAsync(row, choice.Folder, choice.What);
+                bool parts = row.Name.EndsWith(".ydd", StringComparison.OrdinalIgnoreCase) || vm.IsPedsMode;
+                if (await ExportModelWindow.AskAsync(this, row.Name, parts) is { } choice)
+                    await vm.ExportModelAsync(row, choice.Folder, choice.What);
             };
             vm.World.ChunkReady += (chunk, scene) => WorldViewport.AddChunk(chunk, scene, chunk.Level);
             vm.World.ChunkDropped += cell => WorldViewport.RemoveChunk(cell);

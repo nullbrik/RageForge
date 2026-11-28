@@ -55,8 +55,8 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
             () => Source.PedItems,
             s => Status = s,
             row => Open(row),
-            row => Source.CanExportPed(row),
-            row => PedExportRequested?.Invoke(row));
+            row => Source.CanExportModel(row),
+            row => ModelExportRequested?.Invoke(row));
         try
         {
             _isDark = File.Exists(ThemePath) && File.ReadAllText(ThemePath).Trim() == "dark";
@@ -195,15 +195,21 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
 
     public event Action<PreviewViewModel>? ViewerRequested;
 
-    public event Action<RowItem>? PedExportRequested;
+    public event Action<RowItem>? ModelExportRequested;
 
-    public async Task ExportPedAsync(RowItem row, string folder, RageForge.Gta5.Peds.Gta5PedExport what)
+    public void RequestModelExport(RowItem? row)
+    {
+        if (row is not null && Source.CanExportModel(row))
+            ModelExportRequested?.Invoke(row);
+    }
+
+    public async Task ExportModelAsync(RowItem row, string folder, RageForge.Gta5.Models.Gta5ModelExport what)
     {
         IsBusy = true;
         try
         {
             var progress = new Progress<string>(s => Status = s);
-            var result = await Source.ExportPedAsync(row, folder, what, progress, CancellationToken.None);
+            var result = await Source.ExportModelAsync(row, folder, what, progress, CancellationToken.None);
             Status = $"{row.Name}: {result.Files:N0} files exported to {folder}" + (result.Failed > 0 ? $", {result.Failed} failed" : string.Empty);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException)

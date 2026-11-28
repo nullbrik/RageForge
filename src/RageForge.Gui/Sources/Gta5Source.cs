@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 using Avalonia.Threading;
 using RageForge.Gta5;
 using RageForge.Gta5.Writers;
-using RageForge.Gta5.Peds;
+using RageForge.Gta5.Models;
 using RageForge.Gta5.Resources;
 using RageForge.Gta5.Rpf7;
 using RageForge.Gta6.Model;
@@ -387,8 +387,8 @@ public sealed class Gta5Source : IGameSource
         }
         if (file.Entry.IsResource && Gta5Drawables.IsModel(file.Entry.Extension) && Resolver() is { } resolver)
         {
-            if (Gta5ModelResolver.IsPed(file))
-                vm.PedExport = (what, dir, progress) => Task.Run(() => Gta5PedExporter.Export(Resolver()!, file, dir, what, progress));
+            vm.ExportHasParts = Gta5ModelResolver.IsPed(file) || file.Entry.Extension == ".ydd";
+            vm.ModelExport = (what, dir, progress) => Task.Run(() => Gta5ModelExporter.Export(Resolver()!, file, dir, what, progress));
             OpenModel(new Gta5ModelLoader(resolver), file, vm);
             return vm;
         }
@@ -440,13 +440,13 @@ public sealed class Gta5Source : IGameSource
     private Gta5ModelResolver? Resolver() =>
         _fs is { } fs && _dictionaries is { } dictionaries ? new Gta5ModelResolver(fs, dictionaries) : null;
 
-    public bool CanExportPed(RowItem row) => row.Payload is Gta5File file && Gta5ModelResolver.IsPed(file);
+    public bool CanExportModel(RowItem row) => row.Payload is Gta5File file && file.Entry.IsResource && Gta5Drawables.IsModel(file.Entry.Extension);
 
-    public Task<Gta5PedExportResult> ExportPedAsync(RowItem row, string outDir, Gta5PedExport what, IProgress<string> progress, CancellationToken ct)
+    public Task<Gta5ExportResult> ExportModelAsync(RowItem row, string outDir, Gta5ModelExport what, IProgress<string> progress, CancellationToken ct)
     {
         if (row.Payload is not Gta5File file || Resolver() is not { } resolver)
             throw new InvalidOperationException("The GTA V archives are not loaded yet.");
-        return Task.Run(() => Gta5PedExporter.Export(resolver, file, outDir, what, progress, ct), ct);
+        return Task.Run(() => Gta5ModelExporter.Export(resolver, file, outDir, what, progress, ct), ct);
     }
 
     private static void OpenModel(Gta5ModelLoader loader, Gta5File file, PreviewViewModel vm) => _ = Task.Run(() =>

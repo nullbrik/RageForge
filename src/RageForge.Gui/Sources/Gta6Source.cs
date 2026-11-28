@@ -403,8 +403,8 @@ public sealed class Gta6Source : IGameSource
 
     public void Dispose() => _indexCts?.Cancel();
 
-    public bool CanExportPed(RowItem row) => false;
+    public bool CanExportModel(RowItem row) => false;
 
-    public Task<RageForge.Gta5.Peds.Gta5PedExportResult> ExportPedAsync(RowItem row, string outDir, RageForge.Gta5.Peds.Gta5PedExport what, IProgress<string> progress, CancellationToken ct) =>
+    public Task<RageForge.Gta5.Models.Gta5ExportResult> ExportModelAsync(RowItem row, string outDir, RageForge.Gta5.Models.Gta5ModelExport what, IProgress<string> progress, CancellationToken ct) =>
         throw new NotSupportedException("GTA VI is view-only.");
 }

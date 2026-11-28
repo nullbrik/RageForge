@@ -340,6 +340,7 @@
                             <MenuItem Header="Properties" Name="CtxProperties" />
                             <Separator IsVisible="{Binding CanExport}" />
                             <MenuItem Header="Export..." Name="CtxExport" IsVisible="{Binding CanExport}" />
+                            <MenuItem Header="Export model..." Name="CtxExportModel" IsVisible="False" />
                             <Separator />
                             <MenuItem Header="Open in World" Name="CtxOpenWorld" IsVisible="{Binding IsNativeWorld}" />
                         </ContextMenu>

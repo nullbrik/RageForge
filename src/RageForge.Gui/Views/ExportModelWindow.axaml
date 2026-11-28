@@ -1,11 +1,11 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        x:Class="RageForge.Gui.Views.ExportPedWindow"
+        x:Class="RageForge.Gui.Views.ExportModelWindow"
         Icon="/Assets/rageforge.ico"
         Width="380" SizeToContent="Height" CanResize="False"
         WindowStartupLocation="CenterOwner"
         Background="{DynamicResource RfSurface}"
-        Title="Export ped">
+        Title="Export model">
 
     <StackPanel Margin="18" Spacing="10">
         <TextBlock Name="PedName" FontSize="15" FontWeight="SemiBold" />
@@ -13,26 +13,26 @@
 
         <CheckBox Name="FullModel" IsChecked="True">
             <StackPanel>
-                <TextBlock Text="Full ped (glTF .glb)" />
-                <TextBlock Text="The assembled character, textures included" FontSize="11" Foreground="{DynamicResource RfSubtle}" />
+                <TextBlock Text="Full model (glTF .glb)" />
+                <TextBlock Text="The whole model as shown in the viewer, textures included" FontSize="11" Foreground="{DynamicResource RfSubtle}" />
             </StackPanel>
         </CheckBox>
         <CheckBox Name="Parts">
             <StackPanel>
-                <TextBlock Text="Ped parts (one .glb per part)" />
-                <TextBlock Text="Every head, hair, top, legs... variant as its own model" FontSize="11" Foreground="{DynamicResource RfSubtle}" />
+                <TextBlock Text="Parts (one .glb per part)" />
+                <TextBlock Text="Every part or variant as its own model" FontSize="11" Foreground="{DynamicResource RfSubtle}" />
             </StackPanel>
         </CheckBox>
         <CheckBox Name="Textures">
             <StackPanel>
                 <TextBlock Text="Textures (PNG)" />
-                <TextBlock Text="Every texture of the ped" FontSize="11" Foreground="{DynamicResource RfSubtle}" />
+                <TextBlock Text="Every texture the model uses" FontSize="11" Foreground="{DynamicResource RfSubtle}" />
             </StackPanel>
         </CheckBox>
         <CheckBox Name="Raw">
             <StackPanel>
                 <TextBlock Text="Raw game files" />
-                <TextBlock Text="yft, ymt, ydd, ytd... copied as they are" FontSize="11" Foreground="{DynamicResource RfSubtle}" />
+                <TextBlock Text="The model and its texture dictionaries, copied as they are" FontSize="11" Foreground="{DynamicResource RfSubtle}" />
             </StackPanel>
         </CheckBox>
 

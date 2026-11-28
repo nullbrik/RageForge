@@ -37,10 +37,10 @@ public partial class ViewerWindow : Window
         };
         SavePngButton.Click += async (_, _) => await SaveAsync("png", Vm?.SelectedName, vm => vm.SelectedPng(RageForge.Gta5.Writers.PngWriter.Write));
         SaveDdsButton.Click += async (_, _) => await SaveAsync("dds", Vm?.SelectedName, vm => vm.SelectedDds());
-        ExportPedButton.Click += async (_, _) =>
+        ExportModelButton.Click += async (_, _) =>
         {
-            if (Vm is not { PedExport: { } export } vm) return;
-            if (await ExportPedWindow.AskAsync(this, Path.GetFileNameWithoutExtension(vm.Title)) is not { } choice) return;
+            if (Vm is not { ModelExport: { } export } vm) return;
+            if (await ExportModelWindow.AskAsync(this, Path.GetFileNameWithoutExtension(vm.Title), vm.ExportHasParts) is not { } choice) return;
             vm.Status = "Exporting...";
             try
             {

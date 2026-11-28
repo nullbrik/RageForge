@@ -49,10 +49,10 @@
                         </StackPanel>
                     </Button>
 
-                    <Button Classes="tool" IsVisible="{Binding ShowPedExport}" Name="ExportPedButton" ToolTip.Tip="Export this ped (model, parts, textures, raw files)">
+                    <Button Classes="tool" IsVisible="{Binding ShowModelExport}" Name="ExportModelButton" ToolTip.Tip="Export this model (glTF, parts, textures, raw files)">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <TextBlock Classes="icon" Text="&#xEDE1;" />
-                            <TextBlock Text="Export ped..." VerticalAlignment="Center" />
+                            <TextBlock Text="Export..." VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
 

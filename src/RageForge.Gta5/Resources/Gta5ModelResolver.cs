@@ -78,13 +78,20 @@ public sealed class Gta5ModelResolver
             .ToList();
     }
 
-    public Gta5Texture? FindTexture(string name, Gta5Part part, Gta5File root)
+    public Gta5Texture? FindTexture(string name, Gta5Part part, Gta5File root) => FindTextureSource(name, part, root).Texture;
+
+    public (Gta5Texture? Texture, Gta5File? Dictionary) FindTextureSource(string name, Gta5Part part, Gta5File root)
     {
-        return part.Drawable.Textures.FirstOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
-            ?? Lookup(_dictionaries[name].Where(f => FolderOf(f).Equals(part.Folder, StringComparison.OrdinalIgnoreCase)), name)
-            ?? Lookup(Sources(root), name)
-            ?? Lookup(_dictionaries[name], name);
+        if (part.Drawable.Textures.FirstOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } embedded)
+            return (embedded, null);
+        var hit = Lookup(_dictionaries[name].Where(f => FolderOf(f).Equals(part.Folder, StringComparison.OrdinalIgnoreCase)), name);
+        if (hit.Texture is null) hit = Lookup(Sources(root), name);
+        if (hit.Texture is null) hit = Lookup(_dictionaries[name], name);
+        return hit;
     }
+
+    public IEnumerable<Gta5File> FilesIn(string folder) =>
+        _fs.Under(folder).Where(f => !f.Entry.IsArchive && FolderOf(f).Equals(folder, StringComparison.OrdinalIgnoreCase));
 
     private List<(Gta5File File, (string Slot, int Variant) Part)> Components(Gta5File file)
     {
@@ -156,11 +163,11 @@ public sealed class Gta5ModelResolver
         return textures ?? [];
     }
 
-    private Gta5Texture? Lookup(IEnumerable<Gta5File> dictionaries, string name)
+    private (Gta5Texture? Texture, Gta5File? Dictionary) Lookup(IEnumerable<Gta5File> dictionaries, string name)
     {
         foreach (var file in dictionaries)
             if (Dictionary(file).FirstOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } hit)
-                return hit;
-        return null;
+                return (hit, file);
+        return (null, null);
     }
 }
