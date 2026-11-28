@@ -63,6 +63,7 @@ public sealed class Gta5Source : IGameSource
     private IReadOnlyList<RowItem> _pedItems = [];
     private IBrowserHost? _host;
     private Gta5FileSystem? _fs;
+    private ILookup<string, Gta5File>? _dictionaries;
 
     public Gta5Source(string folder)
     {
@@ -100,6 +101,7 @@ public sealed class Gta5Source : IGameSource
         _pedItems = [];
         _fs?.Dispose();
         _fs = null;
+        _dictionaries = null;
         Host.Navigate(_root);
 
         if (!Directory.Exists(folder))
@@ -117,6 +119,7 @@ public sealed class Gta5Source : IGameSource
                 var keys = Gta5Game.LoadKeys(folder);
                 var opened = Gta5FileSystem.Open(folder, keys);
                 var files = opened.Files.Where(f => !f.Entry.IsArchive).ToList();
+                _dictionaries = Gta5ModelLoader.IndexDictionaries(files);
                 return (opened, BuildTree(opened), BuildCategories(files), WorldRows(files), PedRows(files));
             });
             if (folder != FolderPath)
@@ -373,6 +376,11 @@ public sealed class Gta5Source : IGameSource
             OpenTextureDictionary(file, vm);
             return vm;
         }
+        if (file.Entry.IsResource && Gta5Drawables.IsModel(file.Entry.Extension) && _fs is { } fs && _dictionaries is { } dictionaries)
+        {
+            OpenModel(new Gta5ModelLoader(fs, dictionaries), file, vm);
+            return vm;
+        }
         _ = Task.Run(() =>
         {
             string info, text;
@@ -400,6 +408,25 @@ public sealed class Gta5Source : IGameSource
         });
         return vm;
     }
+
+    private static void OpenModel(Gta5ModelLoader loader, Gta5File file, PreviewViewModel vm) => _ = Task.Run(() =>
+    {
+        try
+        {
+            var (meshes, info) = loader.Load(file);
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (meshes.Count == 0)
+                    vm.ShowText($"{file.Entry.Name}    no geometry", info);
+                else
+                    vm.ShowMeshes(meshes, info);
+            });
+        }
+        catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or IOException or ArgumentException)
+        {
+            Dispatcher.UIThread.Post(() => vm.ShowText("Cannot read this model", ex.Message));
+        }
+    });
 
     private static void OpenTextureDictionary(Gta5File file, PreviewViewModel vm) => _ = Task.Run(() =>
     {

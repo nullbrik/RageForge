@@ -1,0 +1,312 @@
+/* RAGEFORGE - GTA V Drawable */
+
+using System.Numerics;
+using RageForge.Core.Hashing;
+
+namespace RageForge.Gta5.Resources;
+
+public enum Gta5RenderBucket : byte
+{
+    Opaque = 0,
+    Alpha = 1,
+    Decal = 2,
+    Cutout = 3,
+}
+
+public sealed record Gta5Shader(uint NameHash, Gta5RenderBucket Bucket, string? Diffuse, string? Normal, float OrderNumber = 0)
+{
+    public static readonly uint PedHairSpiked = Joaat.Hash("ped_hair_spiked");
+
+    public bool IsHiddenHairLayer => NameHash == PedHairSpiked && OrderNumber > 0;
+}
+
+public sealed class Gta5Mesh
+{
+    public required Vector3[] Positions { get; init; }
+    public Vector3[]? Normals { get; init; }
+    public Vector2[]? Uv { get; init; }
+    public byte[]? Colors { get; init; }
+    public required uint[] Indices { get; init; }
+    public int Shader { get; init; }
+}
+
+public sealed class Gta5Drawable
+{
+    public required string Name { get; init; }
+    public required List<Gta5Mesh> Meshes { get; init; }
+    public required List<Gta5Shader> Shaders { get; init; }
+    public required List<Gta5Texture> Textures { get; init; }
+    public int Bones { get; init; }
+
+    public Gta5Shader? ShaderOf(Gta5Mesh mesh) => mesh.Shader >= 0 && mesh.Shader < Shaders.Count ? Shaders[mesh.Shader] : null;
+}
+
+public static class Gta5Drawables
+{
+    public const int DrawableVersion = 165;
+    public const int FragmentVersion = 162;
+    public const int OldFragmentVersion = 160;
+
+    private const int MaxItems = 4096;
+    private static readonly uint DiffuseSampler = Joaat.Hash("diffusesampler");
+    private static readonly uint BumpSampler = Joaat.Hash("bumpsampler");
+    private static readonly uint OrderNumber = Joaat.Hash("ordernumber");
+    private static readonly uint[] DiffuseFallbacks =
+    [
+        Joaat.Hash("diffusesampler2"), Joaat.Hash("texturesamp"), Joaat.Hash("platebgsampler"), Joaat.Hash("diffusesamplerextra"),
+    ];
+
+    public static bool IsModel(string extension) => extension is ".ydr" or ".yft" or ".ydd";
+
+    public static List<Gta5Drawable> Read(Rsc7Resource r, string extension)
+    {
+        switch (extension)
+        {
+            case ".ydr":
+                Require(r, DrawableVersion);
+                return [ReadDrawable(r, Rsc7Resource.SystemBase, null)];
+            case ".yft":
+                if (r.Version != FragmentVersion && r.Version != OldFragmentVersion)
+                    Require(r, FragmentVersion);
+                ulong drawable = r.U64(Rsc7Resource.SystemBase + 0x30);
+                if (drawable == 0)
+                    throw new InvalidDataException("fragment has no drawable.");
+                return [ReadDrawable(r, drawable, null)];
+            case ".ydd":
+                Require(r, DrawableVersion);
+                return ReadDictionary(r);
+            default:
+                throw new NotSupportedException($"{extension} is not a model.");
+        }
+    }
+
+    private static void Require(Rsc7Resource r, int version)
+    {
+        if (r.Version != version)
+            throw new NotSupportedException($"resource version {r.Version} not supported (expected {version}).");
+    }
+
+    private static List<Gta5Drawable> ReadDictionary(Rsc7Resource r)
+    {
+        ulong root = Rsc7Resource.SystemBase;
+        ulong hashes = r.U64(root + 0x20);
+        int count = Count(r.U16(root + 0x38));
+        ulong list = r.U64(root + 0x30);
+        var drawables = new List<Gta5Drawable>(count);
+        for (int i = 0; i < count; i++)
+        {
+            ulong item = r.U64(list + (ulong)i * 8);
+            if (item == 0) continue;
+            uint hash = hashes != 0 ? r.U32(hashes + (ulong)i * 4) : 0;
+            string fallback = hashes != 0 ? $"0x{hash:x8}" : $"drawable_{i}";
+            drawables.Add(ReadDrawable(r, item, fallback, Gta5PedComponents.NameOf(hash)));
+        }
+        return drawables;
+    }
+
+    private static int Count(int n) => n <= MaxItems ? n : throw new InvalidDataException($"list claims {n} items.");
+
+    public static Gta5Drawable ReadDrawable(Rsc7Resource r, ulong p, string? fallbackName, string? overrideName = null)
+    {
+        ulong shaderGroup = r.U64(p + 0x10);
+        var (shaders, textures) = shaderGroup != 0 ? ReadShaderGroup(r, shaderGroup) : ([], []);
+        var bones = ReadBones(r, r.U64(p + 0x18));
+
+        ulong models = 0;
+        foreach (ulong lod in (ulong[])[0x50, 0x58, 0x60, 0x68])
+            if ((models = r.U64(p + lod)) != 0) break;
+
+        var meshes = new List<Gta5Mesh>();
+        if (models != 0)
+        {
+            ulong list = r.U64(models);
+            int count = Count(r.U16(models + 8));
+            for (int i = 0; i < count; i++)
+                ReadModel(r, r.U64(list + (ulong)i * 8), bones, meshes);
+        }
+
+        string name = overrideName ?? (r.String(r.U64(p + 0xA8)) is { Length: > 0 } n ? n.Split(".#")[0] : fallbackName ?? "drawable");
+        return new Gta5Drawable { Name = name, Meshes = meshes, Shaders = shaders, Textures = textures, Bones = bones.Length };
+    }
+
+    private static (List<Gta5Shader>, List<Gta5Texture>) ReadShaderGroup(Rsc7Resource r, ulong p)
+    {
+        ulong dict = r.U64(p + 0x08);
+        var textures = dict != 0 ? Gta5TextureDictionary.Read(r, dict) : [];
+        ulong list = r.U64(p + 0x10);
+        int count = Count(r.U16(p + 0x18));
+        var shaders = new List<Gta5Shader>(count);
+        for (int i = 0; i < count; i++)
+            shaders.Add(ReadShader(r, r.U64(list + (ulong)i * 8)));
+        return (shaders, textures);
+    }
+
+    private static Gta5Shader ReadShader(Rsc7Resource r, ulong p)
+    {
+        ulong parameters = r.U64(p);
+        uint name = r.U32(p + 0x08);
+        int count = r.U8(p + 0x10);
+        var bucket = (Gta5RenderBucket)(r.U8(p + 0x11) & 3);
+
+        ulong hashes = parameters + (ulong)count * 16;
+        for (int i = 0; i < count; i++)
+            hashes += (ulong)r.U8(parameters + (ulong)i * 16) * 16;
+
+        string? diffuse = null, normal = null, fallback = null;
+        float order = 0;
+        for (int i = 0; i < count; i++)
+        {
+            ulong param = parameters + (ulong)i * 16;
+            if (r.U8(param) != 0)
+            {
+                if (r.U32(hashes + (ulong)i * 4) == OrderNumber && r.U64(param + 8) is var vector and not 0)
+                    order = BitConverter.ToSingle(r.Span(vector, 4));
+                continue;
+            }
+            ulong texture = r.U64(param + 8);
+            if (texture == 0 || r.String(r.U64(texture + 0x28)) is not { Length: > 0 } textureName) continue;
+            uint hash = r.U32(hashes + (ulong)i * 4);
+            if (hash == DiffuseSampler) diffuse = textureName;
+            else if (hash == BumpSampler) normal = textureName;
+            else if (fallback is null && DiffuseFallbacks.Contains(hash)) fallback = textureName;
+        }
+        return new Gta5Shader(name, bucket, diffuse ?? fallback, normal, order);
+    }
+
+    private static Matrix4x4[] ReadBones(Rsc7Resource r, ulong skeleton)
+    {
+        if (skeleton == 0) return [];
+        ulong inverted = r.U64(skeleton + 0x28);
+        int count = r.U16(skeleton + 0x5E);
+        if (inverted == 0 || count == 0 || count > MaxItems) return [];
+        var bones = new Matrix4x4[count];
+        for (int i = 0; i < count; i++)
+        {
+            var f = r.Span(inverted + (ulong)i * 64, 64);
+            var m = new Matrix4x4(
+                F(f, 0), F(f, 1), F(f, 2), 0,
+                F(f, 4), F(f, 5), F(f, 6), 0,
+                F(f, 8), F(f, 9), F(f, 10), 0,
+                F(f, 12), F(f, 13), F(f, 14), 1);
+            bones[i] = Matrix4x4.Invert(m, out var world) ? world : Matrix4x4.Identity;
+        }
+        return bones;
+    }
+
+    private static float F(ReadOnlySpan<byte> b, int i) => BitConverter.ToSingle(b[(i * 4)..]);
+
+    private static void ReadModel(Rsc7Resource r, ulong p, Matrix4x4[] bones, List<Gta5Mesh> meshes)
+    {
+        if (p == 0 || (r.U16(p + 0x2C) & 1) == 0) return;
+        ulong geometries = r.U64(p + 0x08);
+        int count = Count(r.U16(p + 0x10));
+        ulong mapping = r.U64(p + 0x20);
+        uint binding = r.U32(p + 0x28);
+        bool skinned = ((binding >> 8) & 0xFF) != 0;
+        int bone = (int)(binding >> 24);
+        Matrix4x4? transform = !skinned && bone > 0 && bone < bones.Length ? bones[bone] : null;
+
+        for (int i = 0; i < count; i++)
+        {
+            int shader = mapping != 0 ? r.U16(mapping + (ulong)i * 2) : -1;
+            var mesh = ReadGeometry(r, r.U64(geometries + (ulong)i * 8), shader, transform);
+            if (mesh is not null)
+                meshes.Add(mesh);
+        }
+    }
+
+    private static Gta5Mesh? ReadGeometry(Rsc7Resource r, ulong p, int shader, Matrix4x4? transform)
+    {
+        if (p == 0) return null;
+        ulong vb = r.U64(p + 0x18);
+        ulong ib = r.U64(p + 0x38);
+        if (vb == 0 || ib == 0) return null;
+
+        int stride = r.U16(vb + 0x08);
+        ulong data = r.U64(vb + 0x10);
+        if (data == 0) data = r.U64(vb + 0x20);
+        int vertexCount = (int)r.U32(vb + 0x18);
+        var layout = Gta5VertexLayout.Read(r, r.U64(vb + 0x30));
+        if (data == 0 || vertexCount == 0 || stride == 0 || !layout.Has(Gta5VertexSemantic.Position))
+            return null;
+        if (layout.Type(Gta5VertexSemantic.Position) != Gta5VertexType.Float3)
+            throw new NotSupportedException($"position type {layout.Type(Gta5VertexSemantic.Position)} not supported.");
+        if (layout.PackedSize != stride)
+            throw new InvalidDataException($"vertex layout {layout.Flags:x}/{layout.Types:x16} packs {layout.PackedSize} bytes, stride is {stride}.");
+
+        var vertices = r.Span(data, vertexCount * stride);
+        if (vertices.Length < vertexCount * stride)
+            throw new InvalidDataException("vertex data truncated.");
+
+        var positions = new Vector3[vertexCount];
+        int po = layout.Offset(Gta5VertexSemantic.Position);
+        for (int i = 0; i < vertexCount; i++)
+        {
+            var v = Vec3(vertices, i * stride + po);
+            positions[i] = transform is { } t ? Vector3.Transform(v, t) : v;
+        }
+
+        Vector3[]? normals = null;
+        if (layout.Has(Gta5VertexSemantic.Normal) && layout.Type(Gta5VertexSemantic.Normal) == Gta5VertexType.Float3)
+        {
+            normals = new Vector3[vertexCount];
+            int no = layout.Offset(Gta5VertexSemantic.Normal);
+            for (int i = 0; i < vertexCount; i++)
+            {
+                var n = Vec3(vertices, i * stride + no);
+                normals[i] = transform is { } t ? Vector3.Normalize(Vector3.TransformNormal(n, t)) : n;
+            }
+        }
+
+        Vector2[]? uv = null;
+        if (layout.Has(Gta5VertexSemantic.TexCoord0))
+        {
+            int uo = layout.Offset(Gta5VertexSemantic.TexCoord0);
+            var type = layout.Type(Gta5VertexSemantic.TexCoord0);
+            if (type is Gta5VertexType.Float2 or Gta5VertexType.Half2)
+            {
+                uv = new Vector2[vertexCount];
+                for (int i = 0; i < vertexCount; i++)
+                {
+                    int o = i * stride + uo;
+                    uv[i] = type == Gta5VertexType.Float2
+                        ? new Vector2(BitConverter.ToSingle(vertices[o..]), BitConverter.ToSingle(vertices[(o + 4)..]))
+                        : new Vector2((float)BitConverter.ToHalf(vertices[o..]), (float)BitConverter.ToHalf(vertices[(o + 2)..]));
+                }
+            }
+        }
+
+        byte[]? colors = null;
+        if (layout.Has(Gta5VertexSemantic.Colour0) && layout.Type(Gta5VertexSemantic.Colour0) == Gta5VertexType.Colour)
+        {
+            colors = new byte[vertexCount * 4];
+            int co = layout.Offset(Gta5VertexSemantic.Colour0);
+            for (int i = 0; i < vertexCount; i++)
+            {
+                int o = i * stride + co;
+                colors[i * 4] = vertices[o + 2];
+                colors[i * 4 + 1] = vertices[o + 1];
+                colors[i * 4 + 2] = vertices[o];
+                colors[i * 4 + 3] = vertices[o + 3];
+            }
+        }
+
+        int indexCount = (int)r.U32(ib + 0x08);
+        var indexData = r.Span(r.U64(ib + 0x10), indexCount * 2);
+        if (indexData.Length < indexCount * 2)
+            throw new InvalidDataException("index data truncated.");
+        var indices = new uint[indexCount - indexCount % 3];
+        for (int i = 0; i < indices.Length; i++)
+        {
+            uint index = BitConverter.ToUInt16(indexData[(i * 2)..]);
+            if (index >= vertexCount)
+                throw new InvalidDataException($"index {index} out of {vertexCount} vertices.");
+            indices[i] = index;
+        }
+
+        return new Gta5Mesh { Positions = positions, Normals = normals, Uv = uv, Colors = colors, Indices = indices, Shader = shader };
+    }
+
+    private static Vector3 Vec3(ReadOnlySpan<byte> b, int o) =>
+        new(BitConverter.ToSingle(b[o..]), BitConverter.ToSingle(b[(o + 4)..]), BitConverter.ToSingle(b[(o + 8)..]));
+}

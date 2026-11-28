@@ -7,12 +7,15 @@ public static class Gta5TextureDictionary
     public const int LegacyVersion = 13;
     private const int MaxTextures = 4096;
 
-    public static List<Gta5Texture> Read(Rsc7Resource r) => Read(r, Rsc7Resource.SystemBase);
-
-    public static List<Gta5Texture> Read(Rsc7Resource r, ulong pointer)
+    public static List<Gta5Texture> Read(Rsc7Resource r)
     {
         if (r.Version != LegacyVersion)
             throw new NotSupportedException($"texture dictionary version {r.Version} not supported (expected {LegacyVersion}).");
+        return Read(r, Rsc7Resource.SystemBase);
+    }
+
+    public static List<Gta5Texture> Read(Rsc7Resource r, ulong pointer)
+    {
         ulong list = r.U64(pointer + 0x30);
         int count = r.U16(pointer + 0x38);
         if (count > MaxTextures)

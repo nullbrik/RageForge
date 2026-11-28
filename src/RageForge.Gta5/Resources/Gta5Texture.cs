@@ -64,10 +64,22 @@ public sealed class Gta5Texture
         return data;
     }
 
-    public DecodedImage Decode()
+    public DecodedImage Decode() => Decode(0);
+
+    public DecodedImage Decode(uint maxDim)
     {
         if (!Decodable)
             throw new NotSupportedException($"{Name}: format {FormatName} not supported.");
-        return new DecodedImage(TexelDecoder.ToRgba(Format, ReadData(1), Width, Height), Width, Height);
+        int level = 0;
+        if (maxDim > 0)
+            while (level + 1 < Levels && Math.Max(Width >> level, Height >> level) > maxDim)
+                level++;
+        long skip = 0;
+        for (int i = 0; i < level; i++)
+            skip += LevelSize(i);
+        uint w = Math.Max(Width >> level, 1), h = Math.Max(Height >> level, 1);
+        var data = new byte[LevelSize(level)];
+        _resource.Span(DataPointer + (ulong)skip, data.Length).CopyTo(data);
+        return new DecodedImage(TexelDecoder.ToRgba(Format, data, w, h), w, h);
     }
 }

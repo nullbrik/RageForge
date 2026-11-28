@@ -24,6 +24,8 @@ static class Gta5Commands
                 ["find", var root, var text, ..] => Find(root, text, Count(rest, 3, 100)),
                 ["extract", var root, var path, var outDir] => Extract(root, path, outDir),
                 ["textures", var root, var path, "--check"] => CheckTextures(root, path),
+                ["models", var root, var path, "--check"] => CheckModels(root, path),
+                ["models", var root, var path] => Models(root, path),
                 ["textures", var root, var path] => Textures(root, path, null, false),
                 ["textures", var root, var path, var outDir, ..] => Textures(root, path, outDir, rest.Contains("--dds")),
                 _ => Usage(),
@@ -47,6 +49,8 @@ static class Gta5Commands
         Console.WriteLine("  rageforge gtav extract <gameRoot> <path> <outDir>      Extract a file or a whole folder");
         Console.WriteLine("  rageforge gtav textures <gameRoot> <ytd> [outDir] [--dds]  List or export a texture dictionary as PNG (and DDS)");
         Console.WriteLine("  rageforge gtav textures <gameRoot> <path> --check      Decode every .ytd under a path and report failures");
+        Console.WriteLine("  rageforge gtav models <gameRoot> <ydr|yft|ydd>         Describe the meshes and textures of a model");
+        Console.WriteLine("  rageforge gtav models <gameRoot> <path> --check        Read every model under a path and report failures");
     }
 
     private static int Usage()
@@ -219,6 +223,63 @@ static class Gta5Commands
         Console.WriteLine($"{dicts:N0}/{files.Count:N0} dictionaries, {textures:N0} textures read in {sw.Elapsed.TotalSeconds:F1} s, {failed:N0} failed");
         foreach (var (name, (n, example)) in formats.OrderByDescending(k => k.Value.Count))
             Console.WriteLine($"  {name,-12} {n,8:N0}   e.g. {example}");
+        return failed > 0 ? 1 : 0;
+    }
+
+    private static int Models(string root, string path)
+    {
+        using var fs = OpenFs(root);
+        if (fs.Find(path) is not { } file || !file.Entry.IsResource || !Gta5Drawables.IsModel(file.Entry.Extension))
+        {
+            Console.Error.WriteLine($"No model at '{path}'.");
+            return 1;
+        }
+        foreach (var d in Gta5Drawables.Read(Rsc7Resource.FromEntry(file.Archive, file.Entry), file.Entry.Extension))
+        {
+            Console.WriteLine($"{d.Name}: {d.Meshes.Count} meshes, {d.Shaders.Count} shaders, {d.Textures.Count} embedded textures, {d.Bones} bones");
+            foreach (var m in d.Meshes)
+            {
+                var s = d.ShaderOf(m);
+                var min = m.Positions.Aggregate(new System.Numerics.Vector3(float.MaxValue), System.Numerics.Vector3.Min);
+                var max = m.Positions.Aggregate(new System.Numerics.Vector3(float.MinValue), System.Numerics.Vector3.Max);
+                Console.WriteLine($"  {m.Positions.Length,6} v {m.Indices.Length / 3,6} t  uv {(m.Uv is null ? "-" : "y")} n {(m.Normals is null ? "-" : "y")}  {s?.Bucket,-7} diffuse {s?.Diffuse ?? "-",-32} box {min:F2} .. {max:F2}");
+            }
+        }
+        return 0;
+    }
+
+    private static int CheckModels(string root, string path)
+    {
+        using var fs = OpenFs(root);
+        var files = fs.Under(path).Where(f => f.Entry.IsResource && Gta5Drawables.IsModel(f.Entry.Extension)).ToList();
+        int ok = 0, failed = 0;
+        long meshes = 0, withDiffuse = 0, withUv = 0;
+        var errors = new Dictionary<string, (int Count, string Example)>();
+        var sw = Stopwatch.StartNew();
+        foreach (var f in files)
+        {
+            try
+            {
+                foreach (var d in Gta5Drawables.Read(Rsc7Resource.FromEntry(f.Archive, f.Entry), f.Entry.Extension))
+                    foreach (var m in d.Meshes)
+                    {
+                        meshes++;
+                        if (d.ShaderOf(m)?.Diffuse is not null) withDiffuse++;
+                        if (m.Uv is not null) withUv++;
+                    }
+                ok++;
+            }
+            catch (Exception e) when (e is NotSupportedException or InvalidDataException or ArgumentException or IOException or IndexOutOfRangeException)
+            {
+                failed++;
+                var key = $"{f.Entry.Extension} {e.GetType().Name}: {System.Text.RegularExpressions.Regex.Replace(e.Message, @"[0-9a-fx]{2,}", "#")}";
+                var seen = errors.GetValueOrDefault(key, (0, f.Path));
+                errors[key] = (seen.Item1 + 1, seen.Item2);
+            }
+        }
+        Console.WriteLine($"{ok:N0}/{files.Count:N0} models read in {sw.Elapsed.TotalSeconds:F1} s, {meshes:N0} meshes ({withDiffuse:N0} with a diffuse texture, {withUv:N0} with UVs)");
+        foreach (var (k, (n, example)) in errors.OrderByDescending(e => e.Value.Count).Take(25))
+            Console.WriteLine($"  {n,7:N0}  {k}{Environment.NewLine}           e.g. {example}");
         return failed > 0 ? 1 : 0;
     }
 }

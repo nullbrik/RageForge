@@ -98,6 +98,15 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
 
     public byte[]? SelectedDds() => CanSaveTextures ? SelectedDictTexture?.Dds?.Invoke() : null;
 
+    public void ShowMeshes(List<DecodedMesh> meshes, string info)
+    {
+        _meshList = meshes;
+        Meshes = meshes;
+        Mode = PreviewMode.Model;
+        RequestRender();
+        Info = info;
+    }
+
     public void ShowDictionary(IReadOnlyList<DictTexture> textures, string emptyInfo)
     {
         if (textures.Count == 0)
