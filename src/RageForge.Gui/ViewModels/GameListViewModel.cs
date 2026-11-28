@@ -16,10 +16,12 @@ public sealed partial class GameListViewModel : ViewModelBase
     private readonly Func<IReadOnlyList<RowItem>> _items;
     private readonly string _pending;
     private readonly Action<string> _status;
+    private readonly Action<RowItem>? _open;
     private IReadOnlyList<RowItem> _all = [];
 
-    public GameListViewModel(string placeholder, string pending, Func<IReadOnlyList<RowItem>> items, Action<string> status)
+    public GameListViewModel(string placeholder, string pending, Func<IReadOnlyList<RowItem>> items, Action<string> status, Action<RowItem>? open = null)
     {
+        _open = open;
         Placeholder = placeholder;
         _pending = pending;
         _items = items;
@@ -78,6 +80,9 @@ public sealed partial class GameListViewModel : ViewModelBase
             _status("Select an item first.");
             return;
         }
-        _status(_pending);
+        if (_open is not null)
+            _open(Selected);
+        else
+            _status(_pending);
     }
 }

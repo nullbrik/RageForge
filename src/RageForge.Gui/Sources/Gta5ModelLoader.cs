@@ -32,13 +32,14 @@ public sealed class Gta5ModelLoader
 
     public (List<DecodedMesh> Meshes, string Info) Load(Gta5File file)
     {
-        var all = Gta5Drawables.Read(Rsc7Resource.FromEntry(file.Archive, file.Entry), file.Entry.Extension);
-        var drawables = DefaultOutfit(all);
+        var (parts, total) = Parts(file);
+        var drawables = parts.Select(p => p.Drawable).ToList();
         var sources = Sources(file).ToList();
         var meshes = new List<DecodedMesh>();
         int textured = 0, missing = 0;
-        foreach (var d in drawables)
+        foreach (var (d, from) in parts)
         {
+            string folder = Folder(from);
             foreach (var m in d.Meshes)
             {
                 var shader = d.ShaderOf(m);
@@ -46,29 +47,61 @@ public sealed class Gta5ModelLoader
                 DecodedTexture? texture = null;
                 if (shader?.Diffuse is { } name && m.Uv is not null)
                 {
-                    texture = FindTexture(name, d.Textures, sources);
+                    texture = FindTexture(name, d.Textures, sources, folder);
                     if (texture is null) missing++;
                     else textured++;
                 }
-                var normal = shader?.Normal is { } normalName && m.Uv is not null ? FindTexture(normalName, d.Textures, sources) : null;
+                var normal = shader?.Normal is { } normalName && m.Uv is not null ? FindTexture(normalName, d.Textures, sources, folder) : null;
                 meshes.Add(Convert(m, shader, texture, normal));
             }
         }
         long vertices = meshes.Sum(m => (long)m.Positions.Count);
         long triangles = meshes.Sum(m => (long)m.Indices.Count / 3);
         string names = drawables.Count == 1 ? (drawables[0].Name == "drawable" ? Path.GetFileNameWithoutExtension(file.Entry.Name) : drawables[0].Name)
-            : drawables.Count == all.Count ? $"{all.Count} drawables" : $"{drawables.Count} of {all.Count} drawables (first variant of each part)";
+            : drawables.Count == total ? $"{total} drawables" : $"{drawables.Count} of {total} parts (first variant of each)";
         string info = $"{names}    {meshes.Count} meshes ({textured} textured{(missing > 0 ? $", {missing} textures not found" : string.Empty)})    {vertices:N0} vertices    {triangles:N0} triangles";
         return (meshes, info);
     }
 
-    private static List<Gta5Drawable> DefaultOutfit(List<Gta5Drawable> drawables)
+    private static string Folder(Gta5File file) => file.Path[..file.Path.LastIndexOf('\\')];
+
+    private List<(Gta5Drawable Drawable, Gta5File From)> Read(Gta5File file) =>
+        Gta5Drawables.Read(Rsc7Resource.FromEntry(file.Archive, file.Entry), file.Entry.Extension).Select(d => (d, file)).ToList();
+
+    private (List<(Gta5Drawable Drawable, Gta5File From)> Parts, int Total) Parts(Gta5File file)
     {
-        var parsed = drawables.Select(d => (Drawable: d, Part: Gta5PedComponents.Parse(d.Name))).ToList();
+        if (file.Entry.Extension == ".yft" && Gta5Categorizer.IsPedModel(file.Path))
+        {
+            string stem = Path.GetFileNameWithoutExtension(file.Entry.Name);
+            string folder = Folder(file) + "\\" + stem;
+            var components = _fs.Under(folder)
+                .Where(f => f.Entry.IsResource && f.Entry.Extension == ".ydd" && Folder(f).Equals(folder, StringComparison.OrdinalIgnoreCase))
+                .Select(f => (File: f, Part: Gta5PedComponents.Parse(Path.GetFileNameWithoutExtension(f.Entry.Name))))
+                .Where(c => c.Part is not null)
+                .ToList();
+            if (components.Count > 0)
+            {
+                var chosen = components.GroupBy(c => c.Part!.Value.Slot)
+                    .Select(g => g.OrderBy(c => c.Part!.Value.Variant).ThenBy(c => c.File.Entry.Name.Length).First().File);
+                return (chosen.SelectMany(Read).ToList(), components.Count);
+            }
+            if (_fs.Find(Folder(file) + "\\" + stem + ".ydd") is { } ydd)
+            {
+                var all = Read(ydd);
+                return (DefaultOutfit(all), all.Count);
+            }
+        }
+        var drawables = Read(file);
+        return (DefaultOutfit(drawables), drawables.Count);
+    }
+
+    private static List<(Gta5Drawable Drawable, Gta5File From)> DefaultOutfit(List<(Gta5Drawable Drawable, Gta5File From)> drawables)
+    {
+        var parsed = drawables.Select(d => (Item: d, Part: Gta5PedComponents.Parse(d.Drawable.Name))).ToList();
         if (parsed.Count < 2 || parsed.Any(p => p.Part is null))
             return drawables;
         return parsed.GroupBy(p => p.Part!.Value.Slot)
-            .Select(g => g.MinBy(p => p.Part!.Value.Variant).Drawable)
+            .Select(g => g.MinBy(p => p.Part!.Value.Variant).Item)
             .ToList();
     }
 
@@ -89,11 +122,12 @@ public sealed class Gta5ModelLoader
                 yield return f;
     }
 
-    private DecodedTexture? FindTexture(string name, List<Gta5Texture> embedded, List<Gta5File> sources)
+    private DecodedTexture? FindTexture(string name, List<Gta5Texture> embedded, List<Gta5File> sources, string folder)
     {
         if (_decoded.TryGetValue(name, out var cached))
             return cached;
         var texture = embedded.FirstOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+            ?? Lookup(_dictionaries[name].Where(f => Folder(f).Equals(folder, StringComparison.OrdinalIgnoreCase)), name)
             ?? Lookup(sources, name)
             ?? Lookup(_dictionaries[name], name);
         DecodedTexture? decoded = null;

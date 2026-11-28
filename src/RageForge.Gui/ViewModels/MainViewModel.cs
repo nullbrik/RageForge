@@ -51,9 +51,10 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
             s => Status = s);
         GamePeds = new GameListViewModel(
             "Search characters (a_m_, csb_, a_c_...)",
-            "Character assembly is not available for this game yet. This list shows the ped models found in the archives.",
+            "Select a character and press Load selected (or double-click it) to open it in a 3D viewer.",
             () => Source.PedItems,
-            s => Status = s);
+            s => Status = s,
+            row => Open(row));
         try
         {
             _isDark = File.Exists(ThemePath) && File.ReadAllText(ThemePath).Trim() == "dark";
