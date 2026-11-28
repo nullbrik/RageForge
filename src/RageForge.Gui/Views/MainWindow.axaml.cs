@@ -87,6 +87,7 @@ public partial class MainWindow : Window
             vm.GameWorld.UploadBacklog = () => GameWorldViewport.UploadBacklog;
             vm.GameWorld.NativeFormats = GameWorldViewport.IsNative;
             vm.GameWorld.StreamStarted += (target, radius, camera) => GameWorldViewport.BeginStreaming(target, radius, camera);
+            vm.GameWorld.WaterReady += (triangles, holes) => GameWorldViewport.SetWater(triangles, holes);
         };
         Closed += (_, _) => Vm?.Dispose();
     }

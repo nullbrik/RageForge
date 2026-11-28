@@ -36,16 +36,16 @@ public sealed class Gta5MapStreamer
     private const float NearRadius = 250f;
     private const float DetailLod = 60f;
     private const float NearLod = 150f;
-    private const uint DetailTextureSize = 128;
-    private const uint LodTextureSize = 128;
-    private const uint DetailBlockSize = 512;
+    private const uint TextureSize = 128;
+    private const uint NearBlockSize = 512;
+    private const uint FarBlockSize = 256;
     private const uint LodBlockSize = 256;
+    private const uint DistantBlockSize = 128;
 
     private static readonly float[] Splits = [0f, 300f, 900f, 1800f, 3600f];
 
     private readonly Gta5World _world;
-    private readonly Gta5WorldLoader _detail;
-    private readonly Gta5WorldLoader _lod;
+    private readonly Gta5WorldLoader _loader;
     private readonly Dictionary<Gta5Chunk, long> _loaded = [];
     private readonly Dictionary<Gta5Chunk, CancellationTokenSource> _loading = [];
     private readonly Dictionary<Gta5Chunk, double> _retiring = [];
@@ -59,8 +59,7 @@ public sealed class Gta5MapStreamer
     public Gta5MapStreamer(Gta5World world)
     {
         _world = world;
-        _detail = new Gta5WorldLoader(world, DetailTextureSize, DetailBlockSize);
-        _lod = new Gta5WorldLoader(world, LodTextureSize, LodBlockSize);
+        _loader = new Gta5WorldLoader(world, TextureSize, LodBlockSize);
     }
 
     public event Action<Gta5Chunk, Scene>? ChunkReady;
@@ -71,16 +70,29 @@ public sealed class Gta5MapStreamer
 
     public Func<TtpfFormat, bool> NativeFormats
     {
-        set
-        {
-            _detail.NativeFormats = value;
-            _lod.NativeFormats = value;
-        }
+        set => _loader.NativeFormats = value;
     }
 
     public bool IsStreaming => _streaming;
 
+    public int Hour
+    {
+        get => _loader.Hour;
+        set
+        {
+            if (value == _loader.Hour) return;
+            _loader.Hour = value;
+            Reload();
+        }
+    }
+
     public Gta5MapIndex Index => _world.Index;
+
+    public float[] WaterTriangles => _waterTriangles ??= Gta5Water.Triangles(_world.Water.SelectMany(a => a.Quads));
+
+    public IReadOnlyList<Vector4> WaterHoles => [.. _world.Water.Select(a => a.Bounds)];
+
+    private float[]? _waterTriangles;
 
     public void Start(Vector2 camera, float height)
     {
@@ -299,7 +311,13 @@ public sealed class Gta5MapStreamer
             entities = entities.FindAll(e => TierOf(e) == chunk.Tier);
         if (entities.Count == 0) return (null, 0);
         var placed = _world.Expand(entities);
-        var (scene, _, _) = (chunk.Level == 0 ? _detail : _lod).Build(placed, SizeOf(chunk.Level), ct);
+        uint blocks = chunk.Level switch
+        {
+            0 => chunk.Tier == Gta5StreamTier.Far ? FarBlockSize : NearBlockSize,
+            1 => LodBlockSize,
+            _ => DistantBlockSize,
+        };
+        var (scene, _, _) = _loader.Build(placed, SizeOf(chunk.Level), ct, null, blocks);
         if (scene.Instances.Count == 0) return (null, 0);
         long bytes = scene.Batches.Concat(scene.ModelBatches.Values.SelectMany(l => l))
             .Sum(b => (long)b.Vertices.Length * sizeof(float) + (long)b.Indices.Length * (b.Vertices.Length / SceneBatcher.Stride <= ushort.MaxValue + 1 ? sizeof(ushort) : sizeof(uint)));

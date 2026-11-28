@@ -52,6 +52,8 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
             Source.Kind == GameKind.Gta5 ? (row, progress, ct) => Source.LoadWorldAsync(row, progress, ct) : null,
             Source is Gta5Source gta5 ? async (progress, ct) => new Gta5MapStreamer(await gta5.WorldAsync(progress, ct)) : null,
             Gta5Source.CenterOf);
+        if (source is Gta5Source gta5Source)
+            GameWorld.HourChanged += hour => gta5Source.Hour = hour;
         try
         {
             _isDark = File.Exists(ThemePath) && File.ReadAllText(ThemePath).Trim() == "dark";

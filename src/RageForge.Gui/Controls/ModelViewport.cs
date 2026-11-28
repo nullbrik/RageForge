@@ -245,6 +245,10 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private readonly int[] _uLayer = new int[4];
     private int _skyProgram, _skyVao, _skyVbo, _sInvVp, _sEye, _sSun, _sSunColor, _sZenith, _sHorizon, _sNight;
     private int _waterProgram, _waterVao, _waterVbo, _wVp, _wArea, _wEye, _wLight, _wLightColor, _wZenith, _wHorizon, _wDeep, _wFog;
+    private int _wMesh, _wHole0, _wHole1, _meshWaterVao, _meshWaterVbo, _meshWaterCount;
+    private float[]? _waterTriangles;
+    private Vector4[] _waterHoles = [];
+    private volatile bool _waterDirty;
     private int _msFbo, _msColor, _msDepth, _msW, _msH;
     private bool _msFailed;
     private bool _contextLost;
@@ -612,12 +616,13 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         """;
 
     private const string WaterVertexShader = """
-        layout(location = 0) in vec2 aPos;
+        layout(location = 0) in vec3 aPos;
         uniform mat4 uVp;
         uniform vec4 uArea;
+        uniform highp int uMesh;
         out vec3 vWorld;
         void main() {
-            vWorld = vec3(uArea.x + aPos.x * uArea.w, uArea.y, uArea.z + aPos.y * uArea.w);
+            vWorld = uMesh == 1 ? aPos : vec3(uArea.x + aPos.x * uArea.w, uArea.y, uArea.z + aPos.y * uArea.w);
             gl_Position = uVp * vec4(vWorld, 1.0);
         }
         """;
@@ -631,9 +636,18 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         uniform vec4 uHorizon;
         uniform vec4 uDeep;
         uniform vec4 uFog;
+        uniform highp int uMesh;
+        uniform vec4 uHole0;
+        uniform vec4 uHole1;
         out vec4 fragColor;
 
+        bool inside(vec2 g, vec4 hole) {
+            return all(greaterThan(g, hole.xy)) && all(lessThan(g, hole.zw));
+        }
+
         void main() {
+            vec2 g = vec2(vWorld.x, -vWorld.z);
+            if (uMesh == 0 && (inside(g, uHole0) || inside(g, uHole1))) discard;
             vec2 p = vWorld.xz;
             vec3 n = normalize(vec3(
                 sin(p.x * 0.21 + p.y * 0.13) * 0.035 + sin(p.x * 0.83 - p.y * 0.57) * 0.018 + sin(p.x * 2.7 + p.y * 1.9) * 0.008,
@@ -708,6 +722,10 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _wHorizon = gl.GetUniformLocationString(_waterProgram, "uHorizon");
             _wDeep = gl.GetUniformLocationString(_waterProgram, "uDeep");
             _wFog = gl.GetUniformLocationString(_waterProgram, "uFog");
+            _wMesh = gl.GetUniformLocationString(_waterProgram, "uMesh");
+            _wHole0 = gl.GetUniformLocationString(_waterProgram, "uHole0");
+            _wHole1 = gl.GetUniformLocationString(_waterProgram, "uHole1");
+            _waterDirty = true;
 
             _generateMipmap = Proc<GenerateMipmapFn>(gl, "glGenerateMipmap");
             _uniform4f = Proc<Uniform4fFn>(gl, "glUniform4f");
@@ -1626,11 +1644,58 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         _uniform4f?.Invoke(_wHorizon, a.Horizon.X, a.Horizon.Y, a.Horizon.Z, 0);
         _uniform4f?.Invoke(_wDeep, a.WaterDeep.X, a.WaterDeep.Y, a.WaterDeep.Z, 0);
         _uniform4f?.Invoke(_wFog, a.Horizon.X, a.Horizon.Y, a.Horizon.Z, FogDensity(a));
+        if (_waterDirty) UploadWater(gl);
+        var holes = _waterHoles;
+        var h0 = holes.Length > 0 ? holes[0] : new Vector4(1, 1, 0, 0);
+        var h1 = holes.Length > 1 ? holes[1] : new Vector4(1, 1, 0, 0);
+        _uniform4f?.Invoke(_wHole0, h0.X, h0.Y, h0.Z, h0.W);
+        _uniform4f?.Invoke(_wHole1, h1.X, h1.Y, h1.Z, h1.W);
+        gl.Uniform1i(_wMesh, 0);
         gl.Enable(GL_BLEND);
         blendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         gl.BindVertexArray(_waterVao);
         gl.DrawArrays(GL_TRIANGLES, 0, (IntPtr)6);
+        if (_meshWaterVao != 0 && _meshWaterCount > 0)
+        {
+            gl.Uniform1i(_wMesh, 1);
+            gl.BindVertexArray(_meshWaterVao);
+            gl.DrawArrays(GL_TRIANGLES, 0, (IntPtr)_meshWaterCount);
+        }
         gl.Disable(GL_BLEND);
+    }
+
+    public void SetWater(float[]? zUpTriangles, IReadOnlyList<Vector4> holes)
+    {
+        _waterTriangles = zUpTriangles;
+        _waterHoles = [.. holes];
+        _waterDirty = true;
+        RequestNextFrameRendering();
+    }
+
+    private unsafe void UploadWater(GlInterface gl)
+    {
+        _waterDirty = false;
+        if (_meshWaterVao != 0) gl.DeleteVertexArray(_meshWaterVao);
+        if (_meshWaterVbo != 0) gl.DeleteBuffer(_meshWaterVbo);
+        _meshWaterVao = _meshWaterVbo = _meshWaterCount = 0;
+        if (_waterTriangles is not { Length: >= 9 } source) return;
+        var data = new float[source.Length - source.Length % 3];
+        for (int i = 0; i + 2 < data.Length; i += 3)
+        {
+            data[i] = source[i];
+            data[i + 1] = source[i + 2];
+            data[i + 2] = -source[i + 1];
+        }
+        _meshWaterVao = gl.GenVertexArray();
+        gl.BindVertexArray(_meshWaterVao);
+        _meshWaterVbo = gl.GenBuffer();
+        gl.BindBuffer(GL_ARRAY_BUFFER, _meshWaterVbo);
+        fixed (float* p = data)
+            gl.BufferData(GL_ARRAY_BUFFER, data.Length * sizeof(float), (IntPtr)p, GL_STATIC_DRAW);
+        gl.EnableVertexAttribArray(0);
+        gl.VertexAttribPointer(0, 3, GL_FLOAT, 0, 12, IntPtr.Zero);
+        gl.BindVertexArray(0);
+        _meshWaterCount = data.Length / 3;
     }
 
     private void DrawChunks(GlInterface gl, Vector4[] planes, Vector3 eye, bool blended)
@@ -1842,10 +1907,11 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         if (_gridVbo != 0) gl.DeleteBuffer(_gridVbo);
         if (_program != 0) gl.DeleteProgram(_program);
         if (_gridProgram != 0) gl.DeleteProgram(_gridProgram);
-        foreach (var vao in new[] { _skyVao, _waterVao })
+        foreach (var vao in new[] { _skyVao, _waterVao, _meshWaterVao })
             if (vao != 0) gl.DeleteVertexArray(vao);
-        foreach (var vbo in new[] { _skyVbo, _waterVbo })
+        foreach (var vbo in new[] { _skyVbo, _waterVbo, _meshWaterVbo })
             if (vbo != 0) gl.DeleteBuffer(vbo);
+        _meshWaterVao = _meshWaterVbo = _meshWaterCount = 0;
         foreach (var program in new[] { _skyProgram, _waterProgram })
             if (program != 0) gl.DeleteProgram(program);
         _gridVao = _gridVbo = _program = _gridProgram = 0;

@@ -481,8 +481,11 @@ public sealed class Gta5Source : IGameSource
         if (row.Payload is not Gta5File { Entry.Extension: ".ymap" } file)
             throw new InvalidOperationException("Select a map placement (ymap) first.");
         var world = await WorldAsync(progress, ct);
-        return await Task.Run(() => new Gta5WorldLoader(world).Load(file, progress, ct), ct);
+        int hour = Hour;
+        return await Task.Run(() => new Gta5WorldLoader(world) { Hour = hour }.Load(file, progress, ct), ct);
     }
+
+    public int Hour { get; set; } = 13;
 
     public async Task<Gta5World> WorldAsync(IProgress<string> progress, CancellationToken ct)
     {

@@ -53,6 +53,7 @@ public sealed partial class GameListViewModel : ViewModelBase
     public event Action<Gta5Chunk, Scene>? ChunkReady;
     public event Action<Gta5Chunk>? ChunkDropped;
     public event Action<Vector3, float, float>? StreamStarted;
+    public event Action<float[], IReadOnlyList<Vector4>>? WaterReady;
 
     public Func<int> UploadBacklog { get; set; } = () => 0;
 
@@ -71,6 +72,46 @@ public sealed partial class GameListViewModel : ViewModelBase
     [ObservableProperty] private bool _isLoading;
     [ObservableProperty] private string _sceneInfo = string.Empty;
     [ObservableProperty] private bool _isStreaming;
+    [ObservableProperty] private double _timeOfDay = DayHour;
+    [ObservableProperty] private bool _showWater = true;
+
+    private const double DawnHour = 6.75;
+    private const double DayHour = 13.0;
+    private const double SunsetHour = 18.25;
+    private const double NightHour = 23.0;
+
+    public event Action<int>? HourChanged;
+
+    public bool IsDawn => Math.Abs(TimeOfDay - DawnHour) < 0.01;
+    public bool IsDay => Math.Abs(TimeOfDay - DayHour) < 0.01;
+    public bool IsSunset => Math.Abs(TimeOfDay - SunsetHour) < 0.01;
+    public bool IsNight => Math.Abs(TimeOfDay - NightHour) < 0.01;
+
+    [RelayCommand]
+    private void SetTime(string preset) => TimeOfDay = preset switch
+    {
+        "dawn" => DawnHour,
+        "sunset" => SunsetHour,
+        "night" => NightHour,
+        _ => DayHour,
+    };
+
+    [RelayCommand]
+    private void ToggleWater() => ShowWater = !ShowWater;
+
+    partial void OnTimeOfDayChanged(double value)
+    {
+        OnPropertyChanged(nameof(IsDawn));
+        OnPropertyChanged(nameof(IsDay));
+        OnPropertyChanged(nameof(IsSunset));
+        OnPropertyChanged(nameof(IsNight));
+        int hour = (int)Math.Floor(value) % 24;
+        HourChanged?.Invoke(hour);
+        if (_streamer is { } streamer)
+            streamer.Hour = hour;
+        if (!IsStreaming && _loadedRow is not null)
+            Reload();
+    }
 
     public bool HasScene => Scene is not null || IsStreaming;
 
@@ -96,6 +137,7 @@ public sealed partial class GameListViewModel : ViewModelBase
             var streamer = await _openStream(new Progress<string>(s => { if (cts == _loadCts) SceneInfo = s; }), cts.Token);
             if (cts != _loadCts) return;
             Attach(streamer);
+            WaterReady?.Invoke(streamer.WaterTriangles, streamer.WaterHoles);
             var center = (Selected is { } row ? _centerOf?.Invoke(row) : null) ?? Gta5MapStreamer.Downtown;
             _loadedRow = null;
             Scene = null;
@@ -125,6 +167,7 @@ public sealed partial class GameListViewModel : ViewModelBase
         StopStreaming();
         _streamer = streamer;
         streamer.UploadBacklog = () => UploadBacklog();
+        streamer.Hour = (int)Math.Floor(TimeOfDay) % 24;
         streamer.NativeFormats = f => NativeFormats(f);
         streamer.ChunkReady += (chunk, scene) => ChunkReady?.Invoke(chunk, scene);
         streamer.ChunkDropped += chunk => ChunkDropped?.Invoke(chunk);

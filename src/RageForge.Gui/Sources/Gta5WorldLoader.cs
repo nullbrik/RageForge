@@ -27,19 +27,19 @@ public sealed record Gta5SceneStats(int Objects, int Models, int Textured, int U
 public sealed class Gta5WorldLoader
 {
     private const float BatchCell = 200f;
-    private const int Hour = 13;
-    private const int DictionaryCacheSize = 192;
-    private const int DrawableCacheSize = 384;
-    private const long TextureCacheBytes = 768L << 20;
+    private const long DictionaryCacheBytes = 384L << 20;
+    private const long DrawableCacheBytes = 512L << 20;
+    private const long TextureCacheBytes = 256L << 20;
     private const uint FallbackSize = 16;
 
     private readonly Gta5World _world;
     private readonly uint _maxTexture;
     private readonly uint _maxBlocks;
-    private readonly ConcurrentDictionary<string, Lazy<List<Gta5Texture>?>> _dictionaries = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, Lazy<List<Gta5Drawable>?>> _drawables = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<(string Dictionary, string Name), Lazy<DecodedTexture?>> _textures = new();
-    private long _textureBytes;
+    private readonly LruCache<string, (List<Gta5Texture>? List, long Bytes)> _dictionaries = new(DictionaryCacheBytes,
+        d => d.Bytes, StringComparer.OrdinalIgnoreCase);
+    private readonly LruCache<string, (List<Gta5Drawable>? List, long Bytes)> _drawables = new(DrawableCacheBytes, d => d.Bytes, StringComparer.OrdinalIgnoreCase);
+    private readonly LruCache<(string Dictionary, string Name, uint Size), DecodedTexture?> _textures = new(TextureCacheBytes,
+        t => t is { } d ? d.Rgba.LongLength + (d.Blocks?.Bytes ?? 0) : 1);
 
     public Gta5WorldLoader(Gta5World world, uint maxTexture = 512, uint maxBlocks = 0)
     {
@@ -50,9 +50,12 @@ public sealed class Gta5WorldLoader
 
     public Func<TtpfFormat, bool> NativeFormats { get; set; } = _ => false;
 
+    public int Hour { get; set; } = 13;
+
     private sealed class Counters
     {
         public int Textured, Untextured, Unknown, WithoutFile, Unreadable;
+        public uint Blocks;
         public readonly ConcurrentDictionary<string, byte> MissingTextures = new(StringComparer.OrdinalIgnoreCase);
     }
 
@@ -71,13 +74,12 @@ public sealed class Gta5WorldLoader
         return new WorldScene(scene, Focus(shown), info);
     }
 
-    public (Scene Scene, Gta5SceneStats Stats, List<Gta5MapEntity> Shown) Build(IReadOnlyList<Gta5MapEntity> placed, float batchCell, CancellationToken ct, Action<string>? progress = null)
+    public (Scene Scene, Gta5SceneStats Stats, List<Gta5MapEntity> Shown) Build(IReadOnlyList<Gta5MapEntity> placed, float batchCell, CancellationToken ct, Action<string>? progress = null, uint blocks = 0)
     {
         var finite = placed.Where(IsFinite).ToList();
         var entities = finite.Where(IsShown).ToList();
         var archetypes = entities.Select(e => e.Archetype).Distinct().ToList();
-        var counters = new Counters();
-        if (_drawables.Count > DrawableCacheSize) _drawables.Clear();
+        var counters = new Counters { Blocks = blocks > 0 ? blocks : _maxBlocks };
         var drawables = _drawables;
         var loaded = new ConcurrentDictionary<uint, SceneModel>();
         int done = 0;
@@ -159,9 +161,9 @@ public sealed class Gta5WorldLoader
         return new Vector4(center, radius);
     }
 
-    private SceneModel? LoadModel(Gta5Archetype archetype, Gta5ModelSource source, ConcurrentDictionary<string, Lazy<List<Gta5Drawable>?>> cache, Counters counters)
+    private SceneModel? LoadModel(Gta5Archetype archetype, Gta5ModelSource source, LruCache<string, (List<Gta5Drawable>? List, long Bytes)> cache, Counters counters)
     {
-        var drawables = cache.GetOrAdd(source.File.Path, _ => new Lazy<List<Gta5Drawable>?>(() => Read(source.File))).Value;
+        var drawables = cache.GetOrAdd(source.File.Path, _ => Read(source.File)).List;
         if (drawables is null) return null;
         var drawable = source.Drawable != 0 ? drawables.FirstOrDefault(d => d.Hash == source.Drawable) : drawables.FirstOrDefault();
         if (drawable is null) return null;
@@ -174,7 +176,7 @@ public sealed class Gta5WorldLoader
             DecodedTexture? texture = null;
             if (shader?.Diffuse is { } wanted && m.Uv is not null)
             {
-                texture = Texture(wanted, drawable, archetype, source);
+                texture = Texture(wanted, drawable, archetype, source, counters.Blocks);
                 if (texture is null)
                 {
                     Interlocked.Increment(ref counters.Untextured);
@@ -184,7 +186,7 @@ public sealed class Gta5WorldLoader
             }
             var mesh = Gta5ModelLoader.Convert(m, shader, texture, null);
             if (texture is null && shader is { IsTerrain: true } && m.Uv is not null)
-                Terrain(mesh, m, shader, drawable, archetype, source);
+                Terrain(mesh, m, shader, drawable, archetype, source, counters.Blocks);
             if (mesh.Pass == MaterialPass.Decal && mesh.Texture is null && mesh.Terrain is null) continue;
             mesh.Positions.TrimExcess();
             mesh.Indices.TrimExcess();
@@ -198,13 +200,13 @@ public sealed class Gta5WorldLoader
 
     private static readonly DecodedTexture WhiteMask = new() { Rgba = [255, 255, 255, 255], Width = 1, Height = 1, Mip = 0 };
 
-    private void Terrain(DecodedMesh mesh, Gta5Mesh m, Gta5Shader shader, Gta5Drawable drawable, Gta5Archetype archetype, Gta5ModelSource source)
+    private void Terrain(DecodedMesh mesh, Gta5Mesh m, Gta5Shader shader, Gta5Drawable drawable, Gta5Archetype archetype, Gta5ModelSource source, uint blocks)
     {
         var layers = new DecodedTexture?[4];
         DecodedTexture? previous = null;
         for (int i = 0; i < layers.Length; i++)
         {
-            var layer = i < shader.Layers.Count && shader.Layers[i] is { } name ? Texture(name, drawable, archetype, source) : null;
+            var layer = i < shader.Layers.Count && shader.Layers[i] is { } name ? Texture(name, drawable, archetype, source, blocks) : null;
             layers[i] = layer ?? previous;
             previous = layers[i];
         }
@@ -212,7 +214,7 @@ public sealed class Gta5WorldLoader
             for (int i = 0; i < layers.Length && layers[i] is null; i++)
                 layers[i] = first;
         if (layers[0] is null) return;
-        var lookup = shader.Lookup is { } l ? Texture(l, drawable, archetype, source) : null;
+        var lookup = shader.Lookup is { } l ? Texture(l, drawable, archetype, source, blocks) : null;
         int count = m.Positions.Length;
         var weights = new byte[count * 4];
         for (int i = 0; i < count; i++)
@@ -233,73 +235,63 @@ public sealed class Gta5WorldLoader
         mesh.VertexTint = weights;
     }
 
-    private static List<Gta5Drawable>? Read(Gta5File file)
+    private static (List<Gta5Drawable>? List, long Bytes) Read(Gta5File file)
     {
         try
         {
-            return Gta5Drawables.Read(file.ReadResource(), file.Entry.Extension);
+            var r = file.ReadResource();
+            return (Gta5Drawables.Read(r, file.Entry.Extension), r.System.LongLength + r.Graphics.LongLength);
         }
         catch (Exception ex) when (ex is NotSupportedException or InvalidDataException or IOException or ArgumentException or IndexOutOfRangeException)
         {
-            return null;
+            return (null, 1);
         }
     }
 
-    private DecodedTexture? Texture(string name, Gta5Drawable drawable, Gta5Archetype archetype, Gta5ModelSource source)
+    private DecodedTexture? Texture(string name, Gta5Drawable drawable, Gta5Archetype archetype, Gta5ModelSource source, uint blocks)
     {
         string key = name.ToLowerInvariant();
         if (drawable.Textures.FirstOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } embedded)
-            return Cached(($"{source.File.Path}#{drawable.Hash}", key), () => Decode(embedded));
+            return Cached(($"{source.File.Path}#{drawable.Hash}", key, blocks), () => Decode(embedded, blocks));
         foreach (var ytd in _world.TextureDictionaries(archetype.TextureDictionary))
         {
-            var hit = Cached((ytd.Path, key), () =>
-                Dictionary(ytd)?.FirstOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } t ? Decode(t) : null);
+            var hit = Cached((ytd.Path, key, blocks), () =>
+                Dictionary(ytd)?.FirstOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } t ? Decode(t, blocks) : null);
             if (hit is not null) return hit;
         }
         return null;
     }
 
-    private DecodedTexture? Cached((string Dictionary, string Name) key, Func<DecodedTexture?> decode)
+    private DecodedTexture? Cached((string Dictionary, string Name, uint Size) key, Func<DecodedTexture?> decode)
     {
-        if (Interlocked.Read(ref _textureBytes) > TextureCacheBytes)
-        {
-            _textures.Clear();
-            Interlocked.Exchange(ref _textureBytes, 0);
-        }
-        var lazy = _textures.GetOrAdd(key, _ => new Lazy<DecodedTexture?>(() =>
-        {
-            var texture = decode();
-            if (texture is { } t) Interlocked.Add(ref _textureBytes, t.Rgba.LongLength + (t.Blocks?.Bytes ?? 0));
-            return texture;
-        }));
-        return lazy.Value;
+        return _textures.GetOrAdd(key, _ => decode());
     }
 
     private List<Gta5Texture>? Dictionary(Gta5File ytd)
     {
-        if (_dictionaries.Count > DictionaryCacheSize) _dictionaries.Clear();
-        return _dictionaries.GetOrAdd(ytd.Path, _ => new Lazy<List<Gta5Texture>?>(() =>
+        return _dictionaries.GetOrAdd(ytd.Path, _ =>
         {
             try
             {
-                return Gta5TextureDictionary.Read(ytd.ReadResource());
+                var r = ytd.ReadResource();
+                return (Gta5TextureDictionary.Read(r), r.System.LongLength + r.Graphics.LongLength);
             }
             catch (Exception ex) when (ex is NotSupportedException or InvalidDataException or IOException or ArgumentException or IndexOutOfRangeException)
             {
-                return null;
+                return (null, 1);
             }
-        })).Value;
+        }).List;
     }
 
-    private DecodedTexture? Decode(Gta5Texture texture)
+    private DecodedTexture? Decode(Gta5Texture texture, uint blocks)
     {
         if (!texture.Decodable) return null;
         try
         {
-            if (_maxBlocks > 0 && texture.Depth <= 1 && Compressed(texture.Format) is { } format && NativeFormats(format))
+            if (blocks > 0 && texture.Depth <= 1 && Compressed(texture.Format) is { } format && NativeFormats(format))
             {
-                int first = texture.LevelFor(_maxBlocks);
-                var blocks = new MipChain
+                int first = texture.LevelFor(blocks);
+                var chain = new MipChain
                 {
                     Format = format,
                     Width = Math.Max(texture.Width >> first, 1),
@@ -307,7 +299,7 @@ public sealed class Gta5WorldLoader
                     Levels = texture.ReadLevels(first),
                 };
                 var small = texture.Decode(FallbackSize);
-                return new DecodedTexture { Rgba = small.Rgba, Width = small.Width, Height = small.Height, Mip = 0, Blocks = blocks };
+                return new DecodedTexture { Rgba = small.Rgba, Width = small.Width, Height = small.Height, Mip = 0, Blocks = chain };
             }
             var image = texture.Decode(_maxTexture);
             return new DecodedTexture { Rgba = image.Rgba, Width = image.Width, Height = image.Height, Mip = 0 };

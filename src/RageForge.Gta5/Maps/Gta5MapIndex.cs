@@ -13,11 +13,11 @@ public sealed class Gta5MapIndex
 {
     public const int MaxLevel = 4;
     public const float CellSize = 200f;
-    private const int CacheSize = 768;
+    private const long CachedEntities = 250_000;
 
     private readonly Map[] _maps;
     private readonly Dictionary<Gta5MapCell, int[]> _cells;
-    private readonly ConcurrentDictionary<int, Gta5MapData?> _cache = new();
+    private readonly LruCache<int, Gta5MapData?> _cache = new(CachedEntities, d => d?.Entities.Count ?? 1);
 
     private sealed class Map(Gta5File file, Gta5MapData data)
     {
@@ -180,20 +180,15 @@ public sealed class Gta5MapIndex
         return list;
     }
 
-    private Gta5MapData? Data(int i)
+    private Gta5MapData? Data(int i) => _cache.GetOrAdd(i, at =>
     {
-        if (_cache.TryGetValue(i, out var cached)) return cached;
-        Gta5MapData? data;
         try
         {
-            data = Gta5MapData.Read(_maps[i].File.ReadResource());
+            return Gta5MapData.Read(_maps[at].File.ReadResource());
         }
         catch (Exception ex) when (ex is NotSupportedException or InvalidDataException or IOException or ArgumentException or IndexOutOfRangeException)
         {
-            data = null;
+            return null;
         }
-        if (_cache.Count >= CacheSize) _cache.Clear();
-        _cache[i] = data;
-        return data;
-    }
+    });
 }

@@ -15,8 +15,9 @@ public sealed class Gta5World
     private readonly Dictionary<uint, Gta5Archetype> _archetypes;
     private readonly Dictionary<uint, uint> _textureParents;
 
-    private Gta5World(Dictionary<string, Dictionary<uint, Gta5File>> files, Dictionary<uint, Gta5Archetype> archetypes, Dictionary<uint, uint> textureParents, int unreadable, Gta5MapIndex index)
+    private Gta5World(Dictionary<string, Dictionary<uint, Gta5File>> files, Dictionary<uint, Gta5Archetype> archetypes, Dictionary<uint, uint> textureParents, int unreadable, Gta5MapIndex index, IReadOnlyList<Gta5WaterArea> water)
     {
+        Water = water;
         _files = files;
         _archetypes = archetypes;
         _textureParents = textureParents;
@@ -25,6 +26,8 @@ public sealed class Gta5World
     }
 
     public Gta5MapIndex Index { get; }
+
+    public IReadOnlyList<Gta5WaterArea> Water { get; }
 
     public int ArchetypeCount => _archetypes.Count;
     public int TextureParentCount => _textureParents.Count;
@@ -70,7 +73,20 @@ public sealed class Gta5World
             }
         }
         var maps = Gta5MapIndex.Build(Gta5MapSelection.Active(all, progress), progress, ct);
-        return new Gta5World(index, archetypes, parents, unreadable, maps);
+        var water = new List<Gta5WaterArea>();
+        foreach (var f in ordered.Where(f => Gta5Water.IsWaterFile(f.Entry.Name) && f.Path.Contains(@"\levels\gta5\", StringComparison.OrdinalIgnoreCase))
+                     .GroupBy(f => f.Entry.Name, StringComparer.OrdinalIgnoreCase).Select(g => g.Last()))
+        {
+            try
+            {
+                water.Add(Gta5Water.Read(f.Read()));
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or System.Xml.XmlException or ArgumentException)
+            {
+                unreadable++;
+            }
+        }
+        return new Gta5World(index, archetypes, parents, unreadable, maps, water);
     }
 
     public static int Priority(Gta5File f) =>
