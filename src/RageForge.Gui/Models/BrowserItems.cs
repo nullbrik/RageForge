@@ -73,6 +73,18 @@ public sealed class RowItem
         ? (Folder!.Count >= 0 ? $"{Folder.Count:N0} items" : string.Empty)
         : FormatSize(Size);
 
+    public static Comparison<RowItem> Order(string column, bool descending)
+    {
+        Comparison<RowItem> cmp = column switch
+        {
+            "Type" => (a, b) => string.Compare(a.Type, b.Type, StringComparison.OrdinalIgnoreCase),
+            "Size" => (a, b) => a.Size.CompareTo(b.Size),
+            "Location" => (a, b) => string.Compare(a.Location, b.Location, StringComparison.OrdinalIgnoreCase),
+            _ => (a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase),
+        };
+        return descending ? (a, b) => cmp(b, a) : cmp;
+    }
+
     public static string FormatSize(ulong b) => b switch
     {
         >= 1UL << 30 => $"{b / (double)(1UL << 30):F2} GB",

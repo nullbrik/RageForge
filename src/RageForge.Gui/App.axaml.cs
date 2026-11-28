@@ -6,6 +6,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using RageForge.Gui.Sources;
 using RageForge.Gui.ViewModels;
 using RageForge.Gui.Views;
 
@@ -90,7 +91,7 @@ public partial class App : Application
 
     private static MainWindow CreateGta6Window(string[] args)
     {
-        var vm = new MainViewModel();
+        var vm = new MainViewModel(new Gta6Source(GameFolders.Get(GameKind.Gta6) ?? string.Empty));
         CrashLog.Report = message => Avalonia.Threading.Dispatcher.UIThread.Post(() => vm.Status = message);
         var window = new MainWindow { DataContext = vm };
         int at = Array.IndexOf(args, "--open");
