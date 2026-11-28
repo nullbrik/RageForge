@@ -55,21 +55,24 @@ public sealed class Gta5Source : IGameSource
         [".rpf"] = "RPF7 archive",
     };
 
+    private readonly TreeNode _categoriesRoot = new() { Kind = NodeKind.CategoriesRoot, Name = "Categories" };
     private readonly TreeNode _root = new() { Kind = NodeKind.ArchivesRoot, Name = "Archives" };
+    private IReadOnlyList<RowItem> _worldItems = [];
+    private IReadOnlyList<RowItem> _pedItems = [];
     private IBrowserHost? _host;
     private Gta5FileSystem? _fs;
 
     public Gta5Source(string folder)
     {
         FolderPath = folder;
-        Roots = [_root];
+        Roots = [_categoriesRoot, _root];
     }
 
     public GameKind Kind => GameKind.Gta5;
     public string Title => "GTA V";
     public string FolderPath { get; private set; }
     public IReadOnlyList<TreeNode> Roots { get; }
-    public bool HasWorld => false;
+    public bool HasWorld => true;
     public bool HasIndex => _fs is not null;
     public bool CanExport => true;
 
@@ -79,7 +82,7 @@ public sealed class Gta5Source : IGameSource
 
     private sealed class Container
     {
-        public required string FullPath { get; init; }
+        public string? FullPath { get; init; }
         public List<Gta5File> Files { get; } = [];
     }
 
@@ -89,6 +92,10 @@ public sealed class Gta5Source : IGameSource
         Host.ResetHistory();
         _root.Children.Clear();
         _root.Count = -1;
+        _categoriesRoot.Children.Clear();
+        _categoriesRoot.Count = -1;
+        _worldItems = [];
+        _pedItems = [];
         _fs?.Dispose();
         _fs = null;
         Host.Navigate(_root);
@@ -103,11 +110,12 @@ public sealed class Gta5Source : IGameSource
         Host.Status = "Loading GTA V keys and archives...";
         try
         {
-            var (fs, children) = await Task.Run(() =>
+            var (fs, children, categories, world, peds) = await Task.Run(() =>
             {
                 var keys = Gta5Game.LoadKeys(folder);
                 var opened = Gta5FileSystem.Open(folder, keys);
-                return (opened, BuildTree(opened));
+                var files = opened.Files.Where(f => !f.Entry.IsArchive).ToList();
+                return (opened, BuildTree(opened), BuildCategories(files), WorldRows(files), PedRows(files));
             });
             if (folder != FolderPath)
             {
@@ -118,9 +126,14 @@ public sealed class Gta5Source : IGameSource
             foreach (var c in children)
                 _root.Children.Add(c);
             _root.Count = _root.Children.Count;
-            _root.IsExpanded = true;
+            foreach (var c in categories)
+                _categoriesRoot.Children.Add(c);
+            _categoriesRoot.Count = categories.Sum(c => c.Count);
+            _categoriesRoot.IsExpanded = true;
+            _worldItems = world;
+            _pedItems = peds;
             Host.SourceDataChanged();
-            Host.RefreshRows();
+            Host.Navigate(_categoriesRoot, record: false);
             var errors = fs.Errors.Count > 0 ? $", {fs.Errors.Count} could not be read" : string.Empty;
             Host.Status = $"{fs.Archives.Count:N0} archives, {fs.Files.Count:N0} files{errors}.";
         }
@@ -138,6 +151,59 @@ public sealed class Gta5Source : IGameSource
             Host.IsBusy = false;
         }
     }
+
+    public IReadOnlyList<RowItem> WorldItems => _worldItems;
+
+    public IReadOnlyList<RowItem> PedItems => _pedItems;
+
+    private List<TreeNode> BuildCategories(List<Gta5File> files)
+    {
+        var nodes = new List<TreeNode>();
+        foreach (var group in files.GroupBy(f => Gta5Categorizer.Of(f.Path)).OrderBy(g => g.Key))
+        {
+            var container = new Container();
+            container.Files.AddRange(group);
+            nodes.Add(new TreeNode
+            {
+                Kind = NodeKind.Category,
+                Name = Gta5Categorizer.Label(group.Key),
+                Parent = _categoriesRoot,
+                TypeName = "Category",
+                Payload = container,
+                Count = container.Files.Count,
+            });
+        }
+        return nodes;
+    }
+
+    private static List<RowItem> WorldRows(List<Gta5File> files) =>
+        files.Where(f => f.Entry.Extension == ".ymap")
+            .Select(f => new RowItem
+            {
+                Name = Path.GetFileNameWithoutExtension(f.Entry.Name),
+                Type = Gta5Categorizer.Of(f.Path) == Gta5Category.Interiors || f.Entry.Name.Contains("int", StringComparison.OrdinalIgnoreCase) ? "Interior" : "Map",
+                Size = (ulong)f.Entry.Size,
+                Location = f.Archive.Path,
+                Glyph = "\uE909",
+                Payload = f,
+            })
+            .OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+    private static List<RowItem> PedRows(List<Gta5File> files) =>
+        files.Where(f => Gta5Categorizer.IsPedModel(f.Path))
+            .GroupBy(f => Path.GetFileNameWithoutExtension(f.Entry.Name), StringComparer.OrdinalIgnoreCase)
+            .Select(g => new RowItem
+            {
+                Name = g.Key,
+                Type = Gta5Categorizer.IsAnimal(g.Key) ? "Animal" : "Character",
+                Size = (ulong)g.First().Entry.Size,
+                Location = g.First().Archive.Path,
+                Glyph = "\uE77B",
+                Payload = g.First(),
+            })
+            .OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
     private List<TreeNode> BuildTree(Gta5FileSystem fs)
     {
@@ -260,7 +326,7 @@ public sealed class Gta5Source : IGameSource
         foreach (var f in files)
         {
             if ((fileRows.Count & 0x3FFF) == 0) ct.ThrowIfCancellationRequested();
-            fileRows.Add(RowFor(f, node.Kind == NodeKind.Search));
+            fileRows.Add(RowFor(f, node.Kind is NodeKind.Search or NodeKind.Category));
         }
         fileRows.Sort(order);
         int total = folderRows.Count + fileRows.Count;
@@ -378,7 +444,7 @@ public sealed class Gta5Source : IGameSource
         {
             var archive = _fs?.Archives.FirstOrDefault(a => a.Path.Equals(c.FullPath, StringComparison.OrdinalIgnoreCase));
             text =
-                $"Path           {c.FullPath}\n" +
+                $"Path           {c.FullPath ?? node.Path}\n" +
                 $"Type           {row.Type}\n" +
                 $"Items          {node.Count:N0} ({c.Files.Count:N0} files here)" +
                 (archive is null ? string.Empty : $"\nEncryption     {archive.Encryption}\nEntries        {archive.Entries.Count:N0}\nSize           {RowItem.FormatSize((ulong)archive.Length)}");
@@ -394,7 +460,7 @@ public sealed class Gta5Source : IGameSource
 
     public string PathOf(RowItem row) => row.Payload is Gta5File f
         ? f.Path
-        : row.Folder?.Payload is Container c ? c.FullPath : row.Name;
+        : row.Folder?.Payload is Container c ? c.FullPath ?? row.Folder.Path : row.Name;
 
     public async Task<int> ExportAsync(IReadOnlyList<RowItem> rows, string outDir, IProgress<string> progress, CancellationToken ct)
     {
@@ -404,10 +470,15 @@ public sealed class Gta5Source : IGameSource
         {
             if (row.Payload is Gta5File f)
                 jobs.Add((f, f.Entry.Name));
-            else if (row.Folder?.Payload is Container c)
+            else if (row.Folder?.Payload is Container { FullPath: null } category)
             {
-                int cut = c.FullPath.LastIndexOf('\\') + 1;
-                foreach (var file in fs.Under(c.FullPath))
+                foreach (var file in category.Files)
+                    jobs.Add((file, Path.Combine(string.Join("_", row.Folder.Name.Split(Path.GetInvalidFileNameChars())), file.Path)));
+            }
+            else if (row.Folder?.Payload is Container c && c.FullPath is { } full)
+            {
+                int cut = full.LastIndexOf('\\') + 1;
+                foreach (var file in fs.Under(full))
                     if (!file.Entry.IsArchive)
                         jobs.Add((file, file.Path[cut..]));
             }

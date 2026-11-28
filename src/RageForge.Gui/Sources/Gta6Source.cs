@@ -45,6 +45,8 @@ public sealed class Gta6Source : IGameSource
     public IReadOnlyList<TreeNode> Roots { get; }
     public bool HasWorld => true;
     public bool CanExport => false;
+    public IReadOnlyList<RowItem> WorldItems => [];
+    public IReadOnlyList<RowItem> PedItems => [];
     public bool HasIndex => _all.Count > 0;
     public List<IndexEntry> All => _all;
     public bool IsIndexing => _indexCts is not null;

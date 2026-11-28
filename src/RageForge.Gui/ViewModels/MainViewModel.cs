@@ -44,6 +44,16 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
             () => gta6?.All ?? [],
             () => gta6?.GetCatalogAsync() ?? Task.FromResult(new TextureCatalog()),
             s => Status = s);
+        GameWorld = new GameListViewModel(
+            "Search places (ymap name)",
+            "The 3D map is not available for this game yet. This list shows the map placements (ymap) found in the archives.",
+            () => Source.WorldItems,
+            s => Status = s);
+        GamePeds = new GameListViewModel(
+            "Search characters (a_m_, csb_, a_c_...)",
+            "Character assembly is not available for this game yet. This list shows the ped models found in the archives.",
+            () => Source.PedItems,
+            s => Status = s);
         try
         {
             _isDark = File.Exists(ThemePath) && File.ReadAllText(ThemePath).Trim() == "dark";
@@ -64,6 +74,12 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
     public WorldViewModel World { get; }
 
     public PedsViewModel Peds { get; }
+
+    public GameListViewModel GameWorld { get; }
+
+    public GameListViewModel GamePeds { get; }
+
+    public bool IsNativeWorld => Gta6 is not null;
 
     public string FolderPath => Source.FolderPath;
 
@@ -123,7 +139,10 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
             IsWorldMode = false;
             return;
         }
-        if (value) IsPedsMode = false;
+        if (!value) return;
+        IsPedsMode = false;
+        if (!IsNativeWorld)
+            GameWorld.Activate();
     }
 
     partial void OnIsPedsModeChanged(bool value)
@@ -135,12 +154,15 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
             return;
         }
         IsWorldMode = false;
-        Peds.Activate();
+        if (IsNativeWorld)
+            Peds.Activate();
+        else
+            GamePeds.Activate();
     }
 
     public void OpenWorldByName(string name)
     {
-        if (!HasWorld) return;
+        if (!IsNativeWorld) return;
         if (name == "*")
         {
             IsWorldMode = true;
@@ -159,7 +181,7 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
 
     public void OpenInWorld(RowItem? row)
     {
-        if (!HasWorld || row?.Entry is not { Tag: "it" or "mp" } e)
+        if (!IsNativeWorld || row?.Entry is not { Tag: "it" or "mp" } e)
         {
             Status = "Open in World works on interiors and map placements.";
             return;

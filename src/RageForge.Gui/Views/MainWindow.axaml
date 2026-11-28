@@ -38,7 +38,7 @@
             <MenuItem Header="_View">
                 <MenuItem Header="_Dark theme" ToggleType="CheckBox" IsChecked="{Binding IsDark}" />
                 <Separator />
-                <MenuItem Header="_Time of day" IsVisible="{Binding HasWorld}">
+                <MenuItem Header="_Time of day" IsVisible="{Binding IsNativeWorld}">
                     <MenuItem Header="_Dawn" ToggleType="Radio" GroupName="TimeOfDay" IsChecked="{Binding World.IsDawn, Mode=OneWay}"
                               Command="{Binding World.SetTimeCommand}" CommandParameter="dawn" />
                     <MenuItem Header="D_ay" ToggleType="Radio" GroupName="TimeOfDay" IsChecked="{Binding World.IsDay, Mode=OneWay}"
@@ -48,7 +48,7 @@
                     <MenuItem Header="_Night" ToggleType="Radio" GroupName="TimeOfDay" IsChecked="{Binding World.IsNight, Mode=OneWay}"
                               Command="{Binding World.SetTimeCommand}" CommandParameter="night" />
                 </MenuItem>
-                <MenuItem Header="Show _water" ToggleType="CheckBox" IsVisible="{Binding HasWorld}" IsChecked="{Binding World.ShowWater, Mode=OneWay}"
+                <MenuItem Header="Show _water" ToggleType="CheckBox" IsVisible="{Binding IsNativeWorld}" IsChecked="{Binding World.ShowWater, Mode=OneWay}"
                           Command="{Binding World.ToggleWaterCommand}" />
                 <Separator />
                 <MenuItem Header="_Refresh" Command="{Binding RefreshCommand}" InputGesture="F5" />
@@ -136,7 +136,8 @@
 
         <Panel>
         <Panel IsVisible="{Binding IsWorldMode}">
-        <Grid ColumnDefinitions="300,Auto,*" DataContext="{Binding World}" x:DataType="vm:WorldViewModel">
+        <Grid ColumnDefinitions="300,Auto,*" IsVisible="{Binding IsNativeWorld}">
+        <Grid Grid.ColumnSpan="3" ColumnDefinitions="300,Auto,*" DataContext="{Binding World}" x:DataType="vm:WorldViewModel">
             <DockPanel Grid.Column="0" Background="{DynamicResource RfSurface}">
                 <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="8">
                     <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Classes="accent"
@@ -187,10 +188,42 @@
                 </Border>
             </Panel>
         </Grid>
+        </Grid>
+        <Panel IsVisible="{Binding !IsNativeWorld}">
+        <Grid ColumnDefinitions="300,Auto,*" DataContext="{Binding GameWorld}" x:DataType="vm:GameListViewModel">
+            <DockPanel Grid.Column="0" Background="{DynamicResource RfSurface}">
+                <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="8">
+                    <TextBox Text="{Binding Search}" PlaceholderText="{Binding Placeholder}" />
+                    <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding Filters}" SelectedItem="{Binding Filter}" />
+                    <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                            Command="{Binding LoadSelectedCommand}" Content="Load selected" />
+                </StackPanel>
+                <TextBlock DockPanel.Dock="Bottom" Text="{Binding ListInfo}" Foreground="{DynamicResource RfSubtle}" Margin="8,4" />
+                <ListBox Name="GameWorldList" ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected}" Classes="details"
+                         Background="{DynamicResource RfSurface}">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="m:RowItem">
+                            <Grid ColumnDefinitions="Auto,*,Auto" Margin="8,2" Background="Transparent">
+                                <TextBlock Classes="icon" Text="{Binding Glyph}" Foreground="{DynamicResource RfGlyph}" Margin="0,0,8,0" />
+                                <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Grid.Column="2" Text="{Binding Type}" Foreground="{DynamicResource RfSubtle}" VerticalAlignment="Center" Margin="8,0,0,0" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+            <GridSplitter Grid.Column="1" Width="1" Background="{DynamicResource RfBorder}" ResizeDirection="Columns" />
+            <Panel Grid.Column="2" Background="{DynamicResource RfViewport}">
+                <TextBlock Text="{Binding Info}" Foreground="#C0FFFFFF" TextWrapping="Wrap" TextAlignment="Center"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="520" />
+            </Panel>
+        </Grid>
+        </Panel>
         </Panel>
 
         <Panel IsVisible="{Binding IsPedsMode}">
-        <Grid ColumnDefinitions="300,Auto,*" DataContext="{Binding Peds}" x:DataType="vm:PedsViewModel">
+        <Grid ColumnDefinitions="300,Auto,*" IsVisible="{Binding IsNativeWorld}">
+        <Grid Grid.ColumnSpan="3" ColumnDefinitions="300,Auto,*" DataContext="{Binding Peds}" x:DataType="vm:PedsViewModel">
             <DockPanel Grid.Column="0" Background="{DynamicResource RfSurface}">
                 <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="8">
                     <TextBox Text="{Binding Search}" PlaceholderText="Search characters (cs_danny, legacy, armadillo...)" />
@@ -225,6 +258,37 @@
                 </Border>
             </Panel>
         </Grid>
+        </Grid>
+        <Panel IsVisible="{Binding !IsNativeWorld}">
+        <Grid ColumnDefinitions="300,Auto,*" DataContext="{Binding GamePeds}" x:DataType="vm:GameListViewModel">
+            <DockPanel Grid.Column="0" Background="{DynamicResource RfSurface}">
+                <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="8">
+                    <TextBox Text="{Binding Search}" PlaceholderText="{Binding Placeholder}" />
+                    <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding Filters}" SelectedItem="{Binding Filter}" />
+                    <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                            Command="{Binding LoadSelectedCommand}" Content="Load selected" />
+                </StackPanel>
+                <TextBlock DockPanel.Dock="Bottom" Text="{Binding ListInfo}" Foreground="{DynamicResource RfSubtle}" Margin="8,4" />
+                <ListBox Name="GamePedList" ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected}" Classes="details"
+                         Background="{DynamicResource RfSurface}">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="m:RowItem">
+                            <Grid ColumnDefinitions="Auto,*,Auto" Margin="8,2" Background="Transparent">
+                                <TextBlock Classes="icon" Text="{Binding Glyph}" Foreground="{DynamicResource RfGlyph}" Margin="0,0,8,0" />
+                                <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Grid.Column="2" Text="{Binding Type}" Foreground="{DynamicResource RfSubtle}" VerticalAlignment="Center" Margin="8,0,0,0" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+            <GridSplitter Grid.Column="1" Width="1" Background="{DynamicResource RfBorder}" ResizeDirection="Columns" />
+            <Panel Grid.Column="2" Background="{DynamicResource RfViewport}">
+                <TextBlock Text="{Binding Info}" Foreground="#C0FFFFFF" TextWrapping="Wrap" TextAlignment="Center"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="520" />
+            </Panel>
+        </Grid>
+        </Panel>
         </Panel>
 
         <Grid ColumnDefinitions="290,Auto,*" IsVisible="{Binding IsExplorerMode}">
@@ -273,7 +337,7 @@
                             <Separator IsVisible="{Binding CanExport}" />
                             <MenuItem Header="Export..." Name="CtxExport" IsVisible="{Binding CanExport}" />
                             <Separator />
-                            <MenuItem Header="Open in World" Name="CtxOpenWorld" IsVisible="{Binding HasWorld}" />
+                            <MenuItem Header="Open in World" Name="CtxOpenWorld" IsVisible="{Binding IsNativeWorld}" />
                         </ContextMenu>
                     </ListBox.ContextMenu>
                     <ListBox.ItemTemplate>
