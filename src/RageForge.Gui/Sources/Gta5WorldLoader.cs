@@ -74,11 +74,13 @@ public sealed class Gta5WorldLoader
         return new WorldScene(scene, Focus(shown), info);
     }
 
-    public (Scene Scene, Gta5SceneStats Stats, List<Gta5MapEntity> Shown) Build(IReadOnlyList<Gta5MapEntity> placed, float batchCell, CancellationToken ct, Action<string>? progress = null, uint blocks = 0)
+    public (Scene Scene, Gta5SceneStats Stats, List<Gta5MapEntity> Shown) Build(IReadOnlyList<Gta5MapEntity> placed, float batchCell, CancellationToken ct,
+        Action<string>? progress = null, uint blocks = 0, IReadOnlyList<Gta5GrassBatch>? grass = null)
     {
         var finite = placed.Where(IsFinite).ToList();
         var entities = finite.Where(IsShown).ToList();
-        var archetypes = entities.Select(e => e.Archetype).Distinct().ToList();
+        grass ??= [];
+        var archetypes = entities.Select(e => e.Archetype).Concat(grass.Select(g => g.Archetype)).Distinct().ToList();
         var counters = new Counters { Blocks = blocks > 0 ? blocks : _maxBlocks };
         var drawables = _drawables;
         var loaded = new ConcurrentDictionary<uint, SceneModel>();
@@ -113,10 +115,14 @@ public sealed class Gta5WorldLoader
         var indexOf = new Dictionary<uint, int>(models.Count);
         for (int i = 0; i < models.Count; i++)
             indexOf[models[i].Archetype] = i;
-        var instances = new List<SceneInstance>(entities.Count);
+        var instances = new List<SceneInstance>(entities.Count + grass.Sum(g => g.Instances.Length));
         for (int i = 0; i < entities.Count; i++)
             if (indexOf.TryGetValue(entities[i].Archetype, out int m))
                 instances.Add(new SceneInstance(m, i, entities[i].Transform));
+        foreach (var batch in grass)
+            if (indexOf.TryGetValue(batch.Archetype, out int m))
+                for (int i = 0; i < batch.Instances.Length; i++)
+                    instances.Add(new SceneInstance(m, -1, batch.Transform(i)));
 
         int absent = counters.Unknown + counters.WithoutFile + counters.Unreadable;
         var raw = new Scene { Models = models, Instances = instances, MissingModels = absent };

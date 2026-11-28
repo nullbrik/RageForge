@@ -73,6 +73,7 @@ public sealed class DecodedMesh
     public ulong? TextureHash { get; set; }
     public RageForge.Gta6.Ttpf.DecodedTexture? Texture { get; set; }
     public bool TextureCutout { get; set; }
+    public byte Emissive { get; set; }
     public string? TextureName { get; set; }
     public RageForge.Gta6.Ttpf.DecodedTexture? NormalMap { get; set; }
     public TerrainMaterial? TerrainMaterial { get; set; }

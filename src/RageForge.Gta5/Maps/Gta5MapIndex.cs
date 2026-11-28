@@ -17,7 +17,7 @@ public sealed class Gta5MapIndex
 
     private readonly Map[] _maps;
     private readonly Dictionary<Gta5MapCell, int[]> _cells;
-    private readonly LruCache<int, Gta5MapData?> _cache = new(CachedEntities, d => d?.Entities.Count ?? 1);
+    private readonly LruCache<int, Gta5MapData?> _cache = new(CachedEntities, d => d is null ? 1 : d.Entities.Count + d.Grass.Sum(g => g.Instances.Length) / 8 + 1);
 
     private sealed class Map(Gta5File file, Gta5MapData data)
     {
@@ -30,12 +30,22 @@ public sealed class Gta5MapIndex
         public bool[] InParent { get; } = [.. data.Entities.Select(e => e.IsLodInParentMap)];
         public int[] X { get; } = new int[data.Entities.Count];
         public int[] Y { get; } = new int[data.Entities.Count];
+        public Gta5MapCell[] Grass { get; } = [.. data.Grass.Select(g => CellOf(0, g.Center))];
+        public Gta5DistantLight[] Lights { get; } = [.. data.DistantLights];
+        public int GrassInstances { get; } = data.Grass.Sum(g => g.Instances.Length);
+    }
+
+    private static Gta5MapCell CellOf(int level, Vector3 p)
+    {
+        float size = SizeOf(level);
+        return new Gta5MapCell(level, (int)MathF.Floor(p.X / size), (int)MathF.Floor(p.Y / size));
     }
 
     private Gta5MapIndex(Map[] maps, Dictionary<Gta5MapCell, int[]> cells, int unreadable, int linked, int orphans, int broken)
     {
         _maps = maps;
         _cells = cells;
+        DistantLights = [.. maps.SelectMany(m => m.Lights)];
         UnreadableMaps = unreadable;
         LinkedEntities = linked;
         OrphanEntities = orphans;
@@ -49,6 +59,12 @@ public sealed class Gta5MapIndex
     public int OrphanEntities { get; }
     public int BrokenLinks { get; }
     public IReadOnlyCollection<Gta5MapCell> Cells => _cells.Keys;
+    public IReadOnlyList<Gta5DistantLight> DistantLights { get; }
+    public int GrassBatchCount => _maps.Sum(m => m.Grass.Length);
+    public long GrassInstanceCount => _maps.Sum(m => (long)m.GrassInstances);
+
+    public IEnumerable<(Gta5File File, int Instances)> DensestGrass(int count) =>
+        _maps.OrderByDescending(m => m.GrassInstances).Take(count).Select(m => (m.File, m.GrassInstances));
 
     public static float SizeOf(int level) => CellSize * (1 << level);
 
@@ -134,6 +150,13 @@ public sealed class Gta5MapIndex
 
         var cells = new Dictionary<Gta5MapCell, HashSet<int>>();
         for (int i = 0; i < maps.Length; i++)
+            foreach (var cell in maps[i].Grass)
+            {
+                if (!cells.TryGetValue(cell, out var set))
+                    cells[cell] = set = [];
+                set.Add(i);
+            }
+        for (int i = 0; i < maps.Length; i++)
             for (int e = 0; e < maps[i].Count; e++)
             {
                 var cell = new Gta5MapCell(maps[i].Levels[e], maps[i].X[e], maps[i].Y[e]);
@@ -176,6 +199,22 @@ public sealed class Gta5MapIndex
             for (int e = 0; e < map.Count && e < data.Entities.Count; e++)
                 if (map.Levels[e] == cell.Level && map.X[e] == cell.X && map.Y[e] == cell.Y)
                     list.Add(data.Entities[e]);
+        }
+        return list;
+    }
+
+    public List<Gta5GrassBatch> Grass(Gta5MapCell cell, CancellationToken ct = default)
+    {
+        var list = new List<Gta5GrassBatch>();
+        if (cell.Level != 0 || !_cells.TryGetValue(cell, out var maps)) return list;
+        foreach (int i in maps)
+        {
+            ct.ThrowIfCancellationRequested();
+            var map = _maps[i];
+            if (map.Grass.Length == 0 || Data(i) is not { } data) continue;
+            for (int g = 0; g < map.Grass.Length && g < data.Grass.Count; g++)
+                if (map.Grass[g] == cell)
+                    list.Add(data.Grass[g]);
         }
         return list;
     }

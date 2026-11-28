@@ -88,6 +88,7 @@ public partial class MainWindow : Window
             vm.GameWorld.NativeFormats = GameWorldViewport.IsNative;
             vm.GameWorld.StreamStarted += (target, radius, camera) => GameWorldViewport.BeginStreaming(target, radius, camera);
             vm.GameWorld.WaterReady += (triangles, holes) => GameWorldViewport.SetWater(triangles, holes);
+            vm.GameWorld.LightsReady += lights => GameWorldViewport.SetLights(lights);
         };
         Closed += (_, _) => Vm?.Dispose();
     }

@@ -16,6 +16,7 @@ public sealed class SceneBatch
     public DecodedTexture? Mask { get; set; }
     public DecodedTexture?[]? Layers { get; set; }
     public bool Cutout { get; init; }
+    public byte Emissive { get; init; }
     public bool Blend { get; init; }
     public bool Decal { get; init; }
     public bool Small { get; init; }
@@ -43,7 +44,7 @@ public static class SceneBatcher
     private const int MaxVertices = 1 << 16;
 
     private readonly record struct Key(int CellX, int CellY, bool Small, byte[]? Texture, byte[]? Normal, bool Cutout, bool Blend, bool Decal,
-        byte[]? Mask, byte[]? Layer0, byte[]? Layer1, byte[]? Layer2, byte[]? Layer3);
+        byte[]? Mask, byte[]? Layer0, byte[]? Layer1, byte[]? Layer2, byte[]? Layer3, byte Emissive = 0);
 
     private sealed class KeyComparer : IEqualityComparer<Key>
     {
@@ -53,10 +54,10 @@ public static class SceneBatcher
             a.CellX == b.CellX && a.CellY == b.CellY && a.Small == b.Small && ReferenceEquals(a.Texture, b.Texture)
             && ReferenceEquals(a.Normal, b.Normal) && a.Cutout == b.Cutout && a.Blend == b.Blend && a.Decal == b.Decal
             && ReferenceEquals(a.Mask, b.Mask) && ReferenceEquals(a.Layer0, b.Layer0) && ReferenceEquals(a.Layer1, b.Layer1)
-            && ReferenceEquals(a.Layer2, b.Layer2) && ReferenceEquals(a.Layer3, b.Layer3);
+            && ReferenceEquals(a.Layer2, b.Layer2) && ReferenceEquals(a.Layer3, b.Layer3) && a.Emissive == b.Emissive;
 
         public int GetHashCode(Key k) => HashCode.Combine(HashCode.Combine(k.CellX, k.CellY, k.Small, Id(k.Texture), Id(k.Normal), k.Cutout, k.Blend, k.Decal),
-            Id(k.Mask), Id(k.Layer0), Id(k.Layer1), Id(k.Layer2), Id(k.Layer3));
+            Id(k.Mask), Id(k.Layer0), Id(k.Layer1), Id(k.Layer2), Id(k.Layer3), k.Emissive);
 
         private static int Id(byte[]? a) => a is null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(a);
     }
@@ -90,7 +91,7 @@ public static class SceneBatcher
         bool blend = tex is not null && !cutout && mesh.Pass is MaterialPass.Alpha or MaterialPass.Decal;
         var layers = terrain?.Layers;
         var key = new Key(cellX, cellY, small, tex?.Rgba, nrm?.Rgba, cutout, blend, mesh.Pass == MaterialPass.Decal,
-            terrain?.Mask.Rgba, Layer(layers, 0), Layer(layers, 1), Layer(layers, 2), Layer(layers, 3));
+            terrain?.Mask.Rgba, Layer(layers, 0), Layer(layers, 1), Layer(layers, 2), Layer(layers, 3), tex is not null ? mesh.Emissive : (byte)0);
         return (key, tex, nrm, terrain, uv, terrain?.LayerUv);
     }
 
@@ -233,6 +234,7 @@ public static class SceneBatcher
         {
             var mesh = part.Mesh;
             var t = part.Transform;
+            t.M14 = t.M24 = t.M34 = 0f;
             var n = normals.GetOrAdd(mesh, MeshNormals.Compute);
             var normalMatrix = Matrix4x4.Invert(t, out var inverse) ? Matrix4x4.Transpose(inverse) : t;
             for (int i = 0; i < part.Vertices; i++)
@@ -276,6 +278,7 @@ public static class SceneBatcher
             Mask = g.Terrain?.Mask,
             Layers = g.Terrain?.Layers,
             Cutout = g.Key.Cutout,
+            Emissive = g.Key.Emissive,
             Blend = g.Key.Blend,
             Decal = g.Key.Decal,
             Small = g.Key.Small,

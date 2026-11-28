@@ -54,6 +54,7 @@ public sealed partial class GameListViewModel : ViewModelBase
     public event Action<Gta5Chunk>? ChunkDropped;
     public event Action<Vector3, float, float>? StreamStarted;
     public event Action<float[], IReadOnlyList<Vector4>>? WaterReady;
+    public event Action<float[]>? LightsReady;
 
     public Func<int> UploadBacklog { get; set; } = () => 0;
 
@@ -138,6 +139,7 @@ public sealed partial class GameListViewModel : ViewModelBase
             if (cts != _loadCts) return;
             Attach(streamer);
             WaterReady?.Invoke(streamer.WaterTriangles, streamer.WaterHoles);
+            LightsReady?.Invoke(streamer.Lights);
             var center = (Selected is { } row ? _centerOf?.Invoke(row) : null) ?? Gta5MapStreamer.Downtown;
             _loadedRow = null;
             Scene = null;

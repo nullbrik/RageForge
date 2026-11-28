@@ -263,7 +263,7 @@ static class Gta5Commands
                 var s = d.ShaderOf(m);
                 var min = m.Positions.Aggregate(new System.Numerics.Vector3(float.MaxValue), System.Numerics.Vector3.Min);
                 var max = m.Positions.Aggregate(new System.Numerics.Vector3(float.MinValue), System.Numerics.Vector3.Max);
-                Console.WriteLine($"  {m.Positions.Length,6} v {m.Indices.Length / 3,6} t  uv {(m.Uv is null ? "-" : "y")} n {(m.Normals is null ? "-" : "y")}  {s?.Bucket,-7} diffuse {s?.Diffuse ?? "-",-32} box {min:F2} .. {max:F2}");
+                Console.WriteLine($"  {m.Positions.Length,6} v {m.Indices.Length / 3,6} t  uv {(m.Uv is null ? "-" : "y")} n {(m.Normals is null ? "-" : "y")}  {s?.Bucket,-7} shader 0x{s?.NameHash:x8} grass {s?.IsGrass} diffuse {s?.Diffuse ?? "-",-32} box {min:F2} .. {max:F2}");
             }
         }
         return 0;
@@ -321,6 +321,11 @@ static class Gta5Commands
             var map = Gta5MapData.Read(file.ReadResource());
             Console.WriteLine($"{Name(map.Name)}: parent {(map.Parent == 0 ? "-" : Name(map.Parent))}, flags {map.Flags}, content {map.ContentFlags}, {map.Entities.Count} entities");
             Console.WriteLine($"  streaming {map.StreamingMin:F1} .. {map.StreamingMax:F1}");
+            Console.WriteLine($"  {map.Grass.Count} grass batches ({map.Grass.Sum(g => g.Instances.Length):N0} instances), {map.DistantLights.Count:N0} distant lights");
+            foreach (var g in map.Grass.Take(5))
+                Console.WriteLine($"  grass {Name(g.Archetype),-30} {g.Instances.Length,6} inst  box {g.Min:F1}..{g.Max:F1} scale {g.ScaleRange:F2} lod {g.LodDistance:F0} orient {g.OrientToTerrain:F2}  first {g.Transform(0).Translation:F1} rgb {g.Instances[0].R},{g.Instances[0].G},{g.Instances[0].B} ao {g.Instances[0].Ao} scale {g.Instances[0].Scale}");
+            foreach (var l in map.DistantLights.Take(3))
+                Console.WriteLine($"  light {l.Position:F1} rgbi 0x{l.Rgbi:x8}");
             foreach (var e in map.Entities.Take(200))
                 Console.WriteLine($"  {e.LodLevel,-8} {Name(e.Archetype),-36} {e.Position:F2} scale {e.ScaleXY:F2}/{e.ScaleZ:F2} lod {e.LodDistance:F0} parent {e.ParentIndex}{(e.IsInterior ? " interior" : "")}");
         }
@@ -344,6 +349,9 @@ static class Gta5Commands
         sw.Restart();
         var index = Gta5MapIndex.Build(maps);
         Console.WriteLine($"{index.MapCount:N0}/{maps.Count:N0} ymap indexed in {sw.Elapsed.TotalSeconds:F1} s ({index.UnreadableMaps:N0} unreadable): {index.EntityCount:N0} entities, {index.LinkedEntities:N0} linked to a parent, {index.OrphanEntities:N0} without parent, {index.BrokenLinks:N0} broken links");
+        Console.WriteLine($"  {index.GrassBatchCount:N0} grass batches ({index.GrassInstanceCount:N0} instances), {index.DistantLights.Count:N0} distant lights");
+        foreach (var (file, n) in index.DensestGrass(5))
+            Console.WriteLine($"    {n,8:N0} grass instances in {Path.GetFileNameWithoutExtension(file.Entry.Name)}");
         foreach (var g in index.Cells.GroupBy(c => c.Level).OrderBy(g => g.Key))
             Console.WriteLine($"  level {g.Key}: {g.Count(),6:N0} cells of {Gta5MapIndex.SizeOf(g.Key):F0} m");
         return 0;

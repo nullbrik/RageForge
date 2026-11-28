@@ -63,6 +63,37 @@ public sealed record Gta5MapEntity
     private static Quaternion Inverted(Quaternion q) => Quaternion.Conjugate(Normalized(q));
 }
 
+public readonly record struct Gta5GrassInstance(ushort X, ushort Y, ushort Z, byte NormalX, byte NormalY, byte Scale, byte Ao, byte R = 255, byte G = 255, byte B = 255);
+
+public readonly record struct Gta5DistantLight(Vector3 Position, uint Rgbi);
+
+public sealed record Gta5GrassBatch(uint Archetype, Vector3 Min, Vector3 Max, Vector3 ScaleRange, float LodDistance, float OrientToTerrain, Gta5GrassInstance[] Instances)
+{
+    public Vector3 Center => (Min + Max) * 0.5f;
+
+    public Matrix4x4 Transform(int index)
+    {
+        var i = Instances[index];
+        var position = Min + (Max - Min) * new Vector3(i.X, i.Y, i.Z) / 65535f;
+        float scale = MathF.Max(ScaleRange.X + (ScaleRange.Y - ScaleRange.X) * i.Scale / 255f, 0.01f);
+        float nx = i.NormalX / 127.5f - 1f, ny = i.NormalY / 127.5f - 1f;
+        var normal = new Vector3(nx, ny, MathF.Sqrt(MathF.Max(0f, 1f - nx * nx - ny * ny)));
+        var tilt = Quaternion.Identity;
+        var axis = Vector3.Cross(Vector3.UnitZ, normal);
+        if (axis.LengthSquared() > 1e-8f)
+            tilt = Quaternion.CreateFromAxisAngle(Vector3.Normalize(axis), MathF.Acos(Math.Clamp(normal.Z, -1f, 1f)) * Math.Clamp(OrientToTerrain, 0f, 1f));
+        uint seed = (uint)index * 2654435761u ^ i.X ^ ((uint)i.Y << 16);
+        float yaw = (seed >> 8) / (float)(1 << 24) * MathF.Tau;
+        var m = Matrix4x4.CreateScale(scale)
+            * Matrix4x4.CreateFromQuaternion(Quaternion.Concatenate(Quaternion.CreateFromAxisAngle(Vector3.UnitZ, yaw), tilt))
+            * Matrix4x4.CreateTranslation(position);
+        m.M14 = 1f - i.R / 255f;
+        m.M24 = 1f - i.G / 255f;
+        m.M34 = 1f - i.B / 255f;
+        return m;
+    }
+}
+
 public sealed record Gta5MapData
 {
     public const int Version = 2;
@@ -70,6 +101,9 @@ public sealed record Gta5MapData
     public const uint EntityType = 3461354627;
     public const uint InteriorType = 164374718;
     public const int EntitySize = 128;
+    public const int GrassBatchSize = 96;
+    public const int GrassInstanceSize = 16;
+    public const int RootSize = 0x200;
 
     public required uint Name { get; init; }
     public uint Parent { get; init; }
@@ -80,6 +114,8 @@ public sealed record Gta5MapData
     public Vector3 EntitiesMin { get; init; }
     public Vector3 EntitiesMax { get; init; }
     public required IReadOnlyList<Gta5MapEntity> Entities { get; init; }
+    public IReadOnlyList<Gta5GrassBatch> Grass { get; init; } = [];
+    public IReadOnlyList<Gta5DistantLight> DistantLights { get; init; } = [];
 
     public static Gta5MapData Read(Rsc7Resource r)
     {
@@ -116,7 +152,39 @@ public sealed record Gta5MapData
             EntitiesMin = Vec3(s, 0x40),
             EntitiesMax = Vec3(s, 0x50),
             Entities = entities,
+            Grass = meta.Blocks[root.Block].Data.Length - root.Offset >= RootSize ? ReadGrass(meta, meta.Span(root, RootSize)) : [],
+            DistantLights = meta.Blocks[root.Block].Data.Length - root.Offset >= RootSize ? ReadDistantLights(meta, meta.Span(root, RootSize)) : [],
         };
+    }
+
+    private static List<Gta5GrassBatch> ReadGrass(Gta5Meta meta, ReadOnlySpan<byte> root)
+    {
+        var batches = new List<Gta5GrassBatch>();
+        foreach (var at in meta.Items(root[0xD0..], GrassBatchSize))
+        {
+            var b = meta.Span(at, GrassBatchSize);
+            var refs = meta.Items(b[0x48..], GrassInstanceSize);
+            var instances = new Gta5GrassInstance[refs.Count];
+            for (int i = 0; i < refs.Count; i++)
+            {
+                var d = meta.Span(refs[i], GrassInstanceSize);
+                instances[i] = new Gta5GrassInstance(
+                    BinaryPrimitives.ReadUInt16LittleEndian(d), BinaryPrimitives.ReadUInt16LittleEndian(d[2..]), BinaryPrimitives.ReadUInt16LittleEndian(d[4..]),
+                    d[6], d[7], d[11], d[12], d[8], d[9], d[10]);
+            }
+            batches.Add(new Gta5GrassBatch(U32(b, 0x30), Vec3(b, 0x00), Vec3(b, 0x10), Vec3(b, 0x20), U32(b, 0x34), F32(b, 0x40), instances));
+        }
+        return batches;
+    }
+
+    private static List<Gta5DistantLight> ReadDistantLights(Gta5Meta meta, ReadOnlySpan<byte> root)
+    {
+        var positions = meta.Items(root[0x190..], 12);
+        var colours = meta.Items(root[0x1A0..], 4);
+        var lights = new List<Gta5DistantLight>(Math.Min(positions.Count, colours.Count));
+        for (int i = 0; i < positions.Count && i < colours.Count; i++)
+            lights.Add(new Gta5DistantLight(Vec3(meta.Span(positions[i], 12), 0), U32(meta.Span(colours[i], 4), 0)));
+        return lights;
     }
 
     public static Gta5MapEntity ReadEntity(ReadOnlySpan<byte> e) => new()

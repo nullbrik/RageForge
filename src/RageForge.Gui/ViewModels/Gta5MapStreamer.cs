@@ -36,6 +36,7 @@ public sealed class Gta5MapStreamer
     private const float NearRadius = 250f;
     private const float DetailLod = 60f;
     private const float NearLod = 150f;
+    private const int MaxGrassPerChunk = 15_000;
     private const uint TextureSize = 128;
     private const uint NearBlockSize = 512;
     private const uint FarBlockSize = 256;
@@ -93,6 +94,26 @@ public sealed class Gta5MapStreamer
     public IReadOnlyList<Vector4> WaterHoles => [.. _world.Water.Select(a => a.Bounds)];
 
     private float[]? _waterTriangles;
+
+    public float[] Lights
+    {
+        get
+        {
+            var lights = Index.DistantLights;
+            var data = new float[lights.Count * 4];
+            for (int i = 0; i < lights.Count; i++)
+            {
+                var l = lights[i];
+                uint v = l.Rgbi;
+                uint packed = ((v >> 16) & 0xFF) | (((v >> 8) & 0xFF) << 8) | ((v & 0xFF) << 16) | ((v >> 24) << 24);
+                data[i * 4] = l.Position.X;
+                data[i * 4 + 1] = l.Position.Y;
+                data[i * 4 + 2] = l.Position.Z;
+                data[i * 4 + 3] = BitConverter.UInt32BitsToSingle(packed);
+            }
+            return data;
+        }
+    }
 
     public void Start(Vector2 camera, float height)
     {
@@ -297,6 +318,14 @@ public sealed class Gta5MapStreamer
         }
     }
 
+    private static List<Gta5GrassBatch> Thin(List<Gta5GrassBatch> batches)
+    {
+        long total = batches.Sum(b => (long)b.Instances.Length);
+        if (total <= MaxGrassPerChunk) return batches;
+        int stride = (int)((total + MaxGrassPerChunk - 1) / MaxGrassPerChunk);
+        return batches.ConvertAll(b => b with { Instances = [.. b.Instances.Where((_, i) => i % stride == 0)] });
+    }
+
     private Gta5StreamTier TierOf(Gta5MapEntity e)
     {
         if (e.IsInterior) return Gta5StreamTier.Far;
@@ -309,7 +338,8 @@ public sealed class Gta5MapStreamer
         var entities = Index.Entities(chunk.Cell, ct);
         if (chunk.Level == 0)
             entities = entities.FindAll(e => TierOf(e) == chunk.Tier);
-        if (entities.Count == 0) return (null, 0);
+        var grass = chunk.Level == 0 && chunk.Tier == Gta5StreamTier.Detail ? Thin(Index.Grass(chunk.Cell, ct)) : [];
+        if (entities.Count == 0 && grass.Count == 0) return (null, 0);
         var placed = _world.Expand(entities);
         uint blocks = chunk.Level switch
         {
@@ -317,7 +347,7 @@ public sealed class Gta5MapStreamer
             1 => LodBlockSize,
             _ => DistantBlockSize,
         };
-        var (scene, _, _) = _loader.Build(placed, SizeOf(chunk.Level), ct, null, blocks);
+        var (scene, _, _) = _loader.Build(placed, SizeOf(chunk.Level), ct, null, blocks, grass);
         if (scene.Instances.Count == 0) return (null, 0);
         long bytes = scene.Batches.Concat(scene.ModelBatches.Values.SelectMany(l => l))
             .Sum(b => (long)b.Vertices.Length * sizeof(float) + (long)b.Indices.Length * (b.Vertices.Length / SceneBatcher.Stride <= ushort.MaxValue + 1 ? sizeof(ushort) : sizeof(uint)));

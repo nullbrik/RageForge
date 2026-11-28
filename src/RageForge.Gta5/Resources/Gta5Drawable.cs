@@ -5,6 +5,13 @@ using RageForge.Core.Hashing;
 
 namespace RageForge.Gta5.Resources;
 
+public enum Gta5Emission : byte
+{
+    None = 0,
+    Always = 1,
+    Night = 2,
+}
+
 public enum Gta5RenderBucket : byte
 {
     Opaque = 0,
@@ -17,6 +24,33 @@ public sealed record Gta5Shader(uint NameHash, Gta5RenderBucket Bucket, string? 
 {
     public IReadOnlyList<string?> Layers { get; init; } = [];
     public string? Lookup { get; init; }
+
+    private static readonly HashSet<uint> EmissiveAlways =
+    [
+        .. new[]
+        {
+            "emissive", "emissive_clip", "emissive_speclum", "emissive_tnt", "emissivestrong", "emissive_alpha", "emissive_alpha_tnt",
+            "emissive_additive_alpha", "emissivestrong_alpha", "glass_emissive", "glass_emissive_alpha", "decal_emissive_only",
+        }.Select(Joaat.Hash),
+    ];
+
+    private static readonly HashSet<uint> EmissiveNight =
+    [
+        .. new[]
+        {
+            "emissivenight", "emissivenight_geomnightonly", "emissivenight_alpha", "normal_spec_reflect_emissivenight",
+            "normal_spec_reflect_emissivenight_alpha", "glass_emissivenight", "glass_emissivenight_alpha", "decal_emissivenight_only",
+        }.Select(Joaat.Hash),
+    ];
+
+    private static readonly HashSet<uint> GrassShaders =
+    [
+        .. new[] { "grass_batch", "grass", "grass_camera_aligned", "grass_fur", "grass_fur_mask", "grass_fur_lod" }.Select(Joaat.Hash),
+    ];
+
+    public bool IsGrass => GrassShaders.Contains(NameHash);
+
+    public Gta5Emission Emission => EmissiveAlways.Contains(NameHash) ? Gta5Emission.Always : EmissiveNight.Contains(NameHash) ? Gta5Emission.Night : Gta5Emission.None;
 
     public bool IsTerrain => Layers.Any(l => l is not null);
 

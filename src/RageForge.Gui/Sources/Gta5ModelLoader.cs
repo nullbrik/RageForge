@@ -75,7 +75,7 @@ public sealed class Gta5ModelLoader
 
     internal static DecodedMesh Convert(Gta5Mesh m, Gta5Shader? shader, DecodedTexture? texture, DecodedTexture? normal)
     {
-        var pass = shader?.Bucket switch
+        var pass = shader?.IsGrass == true ? MaterialPass.Cutout : shader?.Bucket switch
         {
             Gta5RenderBucket.Alpha => MaterialPass.Alpha,
             Gta5RenderBucket.Decal => MaterialPass.Decal,
@@ -92,6 +92,7 @@ public sealed class Gta5ModelLoader
             TextureName = shader?.Diffuse,
             TextureCutout = pass == MaterialPass.Cutout,
             Pass = pass,
+            Emissive = (byte)(shader?.Emission ?? Gta5Emission.None),
         };
         if (m.Uv is { } uv)
             mesh.Uvs.Add((0, uv.Select(t => new Vec2(t.X, t.Y)).ToList()));

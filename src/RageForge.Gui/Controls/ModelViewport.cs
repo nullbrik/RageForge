@@ -126,6 +126,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate void DrawElementsInstancedFn(int mode, int count, int type, IntPtr indices, int instanceCount);
+    private delegate void DrawArraysInstancedFn(int mode, int first, int count, int instanceCount);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate void VertexAttribDivisorFn(int index, int divisor);
@@ -176,6 +177,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
 
     private sealed record GpuMesh(int Vao, int Vbo, int Ibo, int Count, GpuTexture? Texture, GpuTexture? Normal, bool Cutout, bool Blend)
     {
+        public byte Emissive { get; init; }
         public GpuTexture? Mask { get; init; }
         public GpuTexture[] Layers { get; init; } = [];
         public int IndexType { get; init; } = GL_UNSIGNED_INT;
@@ -237,15 +239,20 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private StencilOpFn? _stencilOp;
     private ClearStencilFn? _clearStencil;
     private DrawElementsInstancedFn? _drawInstanced;
+    private DrawArraysInstancedFn? _drawArraysInstanced;
     private VertexAttribDivisorFn? _attribDivisor;
     private int _program, _gridProgram, _gridVao, _gridVbo, _gridCount;
-    private int _uMvp, _uModel, _uInstanced, _uTex, _uNormalTex, _uHasTex, _uHasNormal, _uCutout, _uBlend, _uLight, _uEye, _gMvp;
+    private int _uMvp, _uModel, _uInstanced, _uTex, _uNormalTex, _uHasTex, _uHasNormal, _uCutout, _uBlend, _uLight, _uEye, _gMvp, _uEmissive;
+    private float _emissiveAlways, _emissiveNight;
     private int _uLightColor, _uFill, _uSkyAmbient, _uGroundAmbient, _uFog;
     private int _uLayers, _uMask;
     private readonly int[] _uLayer = new int[4];
     private int _skyProgram, _skyVao, _skyVbo, _sInvVp, _sEye, _sSun, _sSunColor, _sZenith, _sHorizon, _sNight;
     private int _waterProgram, _waterVao, _waterVbo, _wVp, _wArea, _wEye, _wLight, _wLightColor, _wZenith, _wHorizon, _wDeep, _wFog;
     private int _wMesh, _wHole0, _wHole1, _meshWaterVao, _meshWaterVbo, _meshWaterCount;
+    private int _lightProgram, _lightVao, _lightVbo, _lightCount, _lVp, _lRight, _lUp, _lEye, _lNight, _lPixel;
+    private float[]? _lightData;
+    private volatile bool _lightsDirty;
     private float[]? _waterTriangles;
     private Vector4[] _waterHoles = [];
     private volatile bool _waterDirty;
@@ -456,8 +463,10 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         void main() {
             vec4 local = vec4(aPos, 1.0);
             vec3 n = aNormal.xyz;
+            vec3 instTint = vec3(1.0);
             if (uInstanced == 1) {
-                mat4 inst = mat4(aI0, aI1, aI2, aI3);
+                instTint = vec3(1.0) - vec3(aI0.w, aI1.w, aI2.w);
+                mat4 inst = mat4(vec4(aI0.xyz, 0.0), vec4(aI1.xyz, 0.0), vec4(aI2.xyz, 0.0), aI3);
                 local = inst * local;
                 n = transpose(inverse(mat3(inst))) * n;
             }
@@ -466,7 +475,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             vUv = aUv;
             vUv1 = aUv1;
             vAlpha = aNormal.w;
-            vTint = aTint;
+            vTint = vec4(aTint.rgb * instTint, aTint.a);
             gl_Position = uMvp * local;
         }
         """;
@@ -502,6 +511,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         uniform int uHasTex;
         uniform int uHasNormal;
         uniform int uCutout;
+        uniform float uEmissive;
         uniform int uBlend;
         uniform vec4 uLight;
         uniform vec4 uLightColor;
@@ -563,6 +573,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
 
             vec3 color = albedo * (ambient + uLightColor.rgb * dKey + vec3(0.55, 0.65, 0.8) * dFill)
                 + uLightColor.rgb * spec + ambient * rim;
+            color += albedo * uEmissive;
             color = applyFog(color, uFog, length(uEye.xyz - vWorld));
             fragColor = vec4(finish(color), uBlend == 1 ? base.a : 1.0);
         }
@@ -612,6 +623,40 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                 sky += vec3(star) * smoothstep(0.6, 1.0, uNight.x) * smoothstep(0.05, 0.3, h) * (0.2 + 0.5 * hash(cell + 7.0));
             }
             fragColor = vec4(finish(sky), 1.0);
+        }
+        """;
+
+    private const string LightVertexShader = """
+        layout(location = 0) in vec2 aCorner;
+        layout(location = 1) in vec3 aPos;
+        layout(location = 2) in vec4 aColor;
+        uniform mat4 uVp;
+        uniform vec4 uRight;
+        uniform vec4 uUp;
+        uniform vec4 uEye;
+        uniform float uNight;
+        uniform float uPixel;
+        out vec2 vCorner;
+        out vec3 vColor;
+        void main() {
+            float d = length(aPos - uEye.xyz);
+            float size = max(min(aColor.a * min(d, 50.0) * 0.1, 3.0), d * uPixel * 2.5);
+            vec3 p = aPos + (uRight.xyz * aCorner.x + uUp.xyz * aCorner.y) * size;
+            vCorner = aCorner;
+            vColor = aColor.rgb * uNight * clamp(aColor.a * 4.0, 0.35, 1.0);
+            gl_Position = uVp * vec4(p, 1.0);
+        }
+        """;
+
+    private const string LightFragmentShader = """
+        in vec2 vCorner;
+        in vec3 vColor;
+        out vec4 fragColor;
+        void main() {
+            float r = dot(vCorner, vCorner);
+            if (r > 1.0) discard;
+            float glow = exp(-r * 5.0) + (1.0 - r) * 0.15;
+            fragColor = vec4(vColor * glow, 1.0);
         }
         """;
 
@@ -693,6 +738,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _uHasTex = gl.GetUniformLocationString(_program, "uHasTex");
             _uHasNormal = gl.GetUniformLocationString(_program, "uHasNormal");
             _uCutout = gl.GetUniformLocationString(_program, "uCutout");
+            _uEmissive = gl.GetUniformLocationString(_program, "uEmissive");
             _uBlend = gl.GetUniformLocationString(_program, "uBlend");
             _uLight = gl.GetUniformLocationString(_program, "uLight");
             _uEye = gl.GetUniformLocationString(_program, "uEye");
@@ -722,6 +768,14 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _wHorizon = gl.GetUniformLocationString(_waterProgram, "uHorizon");
             _wDeep = gl.GetUniformLocationString(_waterProgram, "uDeep");
             _wFog = gl.GetUniformLocationString(_waterProgram, "uFog");
+            _lightProgram = Link(gl, header + LightVertexShader, header + LightFragmentShader);
+            _lVp = gl.GetUniformLocationString(_lightProgram, "uVp");
+            _lRight = gl.GetUniformLocationString(_lightProgram, "uRight");
+            _lUp = gl.GetUniformLocationString(_lightProgram, "uUp");
+            _lEye = gl.GetUniformLocationString(_lightProgram, "uEye");
+            _lNight = gl.GetUniformLocationString(_lightProgram, "uNight");
+            _lPixel = gl.GetUniformLocationString(_lightProgram, "uPixel");
+            _lightsDirty = true;
             _wMesh = gl.GetUniformLocationString(_waterProgram, "uMesh");
             _wHole0 = gl.GetUniformLocationString(_waterProgram, "uHole0");
             _wHole1 = gl.GetUniformLocationString(_waterProgram, "uHole1");
@@ -732,6 +786,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _storageMs = Proc<RenderbufferStorageMultisampleFn>(gl, "glRenderbufferStorageMultisample");
             _blendFunc = Proc<BlendFuncFn>(gl, "glBlendFunc");
             _drawInstanced = Proc<DrawElementsInstancedFn>(gl, "glDrawElementsInstanced");
+            _drawArraysInstanced = Proc<DrawArraysInstancedFn>(gl, "glDrawArraysInstanced");
             _attribDivisor = Proc<VertexAttribDivisorFn>(gl, "glVertexAttribDivisor");
             _polygonOffset = Proc<PolygonOffsetFn>(gl, "glPolygonOffset");
             _stencilFunc = Proc<StencilFuncFn>(gl, "glStencilFunc");
@@ -1287,7 +1342,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     }
 
     private unsafe GpuMesh UploadGeometry(GlInterface gl, Chunk chunk, float[] vertices, uint[] indices,
-        DecodedTexture? texture, DecodedTexture? normal, bool cutout, bool blend, DecodedTexture? mask = null, DecodedTexture?[]? layers = null)
+        DecodedTexture? texture, DecodedTexture? normal, bool cutout, bool blend, DecodedTexture? mask = null, DecodedTexture?[]? layers = null, byte emissive = 0)
     {
         int vao = gl.GenVertexArray();
         gl.BindVertexArray(vao);
@@ -1318,7 +1373,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         GpuTexture[] layerNames = maskName is null || layers is null
             ? []
             : [.. layers.Where(l => l is not null).Take(4).Select(l => AcquireTexture(gl, chunk, l!.Value))];
-        return new GpuMesh(vao, vbo, ibo, indices.Length, tex, nrm, cutout, blend) { Mask = maskName, Layers = layerNames, IndexType = shortIndices ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT };
+        return new GpuMesh(vao, vbo, ibo, indices.Length, tex, nrm, cutout, blend) { Mask = maskName, Layers = layerNames, IndexType = shortIndices ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT, Emissive = tex is null ? (byte)0 : emissive };
     }
 
     private static void BindVertexLayout(GlInterface gl)
@@ -1336,7 +1391,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     }
 
     private GpuMesh UploadBatch(GlInterface gl, Chunk chunk, SceneBatch b) =>
-        UploadGeometry(gl, chunk, b.Vertices, b.Indices, b.Texture, b.Normal, b.Cutout, b.Blend, b.Mask, b.Layers);
+        UploadGeometry(gl, chunk, b.Vertices, b.Indices, b.Texture, b.Normal, b.Cutout, b.Blend, b.Mask, b.Layers, b.Emissive);
 
     private IEnumerable<bool> UploadScene(GlInterface gl, Scene scene, Chunk chunk)
     {
@@ -1436,7 +1491,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             var tex = uv is not null && terrain is null ? m.Texture : null;
             var nrm = uv is not null ? m.NormalMap : null;
             bool blend = tex is not null && !m.TextureCutout && m.Pass is MaterialPass.Alpha or MaterialPass.Decal;
-            var mesh = UploadGeometry(gl, chunk, verts, [.. m.Indices], tex, nrm, m.TextureCutout, blend, terrain?.Mask, terrain?.Layers);
+            var mesh = UploadGeometry(gl, chunk, verts, [.. m.Indices], tex, nrm, m.TextureCutout, blend, terrain?.Mask, terrain?.Layers, m.Emissive);
             chunk.Batches.Add(new GpuBatch(mesh, Vector3.Zero, float.PositiveInfinity, false, m.Indices.Count / 3));
         }
         return chunk;
@@ -1530,6 +1585,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             SetVec(_uLightColor, atmosphere.LightColor * exposure, 0);
             SetVec(_uFill, Vector3.UnitY, 0);
             SetVec(_uSkyAmbient, atmosphere.SkyAmbient * exposure, 0);
+            _emissiveAlways = 0.25f + 1.25f * atmosphere.Night;
+            _emissiveNight = 1.5f * atmosphere.Night;
             SetVec(_uGroundAmbient, atmosphere.GroundAmbient * exposure, 0);
             SetVec(_uFog, atmosphere.Horizon, FogDensity(atmosphere));
         }
@@ -1543,6 +1600,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             SetVec(_uFill, Vector3.Normalize(new Vector3(-light.X, 0.35f, -light.Z)), 0.35f);
             SetVec(_uSkyAmbient, new Vector3(0.30f, 0.33f, 0.38f), 0);
             SetVec(_uGroundAmbient, new Vector3(0.16f, 0.15f, 0.14f), 0);
+            _emissiveAlways = 0.25f;
+            _emissiveNight = 0f;
             SetVec(_uFog, Vector3.Zero, 0);
         }
 
@@ -1555,6 +1614,11 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             gl.UseProgram(_program);
         }
         DrawChunks(gl, planes, eye, blended: true);
+        if (world && atmosphere.Night > 0.01f)
+        {
+            DrawLights(gl, vp, view, eye, atmosphere.Night, h);
+            gl.UseProgram(_program);
+        }
         gl.BindVertexArray(0);
         gl.ActiveTexture(GL_TEXTURE0);
 
@@ -1605,6 +1669,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private struct DrawState
     {
         public int Texture, Normal, HasTexture, HasNormal, Cutout, Mask, Layers;
+        public float Emissive;
         public int Layer0, Layer1, Layer2, Layer3;
     }
 
@@ -1664,6 +1729,68 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         gl.Disable(GL_BLEND);
     }
 
+    public void SetLights(float[]? zUpLights)
+    {
+        _lightData = zUpLights;
+        _lightsDirty = true;
+        RequestNextFrameRendering();
+    }
+
+    private unsafe void DrawLights(GlInterface gl, Matrix4x4 vp, Matrix4x4 view, Vector3 eye, float night, int height)
+    {
+        if (_blendFunc is not { } blendFunc || _drawArraysInstanced is not { } drawInstanced || _attribDivisor is not { } divisor) return;
+        if (_lightsDirty) UploadLights(gl, divisor);
+        if (_lightVao == 0 || _lightCount == 0) return;
+        gl.UseProgram(_lightProgram);
+        gl.UniformMatrix4fv(_lVp, 1, false, &vp);
+        _uniform4f?.Invoke(_lRight, view.M11, view.M21, view.M31, 0);
+        _uniform4f?.Invoke(_lUp, view.M12, view.M22, view.M32, 0);
+        _uniform4f?.Invoke(_lEye, eye.X, eye.Y, eye.Z, 1);
+        gl.Uniform1f(_lNight, Math.Clamp(night, 0f, 1f));
+        gl.Uniform1f(_lPixel, 2f * MathF.Tan(0.4f) / Math.Max(1, height));
+        gl.DepthMask(0);
+        gl.Enable(GL_BLEND);
+        blendFunc(1, 1);
+        gl.BindVertexArray(_lightVao);
+        drawInstanced(GL_TRIANGLES, 0, 6, _lightCount);
+        gl.Disable(GL_BLEND);
+        gl.DepthMask(1);
+    }
+
+    private unsafe void UploadLights(GlInterface gl, VertexAttribDivisorFn divisor)
+    {
+        _lightsDirty = false;
+        if (_lightVao != 0) gl.DeleteVertexArray(_lightVao);
+        if (_lightVbo != 0) gl.DeleteBuffer(_lightVbo);
+        _lightVao = _lightVbo = _lightCount = 0;
+        if (_lightData is not { Length: >= 4 } source || _waterVbo == 0) return;
+        var data = new float[source.Length - source.Length % 4];
+        for (int i = 0; i + 3 < data.Length; i += 4)
+        {
+            data[i] = source[i];
+            data[i + 1] = source[i + 2];
+            data[i + 2] = -source[i + 1];
+            data[i + 3] = source[i + 3];
+        }
+        _lightVao = gl.GenVertexArray();
+        gl.BindVertexArray(_lightVao);
+        gl.BindBuffer(GL_ARRAY_BUFFER, _waterVbo);
+        gl.EnableVertexAttribArray(0);
+        gl.VertexAttribPointer(0, 2, GL_FLOAT, 0, 8, IntPtr.Zero);
+        _lightVbo = gl.GenBuffer();
+        gl.BindBuffer(GL_ARRAY_BUFFER, _lightVbo);
+        fixed (float* p = data)
+            gl.BufferData(GL_ARRAY_BUFFER, data.Length * sizeof(float), (IntPtr)p, GL_STATIC_DRAW);
+        gl.EnableVertexAttribArray(1);
+        gl.VertexAttribPointer(1, 3, GL_FLOAT, 0, 16, IntPtr.Zero);
+        divisor(1, 1);
+        gl.EnableVertexAttribArray(2);
+        gl.VertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, 1, 16, (IntPtr)12);
+        divisor(2, 1);
+        gl.BindVertexArray(0);
+        _lightCount = data.Length / 4;
+    }
+
     public void SetWater(float[]? zUpTriangles, IReadOnlyList<Vector4> holes)
     {
         _waterTriangles = zUpTriangles;
@@ -1721,7 +1848,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             gl.Uniform1i(_uBlend, blended ? 1 : 0);
             var state = new DrawState
             {
-                Texture = -1, Normal = -1, HasTexture = -1, HasNormal = -1, Cutout = -1, Mask = -1, Layers = -1,
+                Texture = -1, Normal = -1, HasTexture = -1, HasNormal = -1, Cutout = -1, Mask = -1, Layers = -1, Emissive = -1,
                 Layer0 = -1, Layer1 = -1, Layer2 = -1, Layer3 = -1,
             };
 
@@ -1798,6 +1925,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         if (ht != s.HasTexture) { gl.Uniform1i(_uHasTex, ht); s.HasTexture = ht; }
         if (hn != s.HasNormal) { gl.Uniform1i(_uHasNormal, hn); s.HasNormal = hn; }
         if (ct != s.Cutout) { gl.Uniform1i(_uCutout, ct); s.Cutout = ct; }
+        float em = m.Emissive switch { 1 => _emissiveAlways, 2 => _emissiveNight, _ => 0f };
+        if (em != s.Emissive) { gl.Uniform1f(_uEmissive, em); s.Emissive = em; }
         if (texture != s.Texture)
         {
             gl.ActiveTexture(GL_TEXTURE0);
@@ -1907,11 +2036,13 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         if (_gridVbo != 0) gl.DeleteBuffer(_gridVbo);
         if (_program != 0) gl.DeleteProgram(_program);
         if (_gridProgram != 0) gl.DeleteProgram(_gridProgram);
-        foreach (var vao in new[] { _skyVao, _waterVao, _meshWaterVao })
+        foreach (var vao in new[] { _skyVao, _waterVao, _meshWaterVao, _lightVao })
             if (vao != 0) gl.DeleteVertexArray(vao);
-        foreach (var vbo in new[] { _skyVbo, _waterVbo, _meshWaterVbo })
+        foreach (var vbo in new[] { _skyVbo, _waterVbo, _meshWaterVbo, _lightVbo })
             if (vbo != 0) gl.DeleteBuffer(vbo);
+        if (_lightProgram != 0) gl.DeleteProgram(_lightProgram);
         _meshWaterVao = _meshWaterVbo = _meshWaterCount = 0;
+        _lightVao = _lightVbo = _lightCount = _lightProgram = 0;
         foreach (var program in new[] { _skyProgram, _waterProgram })
             if (program != 0) gl.DeleteProgram(program);
         _gridVao = _gridVbo = _program = _gridProgram = 0;

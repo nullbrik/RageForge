@@ -109,6 +109,25 @@ public sealed class Gta5Meta
         return result;
     }
 
+    public List<Gta5MetaRef> Items(ReadOnlySpan<byte> field, int size)
+    {
+        var (block, offset, count) = Array(field);
+        var result = new List<Gta5MetaRef>(count);
+        if (count == 0 || block < 0 || block >= Blocks.Count)
+            return result;
+        uint name = Blocks[block].Name;
+        int index = offset / size;
+        while (result.Count < count && block < Blocks.Count && Blocks[block].Name == name)
+        {
+            int available = Blocks[block].Data.Length / size;
+            for (; index < available && result.Count < count; index++)
+                result.Add(new Gta5MetaRef(block, index * size));
+            block++;
+            index = 0;
+        }
+        return result;
+    }
+
     public uint[] Hashes(ReadOnlySpan<byte> field)
     {
         var refs = Structures(field, HashType, 4);
