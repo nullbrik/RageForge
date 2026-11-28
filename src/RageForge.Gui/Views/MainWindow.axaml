@@ -72,6 +72,8 @@
                 </MenuItem>
                 <MenuItem Header="Show _water" ToggleType="CheckBox" IsVisible="{Binding !IsNativeWorld}" IsChecked="{Binding GameWorld.ShowWater, Mode=OneWay}"
                           Command="{Binding GameWorld.ToggleWaterCommand}" />
+                <MenuItem Header="Show _shadows" ToggleType="CheckBox" IsVisible="{Binding !IsNativeWorld}" IsChecked="{Binding GameWorld.ShowShadows, Mode=OneWay}"
+                          Command="{Binding GameWorld.ToggleShadowsCommand}" />
                 <Separator />
                 <MenuItem Header="_Refresh" Command="{Binding RefreshCommand}" InputGesture="F5" />
             </MenuItem>
@@ -244,7 +246,7 @@
             </DockPanel>
             <GridSplitter Grid.Column="1" Width="1" Background="{DynamicResource RfBorder}" ResizeDirection="Columns" />
             <Panel Grid.Column="2" Background="{DynamicResource RfViewport}">
-                <c:ModelViewport Name="GameWorldViewport" Scene="{Binding Scene}" SceneFocus="{Binding Focus}" TimeOfDay="{Binding TimeOfDay}" ShowWater="{Binding ShowWater}" Exposure="0.5" VertexOcclusion="True"
+                <c:ModelViewport Name="GameWorldViewport" Scene="{Binding Scene}" SceneFocus="{Binding Focus}" TimeOfDay="{Binding TimeOfDay}" ShowWater="{Binding ShowWater}" Exposure="0.5" VertexOcclusion="True" Shadows="{Binding ShowShadows}"
                                  IsVisible="{Binding HasScene}" />
                 <TextBlock Text="{Binding Info}" Foreground="#C0FFFFFF" TextWrapping="Wrap" TextAlignment="Center" IsVisible="{Binding !HasScene}"
                            HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="520" />

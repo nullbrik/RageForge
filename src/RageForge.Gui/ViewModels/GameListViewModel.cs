@@ -76,6 +76,10 @@ public sealed partial class GameListViewModel : ViewModelBase
     [ObservableProperty] private bool _isStreaming;
     [ObservableProperty] private double _timeOfDay = DayHour;
     [ObservableProperty] private bool _showWater = true;
+    [ObservableProperty] private bool _showShadows = true;
+
+    [RelayCommand]
+    private void ToggleShadows() => ShowShadows = !ShowShadows;
     [ObservableProperty] private string _weather = "EXTRASUNNY";
 
     public IReadOnlyList<string> WeatherNames { get; } = ["EXTRASUNNY", "CLEAR", "CLOUDS", "OVERCAST", "RAIN", "THUNDER", "FOGGY", "SMOG", "SNOW", "XMAS"];
