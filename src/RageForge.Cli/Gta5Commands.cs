@@ -70,6 +70,9 @@ static class Gta5Commands
         return 1;
     }
 
+    private static Gta5File? Locate(Gta5FileSystem fs, string path) =>
+        fs.Find(path) ?? (Path.IsPathRooted(path) && File.Exists(path) ? Gta5File.Loose(path) : null);
+
     private static int Count(string[] a, int index, int fallback) =>
         a.Length > index && int.TryParse(a[index], out var n) ? n : fallback;
 
@@ -158,7 +161,7 @@ static class Gta5Commands
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                File.WriteAllBytes(target, f.Entry.IsArchive ? f.Archive.ReadStored(f.Entry) : fs.ReadFile(f));
+                File.WriteAllBytes(target, f.Entry.IsArchive ? f.Archive!.ReadStored(f.Entry) : fs.ReadFile(f));
                 ok++;
             }
             catch (Exception e) when (e is InvalidDataException or IOException)
@@ -174,12 +177,12 @@ static class Gta5Commands
     private static int Textures(string root, string path, string? outDir, bool dds)
     {
         using var fs = OpenFs(root);
-        if (fs.Find(path) is not { } file || !file.Entry.IsResource)
+        if (Locate(fs, path) is not { } file || !file.Entry.IsResource)
         {
             Console.Error.WriteLine($"No resource at '{path}'.");
             return 1;
         }
-        var textures = Gta5TextureDictionary.Read(Rsc7Resource.FromEntry(file.Archive, file.Entry));
+        var textures = Gta5TextureDictionary.Read(file.ReadResource());
         int failed = 0;
         foreach (var t in textures)
         {
@@ -215,7 +218,7 @@ static class Gta5Commands
         {
             try
             {
-                foreach (var t in Gta5TextureDictionary.Read(Rsc7Resource.FromEntry(f.Archive, f.Entry)))
+                foreach (var t in Gta5TextureDictionary.Read(f.ReadResource()))
                 {
                     var seen = formats.GetValueOrDefault(t.FormatName, (0, $"{f.Path} : {t.Name}"));
                     formats[t.FormatName] = (seen.Item1 + 1, seen.Item2);
@@ -240,12 +243,12 @@ static class Gta5Commands
     private static int Models(string root, string path)
     {
         using var fs = OpenFs(root);
-        if (fs.Find(path) is not { } file || !file.Entry.IsResource || !Gta5Drawables.IsModel(file.Entry.Extension))
+        if (Locate(fs, path) is not { } file || !file.Entry.IsResource || !Gta5Drawables.IsModel(file.Entry.Extension))
         {
             Console.Error.WriteLine($"No model at '{path}'.");
             return 1;
         }
-        foreach (var d in Gta5Drawables.Read(Rsc7Resource.FromEntry(file.Archive, file.Entry), file.Entry.Extension))
+        foreach (var d in Gta5Drawables.Read(file.ReadResource(), file.Entry.Extension))
         {
             Console.WriteLine($"{d.Name}: {d.Meshes.Count} meshes, {d.Shaders.Count} shaders, {d.Textures.Count} embedded textures, {d.Bones} bones");
             foreach (var m in d.Meshes)
@@ -271,7 +274,7 @@ static class Gta5Commands
         {
             try
             {
-                foreach (var d in Gta5Drawables.Read(Rsc7Resource.FromEntry(f.Archive, f.Entry), f.Entry.Extension))
+                foreach (var d in Gta5Drawables.Read(f.ReadResource(), f.Entry.Extension))
                     foreach (var m in d.Meshes)
                     {
                         meshes++;
@@ -298,7 +301,7 @@ static class Gta5Commands
     {
         var keys = Gta5Game.LoadKeys(root);
         using var fs = OpenFs(root);
-        if (fs.Find(path) is not { } file || file.Entry.Extension != ".awc")
+        if (Locate(fs, path) is not { } file || file.Entry.Extension != ".awc")
         {
             Console.Error.WriteLine($"No .awc at '{path}'.");
             return 1;
@@ -375,7 +378,7 @@ static class Gta5Commands
         if (what == Gta5ModelExport.None) what = Gta5ModelExport.Model;
 
         using var fs = OpenFs(root);
-        var ped = fs.Find(name)
+        var ped = Locate(fs, name)
             ?? fs.Files.FirstOrDefault(f => Gta5ModelResolver.IsPed(f) && Path.GetFileNameWithoutExtension(f.Entry.Name).Equals(name, StringComparison.OrdinalIgnoreCase))
             ?? fs.Files.FirstOrDefault(f => f.Entry.IsResource && Gta5Drawables.IsModel(f.Entry.Extension) && Path.GetFileNameWithoutExtension(f.Entry.Name).Equals(name, StringComparison.OrdinalIgnoreCase));
         if (ped is null || !ped.Entry.IsResource || !Gta5Drawables.IsModel(ped.Entry.Extension))

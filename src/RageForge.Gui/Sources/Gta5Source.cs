@@ -1,6 +1,7 @@
 /* RAGEFORGE - GTA V Source */
 
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -60,6 +61,8 @@ public sealed class Gta5Source : IGameSource
 
     private readonly TreeNode _categoriesRoot = new() { Kind = NodeKind.CategoriesRoot, Name = "Categories" };
     private readonly TreeNode _root = new() { Kind = NodeKind.ArchivesRoot, Name = "Archives" };
+    private readonly TreeNode _openedRoot = new() { Kind = NodeKind.Category, Name = "Opened files", TypeName = "Opened files", Payload = new Container() };
+    private readonly ObservableCollection<TreeNode> _roots;
     private IReadOnlyList<RowItem> _worldItems = [];
     private IBrowserHost? _host;
     private Gta5FileSystem? _fs;
@@ -69,13 +72,13 @@ public sealed class Gta5Source : IGameSource
     public Gta5Source(string folder)
     {
         FolderPath = folder;
-        Roots = [_categoriesRoot, _root];
+        _roots = [_categoriesRoot, _root];
     }
 
     public GameKind Kind => GameKind.Gta5;
     public string Title => "GTA V";
     public string FolderPath { get; private set; }
-    public IReadOnlyList<TreeNode> Roots { get; }
+    public IReadOnlyList<TreeNode> Roots => _roots;
     public bool HasWorld => true;
     public bool HasIndex => _fs is not null;
     public bool CanExport => true;
@@ -103,6 +106,9 @@ public sealed class Gta5Source : IGameSource
         _fs = null;
         _dictionaries = null;
         _keys = null;
+        _openedRoot.Children.Clear();
+        ((Container)_openedRoot.Payload!).Files.Clear();
+        _roots.Remove(_openedRoot);
         Host.Navigate(_root);
 
         if (!Directory.Exists(folder))
@@ -188,7 +194,7 @@ public sealed class Gta5Source : IGameSource
                 Name = Path.GetFileNameWithoutExtension(f.Entry.Name),
                 Type = Gta5Categorizer.Of(f.Path) == Gta5Category.Interiors || f.Entry.Name.Contains("int", StringComparison.OrdinalIgnoreCase) ? "Interior" : "Map",
                 Size = (ulong)f.Entry.Size,
-                Location = f.Archive.Path,
+                Location = f.Container,
                 Glyph = "\uE909",
                 Payload = f,
             })
@@ -329,7 +335,7 @@ public sealed class Gta5Source : IGameSource
         Name = f.Entry.Name,
         Type = TypeOf(f.Entry),
         Size = (ulong)f.Entry.Size,
-        Location = showLocation ? f.Archive.Path + (f.Entry.Parent is { Path.Length: > 0 } p ? "\\" + p.Path : string.Empty) : string.Empty,
+        Location = showLocation ? f.Container + (f.Entry.Parent is { Path.Length: > 0 } p ? "\\" + p.Path : string.Empty) : string.Empty,
         Glyph = GlyphOf(f.Entry),
         Payload = f,
     };
@@ -379,7 +385,7 @@ public sealed class Gta5Source : IGameSource
             try
             {
                 var e = file.Entry;
-                var data = file.Archive.ReadFile(e);
+                var data = file.Read();
                 if (!e.IsResource && TextExtensions.Contains(e.Extension) && LooksLikeText(data))
                 {
                     info = $"{e.Name}    {RowItem.FormatSize((ulong)data.Length)}";
@@ -405,7 +411,7 @@ public sealed class Gta5Source : IGameSource
     {
         try
         {
-            var raw = file.Archive.ReadFile(file.Entry);
+            var raw = file.Read();
             var streams = RageForge.Gta5.Audio.Gta5Awc.Decode(raw, keys.AwcKey);
             var tracks = RageForge.Gta5.Audio.Gta5Awc.Pair(streams);
             var codecs = string.Join("/", streams.Select(s => s.Codec).Distinct());
@@ -417,6 +423,48 @@ public sealed class Gta5Source : IGameSource
             Dispatcher.UIThread.Post(() => vm.ShowText("Cannot read this audio file", ex.Message));
         }
     });
+
+    public bool CanOpenFiles => _fs is not null;
+
+    public async Task<RowItem?> OpenFilesAsync(IReadOnlyList<string> paths)
+    {
+        if (_fs is not { } fs)
+            throw new InvalidOperationException("The GTA V archives are not loaded yet.");
+        var opened = (Container)_openedRoot.Payload!;
+        var loose = new List<Gta5File>();
+        TreeNode? lastArchive = null;
+        foreach (var path in paths.Where(File.Exists))
+        {
+            if (Path.GetExtension(path).Equals(".rpf", StringComparison.OrdinalIgnoreCase))
+            {
+                var archives = await Task.Run(() => fs.Mount(path));
+                var nested = archives.Where(a => a.Parent is not null && a.ParentEntry is not null).ToDictionary(a => (a.Parent!, a.ParentEntry!.Index));
+                lastArchive = ArchiveNode(archives[0], _openedRoot, nested);
+                _openedRoot.Children.Add(lastArchive);
+            }
+            else
+            {
+                var file = Gta5File.Loose(path);
+                opened.Files.RemoveAll(f => f.Path.Equals(file.Path, StringComparison.OrdinalIgnoreCase));
+                opened.Files.Add(file);
+                loose.Add(file);
+            }
+        }
+        if (lastArchive is not null)
+            _dictionaries = await Task.Run(() => Gta5ModelResolver.IndexDictionaries(fs.Files.Where(f => !f.Entry.IsArchive)));
+        _openedRoot.Count = _openedRoot.Children.Count + opened.Files.Count;
+        _openedRoot.IsExpanded = true;
+        if (!_roots.Contains(_openedRoot))
+            _roots.Insert(0, _openedRoot);
+        Host.SourceDataChanged();
+        if (loose.Count == 1 && lastArchive is null)
+        {
+            Host.Navigate(_openedRoot);
+            return RowFor(loose[0], true);
+        }
+        Host.Navigate(lastArchive ?? _openedRoot);
+        return null;
+    }
 
     private Gta5ModelResolver? Resolver() =>
         _fs is { } fs && _dictionaries is { } dictionaries ? new Gta5ModelResolver(fs, dictionaries) : null;
@@ -457,7 +505,7 @@ public sealed class Gta5Source : IGameSource
     {
         try
         {
-            var textures = Gta5TextureDictionary.Read(Rsc7Resource.FromEntry(file.Archive, file.Entry))
+            var textures = Gta5TextureDictionary.Read(file.ReadResource())
                 .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
                 .Select(t => new DictTexture(t.Name, t.Width, t.Height, t.FormatName,
                     () => t.Decodable ? t.Decode() : null, () => DdsWriter.Write(t)))
@@ -508,7 +556,7 @@ public sealed class Gta5Source : IGameSource
             var e = f.Entry;
             text =
                 $"Path           {f.Path}\n" +
-                $"Archive        {f.Archive.Path} ({f.Archive.Encryption})\n" +
+                (f.Archive is { } a ? $"Archive        {a.Path} ({a.Encryption})\n" : "Archive        none (file on disk)\n") +
                 $"Kind           {(e.IsResource ? "resource" : "binary")}\n" +
                 $"Type           {TypeOf(e)}\n" +
                 $"Size           {e.Size:N0} bytes\n" +
@@ -570,7 +618,7 @@ public sealed class Gta5Source : IGameSource
                 try
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                    File.WriteAllBytes(target, file.Archive.ReadFile(file.Entry));
+                    File.WriteAllBytes(target, file.Read());
                     done++;
                 }
                 catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)

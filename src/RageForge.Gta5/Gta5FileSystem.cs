@@ -2,22 +2,41 @@
 
 using System.Collections.Concurrent;
 using RageForge.Gta5.Crypto;
+using RageForge.Gta5.Resources;
 using RageForge.Gta5.Rpf7;
 
 namespace RageForge.Gta5;
 
-public sealed record Gta5File(Rpf7Archive Archive, Rpf7Entry Entry)
+public sealed record Gta5File(Rpf7Archive? Archive, Rpf7Entry Entry, string? LoosePath = null)
 {
-    public string Path => Archive.Path + "\\" + Entry.Path;
+    public string Path => LoosePath ?? Archive!.Path + "\\" + Entry.Path;
+
+    public bool IsLoose => LoosePath is not null;
+
+    public string Container => LoosePath is { } p ? System.IO.Path.GetDirectoryName(p) ?? string.Empty : Archive!.Path;
+
+    public byte[] Read() => LoosePath is { } p ? File.ReadAllBytes(p) : Archive!.ReadFile(Entry);
+
+    public Rsc7Resource ReadResource() =>
+        LoosePath is { } p ? Rsc7Resource.FromFile(File.ReadAllBytes(p)) : Rsc7Resource.FromEntry(Archive!, Entry);
+
+    public static Gta5File Loose(string path)
+    {
+        var full = System.IO.Path.GetFullPath(path);
+        return new Gta5File(null, Rpf7Entry.ForLooseFile(full), full);
+    }
 }
 
 public sealed record Gta5LoadError(string Path, string Message);
 
 public sealed class Gta5FileSystem : IDisposable
 {
+    public const string MountFolder = "opened";
+
     private readonly List<Rpf7Archive> _topLevel;
     private readonly List<Rpf7Archive> _archives;
     private readonly Dictionary<string, Gta5File> _byPath;
+    private readonly List<Gta5LoadError> _errors;
 
     private Gta5FileSystem(string root, Gta5Keys keys, List<Rpf7Archive> topLevel, List<Rpf7Archive> archives,
         Dictionary<string, Gta5File> byPath, List<Gta5LoadError> errors)
@@ -27,7 +46,7 @@ public sealed class Gta5FileSystem : IDisposable
         _topLevel = topLevel;
         _archives = archives;
         _byPath = byPath;
-        Errors = errors;
+        _errors = errors;
     }
 
     public string GameRoot { get; }
@@ -35,7 +54,7 @@ public sealed class Gta5FileSystem : IDisposable
     public IReadOnlyList<Rpf7Archive> TopLevelArchives => _topLevel;
     public IReadOnlyList<Rpf7Archive> Archives => _archives;
     public IReadOnlyCollection<Gta5File> Files => _byPath.Values;
-    public IReadOnlyList<Gta5LoadError> Errors { get; }
+    public IReadOnlyList<Gta5LoadError> Errors => _errors;
 
     public static Gta5FileSystem Open(string gameRoot, Gta5Keys keys, bool includeMods = false, IProgress<string>? progress = null)
     {
@@ -87,7 +106,30 @@ public sealed class Gta5FileSystem : IDisposable
     public Gta5File? Find(string path) =>
         _byPath.TryGetValue(path.Replace('/', '\\').Trim('\\'), out var file) ? file : null;
 
-    public byte[] ReadFile(Gta5File file) => file.Archive.ReadFile(file.Entry);
+    public byte[] ReadFile(Gta5File file) => file.Read();
+
+    public IReadOnlyList<Rpf7Archive> Mount(string diskPath)
+    {
+        var full = System.IO.Path.GetFullPath(diskPath);
+        if (!Rpf7Archive.IsRpf7(full))
+            throw new InvalidDataException($"{System.IO.Path.GetFileName(full)} is not an RPF7 archive.");
+        string name = MountFolder + "\\" + System.IO.Path.GetFileName(full);
+        for (int i = 2; _topLevel.Any(a => a.Path.Equals(name, StringComparison.OrdinalIgnoreCase)); i++)
+            name = MountFolder + "\\" + System.IO.Path.GetFileNameWithoutExtension(full) + $" ({i}).rpf";
+        var top = Rpf7Archive.Open(full, Keys, name);
+        var all = new List<Rpf7Archive>();
+        var errors = new ConcurrentBag<Gta5LoadError>();
+        Collect(top, all, errors);
+        _topLevel.Add(top);
+        _archives.AddRange(all);
+        foreach (var archive in all)
+            foreach (var entry in archive.Entries)
+                if (!entry.IsDirectory)
+                    _byPath.TryAdd(archive.Path + "\\" + entry.Path, new Gta5File(archive, entry));
+        if (!errors.IsEmpty)
+            _errors.AddRange(errors);
+        return all;
+    }
 
     public IEnumerable<Gta5File> Under(string prefix)
     {

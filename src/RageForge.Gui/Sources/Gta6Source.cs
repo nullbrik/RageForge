@@ -404,6 +404,11 @@ public sealed class Gta6Source : IGameSource
 
     public bool CanExportModel(RowItem row) => false;
 
+    public bool CanOpenFiles => false;
+
+    public Task<RowItem?> OpenFilesAsync(IReadOnlyList<string> paths) =>
+        throw new NotSupportedException("Opening loose files is only available for GTA V.");
+
     public bool ExportHasParts(RowItem row) => false;
 
     public Task<RageForge.Gta5.Models.Gta5ExportResult> ExportModelAsync(RowItem row, string outDir, RageForge.Gta5.Models.Gta5ModelExport what, IProgress<string> progress, CancellationToken ct) =>

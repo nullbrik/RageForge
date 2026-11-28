@@ -92,7 +92,7 @@ public static class Gta5ModelExporter
                     ? f.Path[(baseFolder.Length + 1)..]
                     : Path.Combine(ped ? "pedprops" : "shared", f.Entry.Name);
                 progress?.Report($"{stem}: {rel}");
-                Write(Path.Combine(root, "raw", rel), () => f.Archive.ReadFile(f.Entry));
+                Write(Path.Combine(root, "raw", rel), () => f.Read());
             }
         }
 

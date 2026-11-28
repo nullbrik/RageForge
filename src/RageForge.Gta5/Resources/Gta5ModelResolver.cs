@@ -71,6 +71,9 @@ public sealed class Gta5ModelResolver
         string stem = Path.GetFileNameWithoutExtension(file.Entry.Name);
         string components = folder + "\\" + stem;
         string props = stem + "_p";
+        if (file.IsLoose)
+            return FilesIn(folder).Where(f => Path.GetFileNameWithoutExtension(f.Entry.Name).Equals(stem, StringComparison.OrdinalIgnoreCase))
+                .Concat(FilesIn(components)).ToList();
         return _fs.Files.Where(f => !f.Entry.IsArchive && (
                 (FolderOf(f).Equals(folder, StringComparison.OrdinalIgnoreCase) && Path.GetFileNameWithoutExtension(f.Entry.Name).Equals(stem, StringComparison.OrdinalIgnoreCase))
                 || FolderOf(f).Equals(components, StringComparison.OrdinalIgnoreCase)
@@ -84,20 +87,27 @@ public sealed class Gta5ModelResolver
     {
         if (part.Drawable.Textures.FirstOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } embedded)
             return (embedded, null);
-        var hit = Lookup(_dictionaries[name].Where(f => FolderOf(f).Equals(part.Folder, StringComparison.OrdinalIgnoreCase)), name);
+        var sameFolder = part.From.IsLoose
+            ? FilesIn(part.Folder).Where(f => f.Entry.IsResource && Path.GetFileNameWithoutExtension(f.Entry.Name).Equals(name, StringComparison.OrdinalIgnoreCase))
+            : _dictionaries[name].Where(f => FolderOf(f).Equals(part.Folder, StringComparison.OrdinalIgnoreCase));
+        var hit = Lookup(sameFolder, name);
         if (hit.Texture is null) hit = Lookup(Sources(root), name);
         if (hit.Texture is null) hit = Lookup(_dictionaries[name], name);
         return hit;
     }
 
-    public IEnumerable<Gta5File> FilesIn(string folder) =>
-        _fs.Under(folder).Where(f => !f.Entry.IsArchive && FolderOf(f).Equals(folder, StringComparison.OrdinalIgnoreCase));
+    public IEnumerable<Gta5File> FilesIn(string folder)
+    {
+        if (Path.IsPathRooted(folder) && Directory.Exists(folder))
+            return Directory.EnumerateFiles(folder).Select(Gta5File.Loose).ToList();
+        return _fs.Under(folder).Where(f => !f.Entry.IsArchive && FolderOf(f).Equals(folder, StringComparison.OrdinalIgnoreCase));
+    }
 
     private List<(Gta5File File, (string Slot, int Variant) Part)> Components(Gta5File file)
     {
         string folder = FolderOf(file) + "\\" + Path.GetFileNameWithoutExtension(file.Entry.Name);
-        return _fs.Under(folder)
-            .Where(f => f.Entry.IsResource && f.Entry.Extension == ".ydd" && FolderOf(f).Equals(folder, StringComparison.OrdinalIgnoreCase))
+        return FilesIn(folder)
+            .Where(f => f.Entry.IsResource && f.Entry.Extension == ".ydd")
             .Select(f => (File: f, Part: Gta5PedComponents.Parse(Path.GetFileNameWithoutExtension(f.Entry.Name))))
             .Where(c => c.Part is not null)
             .Select(c => (c.File, c.Part!.Value))
@@ -105,11 +115,14 @@ public sealed class Gta5ModelResolver
             .ToList();
     }
 
-    private Gta5File? PedDictionary(Gta5File file) =>
-        _fs.Find(FolderOf(file) + "\\" + Path.GetFileNameWithoutExtension(file.Entry.Name) + ".ydd");
+    private Gta5File? PedDictionary(Gta5File file)
+    {
+        string path = FolderOf(file) + Path.DirectorySeparatorChar + Path.GetFileNameWithoutExtension(file.Entry.Name) + ".ydd";
+        return file.IsLoose ? (File.Exists(path) ? Gta5File.Loose(path) : null) : _fs.Find(path);
+    }
 
     private static List<Gta5Part> Read(Gta5File file) =>
-        Gta5Drawables.Read(Rsc7Resource.FromEntry(file.Archive, file.Entry), file.Entry.Extension).Select(d => new Gta5Part(d, file)).ToList();
+        Gta5Drawables.Read(file.ReadResource(), file.Entry.Extension).Select(d => new Gta5Part(d, file)).ToList();
 
     private static List<Gta5Part> DefaultOutfit(List<Gta5Part> parts)
     {
@@ -134,7 +147,7 @@ public sealed class Gta5ModelResolver
         foreach (var name in new[] { stem, baseName, stem + "+hi", baseName + "+hi" }.Distinct(StringComparer.OrdinalIgnoreCase))
             list.AddRange(_dictionaries[name]);
         string folder = FolderOf(file);
-        list.AddRange(_fs.Under(folder).Where(f => f.Entry.IsResource && f.Entry.Extension == ".ytd" && f.Path.LastIndexOf('\\') == folder.Length).Take(MaxNeighbourDictionaries));
+        list.AddRange(FilesIn(folder).Where(f => f.Entry.IsResource && f.Entry.Extension == ".ytd").Take(MaxNeighbourDictionaries));
         if (Gta5Categorizer.Of(file.Path) == Gta5Category.Vehicles)
             list.AddRange(_dictionaries["vehshare"]);
         lock (_gate)
@@ -152,7 +165,7 @@ public sealed class Gta5ModelResolver
         List<Gta5Texture>? textures;
         try
         {
-            textures = Gta5TextureDictionary.Read(Rsc7Resource.FromEntry(file.Archive, file.Entry));
+            textures = Gta5TextureDictionary.Read(file.ReadResource());
         }
         catch (Exception ex) when (ex is NotSupportedException or InvalidDataException or IOException)
         {

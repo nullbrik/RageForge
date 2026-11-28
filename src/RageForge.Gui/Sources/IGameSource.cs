@@ -42,6 +42,8 @@ public interface IGameSource : IDisposable
     IReadOnlyList<RowItem> WorldItems { get; }
     Task<int> ExportAsync(IReadOnlyList<RowItem> rows, string outDir, IProgress<string> progress, CancellationToken ct);
     bool CanExportModel(RowItem row);
+    bool CanOpenFiles { get; }
+    Task<RowItem?> OpenFilesAsync(IReadOnlyList<string> paths);
     bool ExportHasParts(RowItem row);
     Task<Gta5ExportResult> ExportModelAsync(RowItem row, string outDir, Gta5ModelExport what, IProgress<string> progress, CancellationToken ct);
 }

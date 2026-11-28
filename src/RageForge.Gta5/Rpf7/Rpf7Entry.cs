@@ -65,5 +65,23 @@ public sealed class Rpf7Entry
 
     internal void AddChild(Rpf7Entry child) => _children.Add(child);
 
+    internal static Rpf7Entry ForLooseFile(string path)
+    {
+        var name = System.IO.Path.GetFileName(path);
+        long length = new FileInfo(path).Length;
+        Span<byte> header = stackalloc byte[Rpf7ResourceFlags.HeaderSize];
+        using (var stream = File.OpenRead(path))
+            header = header[..stream.Read(header)];
+        if (header.Length == Rpf7ResourceFlags.HeaderSize && System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(header) == Rpf7ResourceFlags.Rsc7Magic)
+            return new Rpf7Entry(Rpf7EntryKind.Resource, 0, name)
+            {
+                Path = name,
+                SystemFlags = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(header[8..]),
+                GraphicsFlags = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(header[12..]),
+                StoredSize = (uint)Math.Min(length, uint.MaxValue),
+            };
+        return new Rpf7Entry(Rpf7EntryKind.Binary, 0, name) { Path = name, UncompressedSize = (uint)Math.Min(length, uint.MaxValue) };
+    }
+
     public override string ToString() => Path;
 }

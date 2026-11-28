@@ -18,6 +18,18 @@ public partial class MainWindow : Window
         InitializeComponent();
 
         MenuOpenFolder.Click += async (_, _) => await PickGameFolderAsync();
+        MenuOpenFile.Click += async (_, _) => await PickFilesAsync();
+        DragDrop.SetAllowDrop(this, true);
+        AddHandler(DragDrop.DragOverEvent, (_, e) =>
+        {
+            e.DragEffects = Vm?.CanOpenFiles == true && e.DataTransfer.TryGetFiles() is { Length: > 0 } ? DragDropEffects.Copy : DragDropEffects.None;
+        });
+        AddHandler(DragDrop.DropEvent, async (_, e) =>
+        {
+            if (Vm is not { } vm || e.DataTransfer.TryGetFiles() is not { } items) return;
+            var paths = items.Select(i => i.TryGetLocalPath()).OfType<string>().ToList();
+            await vm.OpenFilesAsync(paths);
+        });
         MenuExit.Click += (_, _) => Close();
         MenuChangeGame.Click += (_, _) => App.BackToLauncher(this);
         MenuExport.Click += async (_, _) => await ExportAsync();
@@ -116,6 +128,22 @@ public partial class MainWindow : Window
         if (Vm is not { } vm) return;
         var row = List.SelectedItem as RowItem ?? (vm.CurrentNode is { } n ? RowItem.ForFolder(n) : null);
         vm.ShowProperties(row);
+    }
+
+    private async Task PickFilesAsync()
+    {
+        if (Vm is not { } vm) return;
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Open GTA V files",
+            AllowMultiple = true,
+            FileTypeFilter =
+            [
+                new FilePickerFileType("GTA V files") { Patterns = ["*.ytd", "*.ydr", "*.yft", "*.ydd", "*.awc", "*.rpf", "*.meta", "*.xml", "*.ymt", "*.ymap", "*.ytyp"] },
+                new FilePickerFileType("All files") { Patterns = ["*"] },
+            ],
+        });
+        await vm.OpenFilesAsync(files.Select(f => f.TryGetLocalPath()).OfType<string>().ToList());
     }
 
     private async Task PickGameFolderAsync()

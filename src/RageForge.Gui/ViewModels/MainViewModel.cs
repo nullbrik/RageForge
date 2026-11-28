@@ -85,6 +85,29 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
 
     public bool CanExport => Source.CanExport;
 
+    public bool CanOpenFiles => Source.Kind == GameKind.Gta5;
+
+    public async Task OpenFilesAsync(IReadOnlyList<string> paths)
+    {
+        if (paths.Count == 0) return;
+        if (!Source.CanOpenFiles)
+        {
+            Status = Source.Kind == GameKind.Gta5 ? "Wait for the GTA V archives to finish loading." : "Opening loose files is only available for GTA V.";
+            return;
+        }
+        try
+        {
+            var row = await Source.OpenFilesAsync(paths);
+            Status = paths.Count == 1 ? $"Opened {Path.GetFileName(paths[0])}" : $"Opened {paths.Count} files";
+            if (row is not null)
+                Open(row);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            Status = $"Cannot open: {ex.Message}";
+        }
+    }
+
     public async Task ExportAsync(IReadOnlyList<RowItem> rows, string outDir)
     {
         if (!CanExport || rows.Count == 0) return;
@@ -354,6 +377,12 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
 
     void IBrowserHost.SourceDataChanged()
     {
+        if (!Roots.SequenceEqual(Source.Roots))
+        {
+            Roots.Clear();
+            foreach (var root in Source.Roots)
+                Roots.Add(root);
+        }
         OnPropertyChanged(nameof(HasIndex));
         World.Refresh();
     }
