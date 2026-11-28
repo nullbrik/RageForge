@@ -1,0 +1,103 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="RageForge.Gui.Views.LauncherWindow"
+        Title="RageForge"
+        Icon="/Assets/rageforge.ico"
+        Width="520" Height="300"
+        CanResize="False"
+        WindowStartupLocation="CenterScreen"
+        RequestedThemeVariant="Dark">
+    <Window.Styles>
+        <Style Selector="Button.game">
+            <Setter Property="Width" Value="120" />
+            <Setter Property="Height" Value="120" />
+            <Setter Property="Background" Value="{DynamicResource RfChrome}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource RfBorder}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Button.game:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource RfBorder}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource RfBorder}" />
+        </Style>
+        <Style Selector="Button.game:pressed /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource RfBorder}" />
+        </Style>
+        <Style Selector="Button.game TextBlock.glyph">
+            <Setter Property="FontFamily" Value="{StaticResource RfIcons}" />
+            <Setter Property="FontSize" Value="44" />
+            <Setter Property="Foreground" Value="{DynamicResource RfSubtle}" />
+        </Style>
+        <Style Selector="Button.dots">
+            <Setter Property="Width" Value="26" />
+            <Setter Property="Height" Value="22" />
+            <Setter Property="Margin" Value="0,5,5,0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="HorizontalAlignment" Value="Right" />
+            <Setter Property="VerticalAlignment" Value="Top" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Foreground" Value="{DynamicResource RfSubtle}" />
+            <Setter Property="FontFamily" Value="{StaticResource RfIcons}" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Content" Value="&#xE712;" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Button.dots:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource RfBorder}" />
+            <Setter Property="Foreground" Value="White" />
+        </Style>
+        <Style Selector="TextBlock.name">
+            <Setter Property="Foreground" Value="{DynamicResource RfSubtle}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="LetterSpacing" Value="1" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="Margin" Value="0,8,0,0" />
+        </Style>
+    </Window.Styles>
+
+    <Grid RowDefinitions="Auto,Auto,Auto" Margin="24" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <TextBlock Text="Choose ur game" Foreground="White" FontSize="20" FontWeight="Bold"
+                   HorizontalAlignment="Center" Margin="0,0,0,20" />
+
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="24" HorizontalAlignment="Center">
+            <StackPanel>
+                <Panel>
+                    <Button x:Name="Gta5Card" Classes="game" Click="OnGta5">
+                        <TextBlock Classes="glyph" Text="&#xE8B7;" />
+                    </Button>
+                    <Button Classes="dots" ToolTip.Tip="Change the GTA V folder" Click="OnGta5Folder" />
+                </Panel>
+                <TextBlock Classes="name" Text="GTA V" />
+            </StackPanel>
+            <StackPanel>
+                <Panel>
+                    <Button x:Name="Rdr2Card" Classes="game" Click="OnRdr2">
+                        <TextBlock Classes="glyph" Text="&#xE8B7;" />
+                    </Button>
+                    <Button Classes="dots" ToolTip.Tip="Change the RDR2 folder" Click="OnRdr2Folder" />
+                </Panel>
+                <TextBlock Classes="name" Text="RDR2" />
+            </StackPanel>
+            <StackPanel>
+                <Panel>
+                    <Button x:Name="Gta6Card" Classes="game" Click="OnGta6">
+                        <TextBlock Classes="glyph" Text="&#xE8B7;" />
+                    </Button>
+                    <Button Classes="dots" ToolTip.Tip="Change the GTA VI folder" Click="OnGta6Folder" />
+                </Panel>
+                <TextBlock Classes="name" Text="GTA VI" />
+            </StackPanel>
+        </StackPanel>
+
+        <TextBlock Grid.Row="2" x:Name="StatusText" Foreground="{DynamicResource RfSubtle}" FontSize="12" Margin="0,10,0,0" MaxWidth="408"
+                   TextWrapping="Wrap" HorizontalAlignment="Center" TextAlignment="Center" />
+    </Grid>
+</Window>

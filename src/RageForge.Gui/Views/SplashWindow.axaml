@@ -1,0 +1,49 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="RageForge.Gui.Views.SplashWindow"
+        Title="RageForge"
+        Icon="/Assets/rageforge.ico"
+        Width="660" Height="330"
+        CanResize="False"
+        WindowDecorations="None"
+        Topmost="True"
+        WindowStartupLocation="CenterScreen"
+        Background="Black">
+    <Panel ClipToBounds="True">
+            <Image Source="/Assets/splash.jpg" Stretch="UniformToFill" />
+            <Border>
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
+                        <GradientStop Offset="0" Color="#E6000000" />
+                        <GradientStop Offset="0.45" Color="#99000000" />
+                        <GradientStop Offset="0.8" Color="#00000000" />
+                    </LinearGradientBrush>
+                </Border.Background>
+            </Border>
+            <Border VerticalAlignment="Bottom" Height="90">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                        <GradientStop Offset="0" Color="#00000000" />
+                        <GradientStop Offset="1" Color="#B3000000" />
+                    </LinearGradientBrush>
+                </Border.Background>
+            </Border>
+
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="32,0,0,26" Spacing="16">
+                <Image Source="/Assets/rageforge-256.png" Width="110" Height="110" />
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Spacing="16">
+                    <TextBlock Text="RAGE" Foreground="White" FontSize="60" FontWeight="Black" LetterSpacing="4" />
+                    <TextBlock Text="FORGE" Foreground="White" FontSize="60" FontWeight="Black" LetterSpacing="4" />
+                </StackPanel>
+            </StackPanel>
+
+            <TextBlock x:Name="StatusText" Text="Starting..." Foreground="White" FontSize="14"
+                       HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="16,0,0,30" />
+            <TextBlock x:Name="VersionText" Foreground="#B3FFFFFF" FontSize="11"
+                       HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,16,31" />
+
+            <Panel x:Name="BarTrack" VerticalAlignment="Bottom" Height="18" Background="#1C1C1C">
+                <Border x:Name="BarFill" HorizontalAlignment="Left" Width="0" Background="#3DDC5A" />
+            </Panel>
+    </Panel>
+</Window>
