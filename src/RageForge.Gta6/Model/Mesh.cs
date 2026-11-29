@@ -46,6 +46,11 @@ public sealed class DecodedMesh
 
     public uint? TintColour(int row, int vertex)
     {
+        if (RowTint is { } rows && RowTintIndex is { } column && column.Length == Positions.Count && vertex < column.Length)
+        {
+            uint alpha = VertexTint is { } shade && shade.Length == 4 * Positions.Count ? shade[4 * vertex + 3] : 255u;
+            return (rows.Colour(row, column[vertex]) & 0x00FF_FFFFu) | alpha << 24;
+        }
         if (Tint is { } palette && TintIndex is { } index && vertex < index.Length && index.Length == Positions.Count)
             return palette.Colour(row, index[vertex]);
         if (Tint is { } p && Colors is { } colors && colors.Length == 4 * Positions.Count && vertex < Positions.Count)
@@ -81,6 +86,8 @@ public sealed class DecodedMesh
     public float SpecularIntensity { get; set; }
     public bool Coverage { get; set; }
     public byte[]? ArtificialLight { get; set; }
+    public RowPalette? RowTint { get; set; }
+    public byte[]? RowTintIndex { get; set; }
     public List<Vec2>? Billboard { get; set; }
     public Vec3 BillboardUp { get; set; }
     public TerrainMaterial? TerrainMaterial { get; set; }

@@ -26,6 +26,14 @@ public sealed record Gta5Shader(uint NameHash, Gta5RenderBucket Bucket, string? 
     public string? Lookup { get; init; }
     public float Bumpiness { get; init; } = 1f;
     public string? Specular { get; init; }
+    public string? TintPalette { get; init; }
+
+    private static readonly HashSet<uint> SecondColourTint =
+    [
+        .. new[] { "trees_normal_diffspec_tnt", "trees_tnt", "trees_normal_spec_tnt" }.Select(Joaat.Hash),
+    ];
+
+    public bool TintFromSecondColour => SecondColourTint.Contains(NameHash);
     public float SpecularIntensity { get; init; }
     public Vector4 TreeLod2Normal { get; init; }
     public Vector4 TreeLod2Params { get; init; }
@@ -104,6 +112,7 @@ public static class Gta5Drawables
     private static readonly uint DiffuseSampler = Joaat.Hash("diffusesampler");
     private static readonly uint BumpSampler = Joaat.Hash("bumpsampler");
     private static readonly uint SpecSampler = Joaat.Hash("specsampler");
+    private static readonly uint TintPaletteSampler = Joaat.Hash("tintpalettesampler");
     private static readonly uint SpecularIntensityParam = Joaat.Hash("specularintensitymult");
     private static readonly uint OrderNumber = Joaat.Hash("ordernumber");
     private static readonly uint BumpinessParam = Joaat.Hash("bumpiness");
@@ -245,7 +254,7 @@ public static class Gta5Drawables
         string? diffuse = null, normal = null, fallback = null, lookup = null;
         var layers = new string?[LayerSamplers.Length];
         float order = 0, bumpiness = 1f, specularIntensity = 0f;
-        string? specular = null;
+        string? specular = null, tintPalette = null;
         Vector4 treeNormal = default, treeParams = default;
         for (int i = 0; i < count; i++)
         {
@@ -269,6 +278,7 @@ public static class Gta5Drawables
             if (hash == DiffuseSampler) diffuse = textureName;
             else if (hash == BumpSampler) normal = textureName;
             else if (hash == SpecSampler) specular = textureName;
+            else if (hash == TintPaletteSampler) tintPalette = textureName;
             else if (hash == LookupSampler) lookup = textureName;
             else if (Array.IndexOf(LayerSamplers, hash) is var layer and >= 0) layers[layer] = textureName;
             else if (fallback is null && DiffuseFallbacks.Contains(hash)) fallback = textureName;
@@ -279,6 +289,7 @@ public static class Gta5Drawables
             Lookup = lookup,
             Bumpiness = float.IsFinite(bumpiness) ? bumpiness : 1f,
             Specular = specular,
+            TintPalette = tintPalette,
             SpecularIntensity = float.IsFinite(specularIntensity) ? specularIntensity : 0f,
             TreeLod2Normal = treeNormal,
             TreeLod2Params = treeParams,

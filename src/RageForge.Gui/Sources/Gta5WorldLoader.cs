@@ -40,6 +40,7 @@ public sealed class Gta5WorldLoader
     private readonly Gta5World _world;
     private readonly uint _maxTexture;
     private readonly uint _maxBlocks;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Owner, string Name), RowPalette?> _palettes = new();
     private readonly LruCache<string, (List<Gta5Texture>? List, long Bytes)> _dictionaries = new(DictionaryCacheBytes,
         d => d.Bytes, StringComparer.OrdinalIgnoreCase);
     private readonly LruCache<string, (List<Gta5Drawable>? List, long Bytes)> _drawables = new(DrawableCacheBytes, d => d.Bytes, StringComparer.OrdinalIgnoreCase);
@@ -124,9 +125,10 @@ public sealed class Gta5WorldLoader
         for (int i = 0; i < models.Count; i++)
             indexOf[models[i].Archetype] = i;
         var instances = new List<SceneInstance>(entities.Count + grass.Sum(g => g.Instances.Length));
+        var tinted = models.Select(x => x.Meshes.Any(mesh => mesh.RowTint is not null)).ToArray();
         for (int i = 0; i < entities.Count; i++)
             if (indexOf.TryGetValue(entities[i].Archetype, out int m))
-                instances.Add(new SceneInstance(m, i, entities[i].Transform));
+                instances.Add(new SceneInstance(m, i, entities[i].Transform, tinted[m] ? (int)Math.Min(entities[i].Tint, 255u) : 0));
         foreach (var batch in grass)
             if (indexOf.TryGetValue(batch.Archetype, out int m))
                 for (int i = 0; i < batch.Instances.Length; i++)
@@ -215,6 +217,12 @@ public sealed class Gta5WorldLoader
                 mesh.SpecularIntensity = mesh.SpecularMap is null ? 0f : shader.SpecularIntensity;
             }
             if (texture is not null && !mesh.IsTranslucent && !mesh.Coverage) mesh.TextureCutout = true;
+            if (texture is not null && shader?.TintPalette is { } paletteName && Palette(paletteName, drawable, archetype, source) is { } palette
+                && (shader.TintFromSecondColour ? m.Colors1 : m.Colors) is { } tintColours && tintColours.Length == m.Positions.Length * 4)
+            {
+                mesh.RowTint = palette;
+                mesh.RowTintIndex = Channel(tintColours, 0);
+            }
             if ((mesh.IsTranslucent || mesh.Coverage) && m.Colors is { } vc && vc.Length == m.Positions.Length * 4)
             {
                 var alpha = new byte[m.Positions.Length];
@@ -251,7 +259,7 @@ public sealed class Gta5WorldLoader
         for (int i = 0; i < colours.Length; i += 4)
         {
             tint[i] = tint[i + 1] = tint[i + 2] = 255;
-            tint[i + 3] = colours[i];
+            tint[i + 3] = colours[i + 2];
         }
         return tint;
     }
@@ -279,9 +287,9 @@ public sealed class Gta5WorldLoader
         {
             if (m.Colors1 is { } c1 && c1.Length == count * 4)
             {
-                weights[i * 4] = c1[i * 4];
+                weights[i * 4] = c1[i * 4 + 2];
                 weights[i * 4 + 1] = c1[i * 4 + 1];
-                weights[i * 4 + 2] = c1[i * 4 + 2];
+                weights[i * 4 + 2] = c1[i * 4];
             }
             byte vertexShare = m.Colors is { } c0 && c0.Length == count * 4 ? c0[i * 4 + 3] : (byte)255;
             weights[i * 4 + 3] = lookup is null ? (byte)0 : (byte)(255 - vertexShare);
@@ -344,6 +352,33 @@ public sealed class Gta5WorldLoader
             if (hit is not null) return hit;
         }
         return null;
+    }
+
+    private RowPalette? Palette(string name, Gta5Drawable drawable, Gta5Archetype archetype, Gta5ModelSource source)
+    {
+        Gta5Texture? found = drawable.Textures.FirstOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        string owner = $"{source.File.Path}#{drawable.Hash}";
+        if (found is null)
+            foreach (var ytd in _world.TextureDictionaries(archetype.TextureDictionary).Concat(_world.ResidentTextureDictionaries()))
+                if (Dictionary(ytd)?.FirstOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } hit)
+                {
+                    found = hit;
+                    owner = ytd.Path;
+                    break;
+                }
+        if (found is not { Decodable: true } texture) return null;
+        return _palettes.GetOrAdd((owner, name.ToLowerInvariant()), _ =>
+        {
+            try
+            {
+                var image = texture.Decode();
+                return image.Width > 0 && image.Height > 0 ? new RowPalette(image.Rgba, (int)image.Width, (int)image.Height) : null;
+            }
+            catch (Exception ex) when (ex is NotSupportedException or InvalidDataException or ArgumentException)
+            {
+                return null;
+            }
+        });
     }
 
     private DecodedTexture? Cached(Counters counters, (string Dictionary, string Name, uint Size) key, Func<DecodedTexture?> decode)
