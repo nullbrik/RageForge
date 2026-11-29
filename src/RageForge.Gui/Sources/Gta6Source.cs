@@ -469,7 +469,7 @@ public sealed class Gta6Source : IGameSource
 
     public void Dispose() => _indexCts?.Cancel();
 
-    public bool CanExportModel(RowItem row) => row.Entry is { Tag: "dr" or "ft" } or { Kind: ResourceKind.RageObj, Archive: "navmeshes.rpf" };
+    public bool CanExportModel(RowItem row) => row.Entry is { Tag: "dr" or "ft" } or { Kind: ResourceKind.RageObj or ResourceKind.Resource, Tag: null };
 
     public bool CanOpenFiles => false;
 
@@ -519,8 +519,8 @@ public sealed class Gta6Source : IGameSource
         RageResource? resource = null;
         RageResource Resource() => resource ??= entry.Load(archive);
         List<RageForge.Gta6.Model.DecodedMesh>? meshes = null;
-        List<RageForge.Gta6.Model.DecodedMesh> Meshes() => meshes ??= RageForge.Gta6.World.NavMesh.Parse(Resource()) is { } navigation
-            ? [navigation.ToMesh()]
+        List<RageForge.Gta6.Model.DecodedMesh> Meshes() => meshes ??= RageForge.Gta6.World.WorldShapes.Mesh(Resource()) is { } shape
+            ? [shape]
             : RageForge.Gta6.Model.Drawable.ExtractMeshes(Resource(), catalog);
         if (what.HasFlag(RageForge.Gta5.Models.Gta5ModelExport.Model))
         {

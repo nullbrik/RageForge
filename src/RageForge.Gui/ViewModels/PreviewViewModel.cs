@@ -387,13 +387,13 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
             data = raw;
         }
 
-        if (data is null && e.Kind == ResourceKind.RageObj)
+        if (data is null && e.Kind is ResourceKind.RageObj or ResourceKind.Resource)
         {
-            var navigation = await Task.Run(() => RageForge.Gta6.World.NavMesh.Parse(e.Load(path, withGfx: false)), ct);
+            var shape = await Task.Run(() => RageForge.Gta6.World.WorldShapes.Mesh(e.Load(path, withGfx: false)), ct);
             ct.ThrowIfCancellationRequested();
-            if (navigation is { Polygons.Length: > 0 })
+            if (shape is not null)
             {
-                ShowModel(e, [navigation.ToMesh()]);
+                ShowModel(e, [shape]);
                 return;
             }
         }
