@@ -15,6 +15,7 @@ namespace RageForge.Gui.ViewModels;
 public enum Gta5StreamTier
 {
     Far,
+    Mid,
     Near,
     Detail,
 }
@@ -201,6 +202,7 @@ public sealed class Gta5MapStreamer
         {
             Gta5StreamTier.Detail => near <= DetailRadius + slack,
             Gta5StreamTier.Near => near <= NearRadius + slack,
+            Gta5StreamTier.Mid => near > NearRadius - slack,
             _ => true,
         };
     }
@@ -215,7 +217,7 @@ public sealed class Gta5MapStreamer
             foreach (var cell in Index.CellsWithin(level, _camera, ReachOf(level)))
             {
                 float d = NearOf(cell);
-                IEnumerable<Gta5StreamTier> tiers = level == 0 ? [Gta5StreamTier.Far, Gta5StreamTier.Near, Gta5StreamTier.Detail] : [Gta5StreamTier.Far];
+                IEnumerable<Gta5StreamTier> tiers = level == 0 ? [Gta5StreamTier.Far, Gta5StreamTier.Mid, Gta5StreamTier.Near, Gta5StreamTier.Detail] : [Gta5StreamTier.Far];
                 foreach (var tier in tiers)
                 {
                     var chunk = new Gta5Chunk(cell, tier);
@@ -277,7 +279,7 @@ public sealed class Gta5MapStreamer
         }
     }
 
-    private static bool IsOptional(Gta5Chunk chunk) => chunk.Tier != Gta5StreamTier.Far;
+    private static bool IsOptional(Gta5Chunk chunk) => chunk.Tier == Gta5StreamTier.Detail;
 
     private void Pump()
     {
@@ -366,20 +368,24 @@ public sealed class Gta5MapStreamer
     {
         if (e.IsInterior) return Gta5StreamTier.Far;
         float lod = e.LodDistance > 0 ? e.LodDistance : _world.Archetype(e.Archetype)?.LodDistance ?? 0;
-        return lod <= 0 ? Gta5StreamTier.Far : lod <= DetailLod ? Gta5StreamTier.Detail : lod <= NearLod ? Gta5StreamTier.Near : Gta5StreamTier.Far;
+        if (lod <= 0 || lod > NearLod) return Gta5StreamTier.Far;
+        return lod <= DetailLod && e.ParentIndex < 0 ? Gta5StreamTier.Detail : Gta5StreamTier.Near;
     }
 
     private (Scene? Scene, long Bytes, bool Timed) Build(Gta5Chunk chunk, int hour, CancellationToken ct)
     {
         var entities = Index.Entities(chunk.Cell, ct);
         if (chunk.Level == 0)
-            entities = entities.FindAll(e => TierOf(e) == chunk.Tier);
+        {
+            var tier = chunk.Tier == Gta5StreamTier.Mid ? Gta5StreamTier.Near : chunk.Tier;
+            entities = entities.FindAll(e => TierOf(e) == tier);
+        }
         var grass = chunk.Level == 0 && chunk.Tier == Gta5StreamTier.Detail ? Thin(Index.Grass(chunk.Cell, ct)) : [];
         if (entities.Count == 0 && grass.Count == 0) return (null, 0, false);
         var placed = _world.Expand(entities);
         uint blocks = chunk.Level switch
         {
-            0 => chunk.Tier == Gta5StreamTier.Far ? FarBlockSize : Gta5WorldLoader.HdBlockSize,
+            0 => chunk.Tier is Gta5StreamTier.Far or Gta5StreamTier.Mid ? FarBlockSize : Gta5WorldLoader.HdBlockSize,
             1 => LodBlockSize,
             _ => DistantBlockSize,
         };
