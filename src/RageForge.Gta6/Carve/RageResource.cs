@@ -76,6 +76,12 @@ public sealed class RageResource
 
     private static void InflateInto(FileStream f, ZlibStream st, byte[] dest, int off, int len)
     {
+        if (st.Csize == st.Usize)
+        {
+            f.Position = (long)st.Offset;
+            f.ReadExactly(dest, off, len);
+            return;
+        }
         if (st.Csize is > 0 and <= MaxPooledInput && TryInflateNative(f, st, dest.AsSpan(off, len)))
             return;
         using var sink = new MemoryStream(dest, off, len, writable: true);

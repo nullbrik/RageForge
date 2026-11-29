@@ -57,7 +57,7 @@ public static class Rpf9Carver
         ulong end = maxBytes is { } m ? Math.Min(size, start + m) : size;
 
         var (streams, blobs) = ScanParallel(path, start, end, progress, ct);
-        var entries = GroupStreams(archiveId, streams);
+        var entries = GroupStreams(archiveId, streams, blobs);
         foreach (var b in blobs)
             entries.Add(new CarvedEntry
             {
@@ -240,9 +240,12 @@ public static class Rpf9Carver
         return true;
     }
 
-    public static List<CarvedEntry> GroupStreams(string archiveId, List<RawStream> streams)
+    public const int MaxStoredChunks = 16;
+
+    public static List<CarvedEntry> GroupStreams(string archiveId, List<RawStream> streams, IReadOnlyList<RawBlob>? blobs = null)
     {
         streams.Sort((a, b) => a.Offset.CompareTo(b.Offset));
+        var blobStarts = (blobs ?? []).Select(b => b.Offset).Order().ToArray();
 
         var outList = new List<CarvedEntry>();
         ulong nextOff = ulong.MaxValue;
@@ -257,6 +260,20 @@ public static class Rpf9Carver
 
             ulong alignedEnd = (s.Offset + s.Csize + 15) & ~15UL;
             var kind = s.Kind;
+            ulong gap = s.Offset > nextOff ? s.Offset - nextOff : 0;
+            bool stored = outList.Count > 0 && lastU == Chunk && gap > 0 && gap % Chunk == 0 && gap / Chunk <= MaxStoredChunks
+                && !Classify.StartsNewFile(kind) && !HasBlob(blobStarts, nextOff, s.Offset);
+            if (stored)
+            {
+                var e = outList[^1];
+                for (ulong o = nextOff; o < s.Offset; o += Chunk)
+                {
+                    e.Streams.Add(new ZlibStream(o, Chunk, Chunk));
+                    e.Csize += Chunk;
+                    e.Usize += Chunk;
+                }
+                nextOff = s.Offset;
+            }
             bool contiguous = s.Offset == nextOff;
             bool misalignedObj = kind == ResourceKind.RageObj && s.Offset % 4096 != 0x10;
             bool cont = contiguous && outList.Count > 0
@@ -290,5 +307,12 @@ public static class Rpf9Carver
         }
 
         return outList;
+    }
+
+    private static bool HasBlob(ulong[] starts, ulong from, ulong to)
+    {
+        int i = Array.BinarySearch(starts, from);
+        if (i < 0) i = ~i;
+        return i < starts.Length && starts[i] < to;
     }
 }
