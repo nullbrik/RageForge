@@ -25,8 +25,12 @@ Designed for local inspection of lawfully accessible files. Resources are decode
   and skinning (characters on their shared body skeleton).
 - **Game data** (CLI): `rageforge heightmap <game> <out.png>` (world height map),
   `rageforge roads <game> <out.glb>` (road network coloured by speed limit).
+- **Animations** (CLI): `rageforge anim <game> <dictionary> <out>` writes one animated glTF per
+  clip; `rageforge cutscene <game> <scene> <out>` exports a cutscene's actors and cameras
+  (streamed sections joined; windows whose animation is not in the index are reported).
 - **Textures** (`.ttpf`) decoded to images: AMD Gfx10/RDNA2 detiling + BC1–BC7, Xbox BCPack
-  BC1 streams, and mip counts recovered from the store layout.
+  BC1, BC3, BC4, BC5, BC6H and BC7 streams (history slots no texture uses decode as zero),
+  and mip counts recovered from the store layout.
 - **Audio** (AWC / Opus): play audio.
 - **Video** (Bink 2): header information (resolution, frames, frame rate, duration). Videos are not played.
 - **Shaders**: RDNA2 pipeline cache parsed and disassembled (GFX10.3 ISA, pseudo-HLSL).
