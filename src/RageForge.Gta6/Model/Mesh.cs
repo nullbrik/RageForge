@@ -182,15 +182,23 @@ public static class MeshDecode
     {
         byte[] ib = ibSpan.ToArray();
         int? U16(int o) => o + 2 <= ib.Length ? BinaryPrimitives.ReadUInt16LittleEndian(ib.AsSpan(o)) : null;
-        if (U16(0) is not { } n || U16(4) is not { } ntri || U16(8) is not { } nremap0)
+        if (U16(0) is not { } n || ib.Length < 12)
             return ([], 0);
+        long ntri0 = U32(ib, 4), nremap0 = U32(ib, 8);
 
         int tri0 = 0x0c + 16 * n;
+        int ntri = (int)Math.Min(ntri0, Math.Max(0, ib.Length - tri0) / 4);
         int rem0 = tri0 + 4 * ntri;
         var starts = new int[n];
+        int wrap = 0, previous = 0;
         for (int k = 0; k < n; k++)
-            starts[k] = U16(0x10 + 16 * k) ?? 0;
-        int nremap = Math.Min(nremap0, Math.Max(0, ib.Length - rem0) / 2);
+        {
+            int start = U16(0x10 + 16 * k) ?? 0;
+            if (start < previous) wrap += 0x10000;
+            previous = start;
+            starts[k] = start + wrap;
+        }
+        int nremap = (int)Math.Min(nremap0, Math.Max(0, ib.Length - rem0) / 2);
 
         var idx = new List<uint>(ntri * 3);
         int dropped = 0;
@@ -319,7 +327,8 @@ public static class MeshDecode
         }
 
         int[] axisOrder = Orders[hinted];
-        if (normals is not null)
+        bool known = h.FloatPositions || mode is >= 0 and <= 2;
+        if (normals is not null && !known)
         {
             float sh = Score(Orders[hinted]);
             int bi = hinted; float bs = sh;
