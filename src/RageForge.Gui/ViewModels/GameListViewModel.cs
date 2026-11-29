@@ -21,7 +21,7 @@ public sealed partial class GameListViewModel : ViewModelBase
 
     private readonly Func<IReadOnlyList<RowItem>> _items;
     private readonly Func<RowItem, IProgress<string>, CancellationToken, Task<WorldScene>>? _load;
-    private readonly Func<IProgress<string>, CancellationToken, Task<Gta5MapStreamer>>? _openStream;
+    private readonly Func<bool, IProgress<string>, CancellationToken, Task<Gta5MapStreamer>>? _openStream;
     private readonly Func<RowItem, Vector3?>? _centerOf;
     private Gta5MapStreamer? _streamer;
     private readonly string _pending;
@@ -32,7 +32,7 @@ public sealed partial class GameListViewModel : ViewModelBase
 
     public GameListViewModel(string placeholder, string pending, Func<IReadOnlyList<RowItem>> items, Action<string> status,
         Func<RowItem, IProgress<string>, CancellationToken, Task<WorldScene>>? load = null,
-        Func<IProgress<string>, CancellationToken, Task<Gta5MapStreamer>>? openStream = null,
+        Func<bool, IProgress<string>, CancellationToken, Task<Gta5MapStreamer>>? openStream = null,
         Func<RowItem, Vector3?>? centerOf = null)
     {
         _openStream = openStream;
@@ -78,8 +78,18 @@ public sealed partial class GameListViewModel : ViewModelBase
     [ObservableProperty] private bool _showWater = true;
     [ObservableProperty] private bool _showShadows = true;
 
+    [ObservableProperty] private bool _enableDlc;
+
     [RelayCommand]
     private void ToggleShadows() => ShowShadows = !ShowShadows;
+
+    [RelayCommand]
+    private async Task ToggleDlcAsync()
+    {
+        EnableDlc = !EnableDlc;
+        if (IsStreaming && _camera is { } camera) await OpenStreamAsync(camera);
+    }
+
     [ObservableProperty] private string _weather = "EXTRASUNNY";
 
     public IReadOnlyList<string> WeatherNames { get; } = ["EXTRASUNNY", "CLEAR", "CLOUDS", "OVERCAST", "RAIN", "THUNDER", "FOGGY", "SMOG", "SNOW", "XMAS"];
@@ -143,8 +153,14 @@ public sealed partial class GameListViewModel : ViewModelBase
 
     public float StreamCameraRadius { get; set; } = 180f;
 
+    public event Action? StreamSwapped;
+
+    private (Vector3 Eye, float Height)? _camera;
+
     [RelayCommand]
-    private async Task StreamMapAsync()
+    private Task StreamMapAsync() => OpenStreamAsync(null);
+
+    private async Task OpenStreamAsync((Vector3 Eye, float Height)? keep)
     {
         if (_openStream is null)
         {
@@ -158,19 +174,20 @@ public sealed partial class GameListViewModel : ViewModelBase
         SceneInfo = "Preparing map streaming...";
         try
         {
-            var streamer = await _openStream(new Progress<string>(s => { if (cts == _loadCts) SceneInfo = s; }), cts.Token);
+            var streamer = await _openStream(EnableDlc, new Progress<string>(s => { if (cts == _loadCts) SceneInfo = s; }), cts.Token);
             if (cts != _loadCts) return;
             Attach(streamer);
             WaterReady?.Invoke(streamer.WaterTriangles, streamer.WaterHoles);
             LightsReady?.Invoke(streamer.Lights);
             ApplyWeather();
-            var center = (Selected is { } row ? _centerOf?.Invoke(row) : null) ?? Gta5MapStreamer.Downtown;
+            var center = keep?.Eye ?? (Selected is { } row ? _centerOf?.Invoke(row) : null) ?? Gta5MapStreamer.Downtown;
             _loadedRow = null;
             Scene = null;
             Focus = Vector4.Zero;
             IsStreaming = true;
-            StreamStarted?.Invoke(center, Gta5MapStreamer.ViewRadius, StreamCameraRadius);
-            streamer.Start(new Vector2(center.X, center.Y), 270f);
+            if (keep is null) StreamStarted?.Invoke(center, Gta5MapStreamer.ViewRadius, StreamCameraRadius);
+            else StreamSwapped?.Invoke();
+            streamer.Start(new Vector2(center.X, center.Y), keep?.Height ?? 270f);
             _status($"World: streaming the GTA V map from {center.X:F0}, {center.Y:F0}");
         }
         catch (OperationCanceledException)
@@ -209,7 +226,11 @@ public sealed partial class GameListViewModel : ViewModelBase
         };
     }
 
-    public void UpdateCamera(Vector3 target, float height) => _streamer?.UpdateCamera(target, height);
+    public void UpdateCamera(Vector3 target, float height)
+    {
+        _camera = (target, height);
+        _streamer?.UpdateCamera(target, height);
+    }
 
     public void ResumeStreaming() => _streamer?.Resume();
 

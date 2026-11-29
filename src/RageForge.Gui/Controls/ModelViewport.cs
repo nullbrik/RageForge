@@ -1398,8 +1398,10 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
 
     private bool ProcessPending(GlInterface gl)
     {
+        bool dequeued = false;
         while (_pending.TryDequeue(out var op))
         {
+            dequeued = true;
             _work.RemoveAll(w => w.Key.Equals(op.Key));
             if (_upload is { } current && current.Key.Equals(op.Key))
             {
@@ -1448,7 +1450,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         }
         bool busy = _upload is not null || _work.Count > 0;
         Volatile.Write(ref _backlog, _work.Count + (_upload is null ? 0 : 1));
-        if (finished && !busy) UploadsDrained?.Invoke();
+        if ((finished || dequeued) && !busy) UploadsDrained?.Invoke();
         return busy || !_detailDone.IsEmpty;
     }
 

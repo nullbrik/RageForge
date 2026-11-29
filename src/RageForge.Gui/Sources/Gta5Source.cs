@@ -474,8 +474,6 @@ public sealed class Gta5Source : IGameSource
         return null;
     }
 
-    private Task<Gta5World>? _world;
-
     public async Task<WorldScene> LoadWorldAsync(RowItem row, IProgress<string> progress, CancellationToken ct)
     {
         if (row.Payload is not Gta5File { Entry.Extension: ".ymap" } file)
@@ -487,21 +485,28 @@ public sealed class Gta5Source : IGameSource
 
     public int Hour { get; set; } = 13;
 
-    public async Task<Gta5World> WorldAsync(IProgress<string> progress, CancellationToken ct)
+    public bool Dlc { get; set; }
+
+    public async Task<Gta5World> WorldAsync(IProgress<string> progress, CancellationToken ct, bool? dlc = null)
     {
         if (_fs is not { } fs)
             throw new InvalidOperationException("The GTA V archives are not loaded yet.");
-        var build = _world ??= Task.Run(() => Gta5World.Build(fs.Files.ToList(), progress));
+        bool withDlc = dlc ?? Dlc;
+        Dlc = withDlc;
+        if (_world is { } current && current.Dlc != withDlc) _world = null;
+        var (_, build) = _world ??= (withDlc, Task.Run(() => Gta5World.Build(fs.Files.ToList(), progress, default, withDlc)));
         try
         {
             return await build.WaitAsync(ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            if (_world == build) _world = null;
+            if (_world?.Build == build) _world = null;
             throw;
         }
     }
+
+    private (bool Dlc, Task<Gta5World> Build)? _world;
 
     public static Vector3? CenterOf(RowItem row)
     {

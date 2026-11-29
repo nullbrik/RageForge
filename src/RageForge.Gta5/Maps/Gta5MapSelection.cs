@@ -42,6 +42,17 @@ public static class Gta5MapSelection
         return [.. byName.Values];
     }
 
+    public static bool IsBase(Gta5File f) =>
+        f.IsLoose || f.Path.StartsWith(Gta5FileSystem.MountFolder + "\\", StringComparison.OrdinalIgnoreCase) || !f.Path.StartsWith("update\\", StringComparison.OrdinalIgnoreCase);
+
+    public static List<Gta5File> Base(IReadOnlyCollection<Gta5File> files)
+    {
+        var byName = new Dictionary<string, Gta5File>(StringComparer.OrdinalIgnoreCase);
+        foreach (var f in files.Where(f => !f.Entry.IsArchive && f.Entry.IsResource && f.Entry.Extension == ".ymap" && IsBase(f)).OrderBy(Gta5World.Priority))
+            byName[f.Entry.Name] = f;
+        return [.. byName.Values];
+    }
+
     public static List<string> Resolve(IEnumerable<string> containers, IReadOnlyList<Gta5DlcContent> dlcs)
     {
         var known = new HashSet<string>(containers, StringComparer.OrdinalIgnoreCase);

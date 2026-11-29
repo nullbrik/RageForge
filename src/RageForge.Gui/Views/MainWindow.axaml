@@ -74,6 +74,8 @@
                           Command="{Binding GameWorld.ToggleWaterCommand}" />
                 <MenuItem Header="Show _shadows" ToggleType="CheckBox" IsVisible="{Binding !IsNativeWorld}" IsChecked="{Binding GameWorld.ShowShadows, Mode=OneWay}"
                           Command="{Binding GameWorld.ToggleShadowsCommand}" />
+                <MenuItem Header="Enable _DLC" ToggleType="CheckBox" IsVisible="{Binding !IsNativeWorld}" IsChecked="{Binding GameWorld.EnableDlc, Mode=OneWay}"
+                          Command="{Binding GameWorld.ToggleDlcCommand}" />
                 <Separator />
                 <MenuItem Header="_Refresh" Command="{Binding RefreshCommand}" InputGesture="F5" />
             </MenuItem>

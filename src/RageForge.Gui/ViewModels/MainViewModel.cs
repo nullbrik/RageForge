@@ -50,7 +50,7 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
             () => Source.WorldItems,
             s => Status = s,
             Source.Kind == GameKind.Gta5 ? (row, progress, ct) => Source.LoadWorldAsync(row, progress, ct) : null,
-            Source is Gta5Source gta5 ? async (progress, ct) => new Gta5MapStreamer(await gta5.WorldAsync(progress, ct)) : null,
+            Source is Gta5Source gta5 ? async (dlc, progress, ct) => new Gta5MapStreamer(await gta5.WorldAsync(progress, ct, dlc)) : null,
             Gta5Source.CenterOf);
         if (source is Gta5Source gta5Source)
             GameWorld.HourChanged += hour => gta5Source.Hour = hour;

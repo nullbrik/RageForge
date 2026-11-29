@@ -37,9 +37,10 @@ public sealed class Gta5World
     public int TextureParentCount => _textureParents.Count;
     public int UnreadableFiles { get; }
 
-    public static Gta5World Build(IEnumerable<Gta5File> files, IProgress<string>? progress = null, CancellationToken ct = default)
+    public static Gta5World Build(IEnumerable<Gta5File> files, IProgress<string>? progress = null, CancellationToken ct = default, bool dlc = false)
     {
         var all = files as IReadOnlyCollection<Gta5File> ?? files.ToList();
+        bool Mapped(Gta5File f) => dlc || Gta5MapSelection.IsBase(f);
         var ordered = all.Where(f => !f.Entry.IsArchive).OrderBy(Priority).ToList();
         var index = Indexed.ToDictionary(e => e, _ => new Dictionary<uint, Gta5File>(), StringComparer.OrdinalIgnoreCase);
         foreach (var f in ordered)
@@ -49,7 +50,7 @@ public sealed class Gta5World
         var archetypes = new Dictionary<uint, Gta5Archetype>();
         var parents = new Dictionary<uint, uint>();
         int unreadable = 0, done = 0;
-        var types = ordered.Where(f => f.Entry.IsResource && f.Entry.Extension == ".ytyp").ToList();
+        var types = ordered.Where(f => f.Entry.IsResource && f.Entry.Extension == ".ytyp" && Mapped(f)).ToList();
         foreach (var f in types)
         {
             ct.ThrowIfCancellationRequested();
@@ -65,7 +66,7 @@ public sealed class Gta5World
             if (++done % 200 == 0)
                 progress?.Report($"Reading map types {done:N0}/{types.Count:N0}...");
         }
-        foreach (var f in ordered.Where(f => Gta5TextureParents.IsParentList(f.Entry.Name)).Reverse())
+        foreach (var f in ordered.Where(f => Gta5TextureParents.IsParentList(f.Entry.Name) && Mapped(f)).Reverse())
         {
             try
             {
@@ -76,7 +77,7 @@ public sealed class Gta5World
                 unreadable++;
             }
         }
-        var maps = Gta5MapIndex.Build(Gta5MapSelection.Active(all, progress), progress, ct);
+        var maps = Gta5MapIndex.Build(dlc ? Gta5MapSelection.Active(all, progress) : Gta5MapSelection.Base(all), progress, ct);
         var hours = Gta5Timecycle.DefaultHours;
         if (ordered.LastOrDefault(f => f.Entry.Name.Equals("time.xml", StringComparison.OrdinalIgnoreCase)
                 && f.Path.Contains(@"\levels\gta5\", StringComparison.OrdinalIgnoreCase)) is { } timeFile)

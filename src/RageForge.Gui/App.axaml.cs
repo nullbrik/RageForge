@@ -141,6 +141,7 @@ public partial class App : Application
                 vm.OpenWorldByName(args[w + 1]);
             if (Option(args, "--gta5-stream") is { } ymap)
             {
+                vm.GameWorld.EnableDlc = Array.IndexOf(args, "--dlc") >= 0;
                 float view = float.TryParse(Option(args, "--view"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : 0f;
                 vm.StreamGta5From(ymap, view);
             }
