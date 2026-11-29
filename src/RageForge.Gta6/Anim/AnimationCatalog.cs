@@ -47,5 +47,5 @@ public sealed class AnimationCatalog
     }
 
     public ClipDictionary? Open(SceneDictionary dictionary) =>
-        ClipDictionary.Parse(dictionary.Entry.Load(Path.Combine(Root, dictionary.Entry.Archive), withGfx: false));
+        ClipDictionary.Parse(dictionary.Entry.Load(Path.Combine(Root, dictionary.Entry.Archive), withGfx: true));
 }

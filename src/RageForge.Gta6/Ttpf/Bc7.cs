@@ -71,8 +71,11 @@ public static class Bc7
         _ => (int)(T.Partition3[partition] >> (2 * pixel) & 3),
     };
 
-    public static byte[] Assemble(ushort[][] l, int blocks)
+    public static (byte[], int) Assemble(ushort[][] l, int blocks)
     {
+        var taintEp = new bool[blocks];
+        var taintIx = new bool[blocks];
+        int unfitted = 0;
         var endpoints = new byte[blocks * 24];
         var indices = new byte[blocks * 32];
         var output = new byte[blocks * 16];
@@ -84,6 +87,8 @@ public static class Bc7
             int e = 2 * i, o = e + 1;
             int di = Interleave(l[1][e], l[1][o], 4);
             int de = (di + Unzigzag(Interleave(l[0][e], l[0][o], 4))) & 255;
+            taintEp[i] = de != 0 && (de <= i ? taintEp[i - de] : T.Bc7HistEndpointsKnown[256 + i - de] == 0);
+            taintIx[i] = di != 0 && (di <= i ? taintIx[i - di] : T.Bc7HistIndicesKnown[256 + i - di] == 0);
             Load(pe, endpoints, 24, T.Bc7HistEndpoints, T.Bc7HistEndpointsKnown, i, de);
             Load(pq, indices, 32, T.Bc7HistIndices, T.Bc7HistIndicesKnown, i, di);
             var st = endpoints.AsSpan(i * 24, 24);
@@ -92,9 +97,12 @@ public static class Bc7
             {
                 pe.CopyTo(st);
                 pq.CopyTo(q);
+                taintEp[i] = taintIx[i] = true;
+                unfitted++;
                 continue;
             }
             var (mode, rotation, selection, partition) = header;
+            if (taintEp[i] || taintIx[i]) unfitted++;
             var m = Modes[mode];
             int channels = mode <= 3 ? 3 : 4;
             var w = Widths(mode, rotation);
@@ -170,7 +178,7 @@ public static class Bc7
                 Pack(f, output.AsSpan(i * 16, 16));
             }
         }
-        return output;
+        return (output, unfitted);
     }
 
     private static void Load(byte[] into, byte[] states, int size, byte[] history, byte[] known, int i, int d)

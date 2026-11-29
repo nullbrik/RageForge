@@ -170,6 +170,14 @@ public sealed class ClipDictionary
         return new ClipDictionary { Name = Text(r, 0x38) ?? "", Animations = animations, Clips = clips };
     }
 
+    private static (byte[] Page, int Offset) Locate(RageResource r, ulong pointer)
+    {
+        if (r.SysOff(pointer) is { } inSys) return (r.Sys, inSys);
+        if (r.GfxOff(pointer) is { } inGfx) return (r.Gfx, inGfx);
+        long beyond = (long)(pointer - 0x5000_0000) - r.Sys.Length;
+        return pointer >> 28 == 5 && beyond >= 0 && beyond < r.Gfx.Length ? (r.Gfx, (int)beyond) : (r.Sys, -1);
+    }
+
     private static Animation? ReadAnimation(RageResource r, int at, uint key)
     {
         int frames = r.U16(at + 0x24);
@@ -188,8 +196,9 @@ public sealed class ClipDictionary
         }
         for (int k = 0; k < blockCount; k++)
         {
-            if (r.SysOff(r.U64(blocks + 8 * k)) is not { } block) return null;
-            if (SequenceBlock.Decode(r.Sys, block, trackCount) is not { } decoded) return null;
+            ulong pointer = r.U64(blocks + 8 * k);
+            var (page, block) = Locate(r, pointer);
+            if (SequenceBlock.Decode(page, block, trackCount) is not { } decoded) return null;
             for (int f = k == 0 ? 0 : 1; f < decoded.Frames; f++)
                 for (int t = 0; t < trackCount; t++)
                 {

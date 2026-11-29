@@ -68,7 +68,7 @@ public sealed class Cutscenes
         Parallel.For(0, loaded.Length, i =>
         {
             var d = i == 0 ? baseDict : parts[i - 1];
-            loaded[i] = ClipDictionary.Parse(d.Entry.Load(Path.Combine(Root, d.Entry.Archive), withGfx: false));
+            loaded[i] = ClipDictionary.Parse(d.Entry.Load(Path.Combine(Root, d.Entry.Archive), withGfx: true));
         });
         return loaded[0]?.Join(loaded.Skip(1).OfType<ClipDictionary>());
     }

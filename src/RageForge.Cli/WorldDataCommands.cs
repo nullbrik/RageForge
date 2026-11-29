@@ -91,7 +91,7 @@ static class WorldDataCommands
             }
         });
         if (match.OrderBy(m => m.Name.Equals(dictionary, StringComparison.OrdinalIgnoreCase) ? 0 : 1).ThenBy(m => m.Name.Length).FirstOrDefault() is { Entry: not null } found)
-            clips = RageForge.Gta6.Anim.ClipDictionary.Parse(found.Entry.Load(Path.Combine(root, found.Entry.Archive), withGfx: false));
+            clips = RageForge.Gta6.Anim.ClipDictionary.Parse(found.Entry.Load(Path.Combine(root, found.Entry.Archive), withGfx: true));
         if (clips is null)
         {
             Console.Error.WriteLine($"No clip dictionary named '{dictionary}' in anim.rpf.");

@@ -23,9 +23,11 @@ public static class BcPackFormats
 
     public static bool Supported(int codec) => codec is BcPack.CodecBc1 or CodecBc3 or CodecBc4 or CodecBc5 or CodecBc6H or CodecBc7;
 
-    public static byte[]? Decode(int codec, ReadOnlySpan<byte> data, int blocks) => blocks <= 0 ? null : codec switch
+    public static byte[]? Decode(int codec, ReadOnlySpan<byte> data, int blocks) => DecodeCounted(codec, data, blocks)?.Blocks;
+
+    public static (byte[] Blocks, int Unfitted)? DecodeCounted(int codec, ReadOnlySpan<byte> data, int blocks) => blocks <= 0 ? null : codec switch
     {
-        BcPack.CodecBc1 => BcPack.DecodeBc1(data, blocks),
+        BcPack.CodecBc1 => BcPack.DecodeBc1(data, blocks) is { } b ? (b, 0) : null,
         CodecBc3 => BcPack.DecodeLanes(data, Bc3Bits, 2 * blocks) is { } l ? AssembleBc3(l, blocks) : null,
         CodecBc4 => BcPack.DecodeLanes(data, Bc4Bits, blocks) is { } l ? AssembleBc4(l, blocks) : null,
         CodecBc5 => BcPack.DecodeLanes(data, Bc5Bits, 2 * blocks) is { } l ? AssembleBc5(l, blocks) : null,
@@ -33,6 +35,8 @@ public static class BcPackFormats
         CodecBc7 => BcPack.DecodeLanes(data, Bc7Bits, 2 * blocks) is { } l ? Bc7.Assemble(l, blocks) : null,
         _ => null,
     };
+
+    internal static bool Tainted(bool[] tainted, int i, int d, byte[] known) => d != 0 && (d <= i ? tainted[i - d] : known[Slot(i, d)] == 0);
 
     internal static int Unzigzag(int v) => (v & 1) != 0 ? -((v + 1) >> 1) : v >> 1;
 
@@ -65,8 +69,10 @@ public static class BcPackFormats
         for (int k = 0; k < 6; k++) b[2 + k] = (byte)(indices >> (8 * k));
     }
 
-    private static byte[] AssembleBc3(ushort[][] l, int blocks)
+    private static (byte[], int) AssembleBc3(ushort[][] l, int blocks)
     {
+        var tainted = new bool[blocks];
+        int unfitted = 0;
         var fields = new byte[blocks * 8];
         var output = new byte[blocks * 16];
         Span<byte> pred = stackalloc byte[8];
@@ -77,6 +83,7 @@ public static class BcPackFormats
         {
             int e = 2 * i, o = e + 1;
             int d = PairedDistance(l[0][e], l[0][o]);
+            unfitted += (tainted[i] = Tainted(tainted, i, d, T.Bc3PresetKnown)) ? 1 : 0;
             if (d == 0) { pred.Clear(); pred[6] = pred[7] = 128; }
             else if (d <= i) fields.AsSpan((i - d) * 8, 8).CopyTo(pred);
             else if (T.Bc3PresetKnown[Slot(i, d)] != 0) T.Bc3Preset.AsSpan(Slot(i, d) * 8, 8).CopyTo(pred);
@@ -100,17 +107,20 @@ public static class BcPackFormats
             }
             BinaryPrimitives.WriteUInt32LittleEndian(b[12..], word);
         }
-        return output;
+        return (output, unfitted);
     }
 
-    private static byte[] AssembleBc4(ushort[][] l, int blocks)
+    private static (byte[], int) AssembleBc4(ushort[][] l, int blocks)
     {
+        var tainted = new bool[blocks];
+        int unfitted = 0;
         var endpoints = new byte[blocks * 2];
         var output = new byte[blocks * 8];
         for (int i = 0; i < blocks; i++)
         {
             int d = ((Unzigzag(l[0][i]) % 256) + 256) % 256;
             byte p0, p1;
+            unfitted += (tainted[i] = Tainted(tainted, i, d, T.Bc4PresetKnown)) ? 1 : 0;
             if (d == 0) p0 = p1 = 128;
             else if (d <= i) (p0, p1) = (endpoints[2 * (i - d)], endpoints[2 * (i - d) + 1]);
             else if (T.Bc4PresetKnown[Slot(i, d)] != 0) (p0, p1) = (T.Bc4Preset[2 * Slot(i, d)], T.Bc4Preset[2 * Slot(i, d) + 1]);
@@ -126,11 +136,13 @@ public static class BcPackFormats
             }
             PutBc4(output.AsSpan(i * 8, 8), e0, e1, word);
         }
-        return output;
+        return (output, unfitted);
     }
 
-    private static byte[] AssembleBc5(ushort[][] l, int blocks)
+    private static (byte[], int) AssembleBc5(ushort[][] l, int blocks)
     {
+        var tainted = new bool[blocks];
+        int unfitted = 0;
         var endpoints = new byte[blocks * 4];
         var output = new byte[blocks * 16];
         Span<byte> pred = stackalloc byte[4];
@@ -138,6 +150,7 @@ public static class BcPackFormats
         {
             int e = 2 * i, o = e + 1;
             int d = PairedDistance(l[0][e], l[0][o]);
+            unfitted += (tainted[i] = Tainted(tainted, i, d, T.Bc5PresetKnown)) ? 1 : 0;
             if (d == 0) pred.Fill(128);
             else if (d <= i) endpoints.AsSpan((i - d) * 4, 4).CopyTo(pred);
             else if (T.Bc5PresetKnown[Slot(i, d)] != 0) T.Bc5Preset.AsSpan(Slot(i, d) * 4, 4).CopyTo(pred);
@@ -150,7 +163,7 @@ public static class BcPackFormats
                 PutBc4(output.AsSpan(i * 16 + 8 * ch, 8), v0, v1, PairIndices(T.Bc5Pairs, l, 4 + 4 * ch, i));
             }
         }
-        return output;
+        return (output, unfitted);
     }
 
     internal static int Interleave(int even, int odd, int bits)

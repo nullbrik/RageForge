@@ -23,12 +23,14 @@ public sealed class MetaReader
 
     public bool Has(uint name) => Blocks.Exists(b => b.Hash == name);
 
-    public IEnumerable<int> Objects(uint name)
+    public IEnumerable<int> Objects(uint name) => Objects(name, name);
+
+    public IEnumerable<int> Objects(uint name, uint block)
     {
         if (Struct(name) is not { Size: > 0 } def) yield break;
         foreach (var b in Blocks)
         {
-            if (b.Hash != name || Resource.SysOff(b.Ptr) is not { } at || b.Size % def.Size != 0 || at + (long)b.Size > Resource.Sys.Length) continue;
+            if (b.Hash != block || Resource.SysOff(b.Ptr) is not { } at || b.Size % def.Size != 0 || at + (long)b.Size > Resource.Sys.Length) continue;
             for (int o = at; o + def.Size <= at + b.Size; o += def.Size)
                 yield return o;
         }
@@ -42,6 +44,16 @@ public sealed class MetaReader
         if (index < 0 || index >= Blocks.Count || offset >= Blocks[index].Size || Resource.SysOff(Blocks[index].Ptr) is not { } at) return null;
         return at + (int)offset;
     }
+
+    public (uint Struct, int Offset)? TypedTarget(ulong v)
+    {
+        int index = (int)(v & 0xfff) - 1;
+        long offset = (long)(v >> 20);
+        if (index >= 0 && index < Blocks.Count && offset < Blocks[index].Size && Resource.SysOff(Blocks[index].Ptr) is { } at) return (Blocks[index].Hash, at + (int)offset);
+        return Resource.SysOff(v) is { } direct ? (0u, direct) : null;
+    }
+
+    public IEnumerable<SchemaStruct> Structs => _structs.Values;
 
     public static SchemaMember? Member(SchemaStruct def, uint name)
     {

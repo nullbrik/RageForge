@@ -39,8 +39,11 @@ public static class Bc6
         return (v & 1023) | (r << 10);
     }
 
-    public static byte[] Assemble(ushort[][] l, int blocks)
+    public static (byte[], int) Assemble(ushort[][] l, int blocks)
     {
+        var taintEp = new bool[blocks];
+        var taintIx = new bool[blocks];
+        int unfitted = 0;
         var endpoints = new ushort[blocks * 12];
         var indices = new byte[blocks * 16];
         var output = new byte[blocks * 16];
@@ -53,6 +56,8 @@ public static class Bc6
             int e = 2 * i, o = e + 1;
             int di = Interleave(l[1][e], l[1][o], 8);
             int de = (di + Unzigzag(Interleave(l[0][e], l[0][o], 8))) & 255;
+            taintEp[i] = Tainted(taintEp, i, de, T.Bc6HistEndpointsKnown);
+            taintIx[i] = Tainted(taintIx, i, di, T.Bc6HistIndicesKnown);
             if (de == 0) Array.Fill(pe, (ushort)0x8000);
             else if (de <= i) Array.Copy(endpoints, (i - de) * 12, pe, 0, 12);
             else if (T.Bc6HistEndpointsKnown[Slot(i, de)] != 0) Array.Copy(T.Bc6HistEndpoints, Slot(i, de) * 12, pe, 0, 12);
@@ -66,7 +71,13 @@ public static class Bc6
             pe.CopyTo(st);
             pq.CopyTo(q);
             int mode = l[15][e];
-            if (mode >= Modes.Length) continue;
+            if (mode >= Modes.Length)
+            {
+                taintEp[i] = taintIx[i] = true;
+                unfitted++;
+                continue;
+            }
+            if (taintEp[i] || taintIx[i]) unfitted++;
             var m = Modes[mode];
             int partition = m.TwoRegions ? l[15][o] & 31 : 0;
             int b = m.EndpointBits;
@@ -113,6 +124,6 @@ public static class Bc6
             for (int p = 0; p < 16; p++) writer.Put(idx[p], p == 0 || p == anchor ? ib - 1 : ib);
             writer.Write(output.AsSpan(i * 16, 16));
         }
-        return output;
+        return (output, unfitted);
     }
 }
