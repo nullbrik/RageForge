@@ -15,7 +15,8 @@ public static class Gta5TextureParents
     public static bool IsParentList(string fileName) =>
         fileName.Equals("gtxd.ymt", StringComparison.OrdinalIgnoreCase)
         || fileName.Equals("gtxd.meta", StringComparison.OrdinalIgnoreCase)
-        || fileName.Equals("mph4_gtxd.ymt", StringComparison.OrdinalIgnoreCase);
+        || fileName.Equals("mph4_gtxd.ymt", StringComparison.OrdinalIgnoreCase)
+        || fileName.Equals("vehicles.meta", StringComparison.OrdinalIgnoreCase);
 
     public static List<(string Child, string Parent)> Read(byte[] data) =>
         data.Length >= 4 && BinaryPrimitives.ReadUInt32LittleEndian(data) == RbfMagic ? ReadRbf(data) : ReadXml(data);
