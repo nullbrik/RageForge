@@ -85,12 +85,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private const int GL_SRC_ALPHA = 0x0302;
     private const int GL_ONE_MINUS_SRC_ALPHA = 0x0303;
     private const int GL_POLYGON_OFFSET_FILL = 0x8037;
-    private const int GL_STENCIL_TEST = 0x0B90;
-    private const int GL_STENCIL_BUFFER_BIT = 0x0400;
-    private const int GL_DEPTH24_STENCIL8 = 0x88F0;
-    private const int GL_DEPTH_STENCIL_ATTACHMENT = 0x821A;
+    private const int GL_DEPTH_COMPONENT32F = 0x8CAC;
     private const int GL_GEQUAL = 0x0206;
-    private const int GL_DEPTH32F_STENCIL8 = 0x8CAD;
     private const int GL_LOWER_LEFT = 0x8CA1;
     private const int GL_NEGATIVE_ONE_TO_ONE = 0x935E;
     private const int GL_ZERO_TO_ONE = 0x935F;
@@ -123,7 +119,6 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private const double UploadBudgetMs = 6;
     private const float WaterLevel = 0f;
     private const double CollectInterval = 10;
-    private bool _layered;
     private float _viewRadius = 3000f;
     private float _groundY;
 
@@ -155,15 +150,6 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate void ClipControlFn(int origin, int depth);
-
-    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
-    private delegate void StencilFuncFn(int func, int reference, uint mask);
-
-    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
-    private delegate void StencilOpFn(int stencilFail, int depthFail, int depthPass);
-
-    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
-    private delegate void ClearStencilFn(int value);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate void CompressedTexImage2DFn(int target, int level, int internalFormat, int width, int height, int border, int imageSize, IntPtr data);
@@ -357,9 +343,6 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private BlendFuncFn? _blendFunc;
     private PolygonOffsetFn? _polygonOffset;
     private ClipControlFn? _clipControl;
-    private StencilFuncFn? _stencilFunc;
-    private StencilOpFn? _stencilOp;
-    private ClearStencilFn? _clearStencil;
     private DrawElementsInstancedFn? _drawInstanced;
     private DrawArraysInstancedFn? _drawArraysInstanced;
     private VertexAttribDivisorFn? _attribDivisor;
@@ -1211,9 +1194,6 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _attribDivisor = Proc<VertexAttribDivisorFn>(gl, "glVertexAttribDivisor");
             _polygonOffset = Proc<PolygonOffsetFn>(gl, "glPolygonOffset");
             _clipControl = Extensions(gl).Contains("GL_EXT_clip_control") ? Proc<ClipControlFn>(gl, "glClipControlEXT") : Proc<ClipControlFn>(gl, "glClipControl");
-            _stencilFunc = Proc<StencilFuncFn>(gl, "glStencilFunc");
-            _stencilOp = Proc<StencilOpFn>(gl, "glStencilOp");
-            _clearStencil = Proc<ClearStencilFn>(gl, "glClearStencil");
             _compressedTexImage = Proc<CompressedTexImage2DFn>(gl, "glCompressedTexImage2D");
             _texStorage = Proc<TexStorage2DFn>(gl, "glTexStorage2D");
             _texStorage3D = Proc<TexStorage3DFn>(gl, "glTexStorage3D");
@@ -1373,8 +1353,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, _msColor);
         _msDepth = gl.GenRenderbuffer();
         gl.BindRenderbuffer(GL_RENDERBUFFER, _msDepth);
-        _storageMs(GL_RENDERBUFFER, Samples, _clipControl is null ? GL_DEPTH24_STENCIL8 : GL_DEPTH32F_STENCIL8, w, h);
-        gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, _msDepth);
+        _storageMs(GL_RENDERBUFFER, Samples, _clipControl is null ? GL_DEPTH_COMPONENT24 : GL_DEPTH_COMPONENT32F, w, h);
+        gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, _msDepth);
         gl.BindRenderbuffer(GL_RENDERBUFFER, 0);
 
         if (gl.CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
@@ -2009,10 +1989,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         _clipControl?.Invoke(GL_LOWER_LEFT, GL_ZERO_TO_ONE);
         bool reversed = _clipControl is not null;
         gl.ClearDepth(reversed ? 0f : 1f);
-        _clearStencil?.Invoke(0);
-        gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | (ms ? GL_STENCIL_BUFFER_BIT : 0));
+        gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         bool lodOn = UpdateLodVisibility(gl);
-        _layered = !lodOn && ms && _stencilFunc is not null && _stencilOp is not null;
         gl.Enable(GL_DEPTH_TEST);
         gl.DepthFunc(reversed ? GL_GEQUAL : GL_LEQUAL);
 
@@ -2538,34 +2516,21 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                 Layer0 = -1, Layer1 = -1, Layer2 = -1, Layer3 = -1,
             };
 
-            if (_layered) gl.Enable(GL_STENCIL_TEST);
-            for (int level = 0; level <= MaxDetailLevel; level++)
-            {
-                if (_layered)
+            foreach (var chunk in _chunks.Values)
+                foreach (var b in chunk.Batches)
                 {
-                    int reference = MaxDetailLevel + 1 - level;
-                    _stencilFunc!(GL_GEQUAL, reference, 0xff);
-                    _stencilOp!(GL_KEEP, GL_KEEP, blended ? GL_KEEP : GL_REPLACE);
-                }
-                foreach (var chunk in _chunks.Values)
-                {
-                    if (chunk.Level != level) continue;
-                    foreach (var b in chunk.Batches)
-                    {
-                        if (!InPass(b.Mesh, pass) || !InView(planes, eye, b.Center, b.Radius, b.Small) || LodHidden(b)) continue;
-                        Bind(gl, b.Mesh, ref state);
-                        gl.BindVertexArray(b.Mesh.Vao);
-                        gl.DrawElements(GL_TRIANGLES, b.Mesh.Count, b.Mesh.IndexType, IntPtr.Zero);
-                        _drawCalls++;
-                        _triangles += b.Triangles;
-                    }
+                    if (!InPass(b.Mesh, pass) || !InView(planes, eye, b.Center, b.Radius, b.Small) || LodHidden(b)) continue;
+                    Bind(gl, b.Mesh, ref state);
+                    gl.BindVertexArray(b.Mesh.Vao);
+                    gl.DrawElements(GL_TRIANGLES, b.Mesh.Count, b.Mesh.IndexType, IntPtr.Zero);
+                    _drawCalls++;
+                    _triangles += b.Triangles;
                 }
 
-                if (_drawInstanced is not { } drawInstanced) continue;
+            if (_drawInstanced is { } drawInstanced)
+            {
                 gl.Uniform1i(_uInstanced, 1);
                 foreach (var chunk in _chunks.Values)
-                {
-                    if (chunk.Level != level) continue;
                     foreach (var g in chunk.Groups)
                     {
                         if (g.TooFar(eye) || !InView(planes, eye, g.Center, g.Radius, g.Small) || LodHidden(g)) continue;
@@ -2579,10 +2544,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                             _triangles += m.Count / 3 * g.Count;
                         }
                     }
-                }
                 gl.Uniform1i(_uInstanced, 0);
             }
-            if (_layered) gl.Disable(GL_STENCIL_TEST);
             if (state.Coverage == 1) SetCoverage(gl, false);
             gl.Uniform1i(_uCoverage, 0);
 
