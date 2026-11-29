@@ -362,7 +362,7 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
 
     public Func<uint, int, bool>? IsResident { get; set; }
 
-    private const float PlacedLightScale = 0.1f;
+    private const float PlacedLightScale = 0.35f;
     private static readonly string? BenchLog = Environment.GetEnvironmentVariable("RAGEFORGE_BENCH");
     private Dictionary<uint, ArchetypeLight[]> _archetypeLights = [];
     private readonly ConcurrentDictionary<StreamChunk, MapEntity[]> _chunkEntities = new();
