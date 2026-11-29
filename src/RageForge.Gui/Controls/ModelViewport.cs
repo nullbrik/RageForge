@@ -343,9 +343,12 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private int _shadowProgram, _sMvp, _sInstanced, _sCutout, _shadowFbo, _shadowTex, _uShadowVp, _uShadowOn, _uShadowTexel, _uShadowMap;
     private bool _shadowFailed;
     private int _chunkVersion;
-    private (int Version, float X, float Y, float Radius, Vector3 Light)? _shadowState;
-    private Matrix4x4 _shadowVp;
-    private const int ShadowSize = 4096;
+    private (int Version, Matrix4x4 View, Vector3 Light, float Aspect)? _shadowState;
+    private readonly Matrix4x4[] _shadowVp = new Matrix4x4[CascadeCount];
+    private const int ShadowSize = 1024;
+    private const int CascadeCount = 6;
+    private static readonly float[] CascadeIntervals = [7f, 20f, 65f, 160f, 600f, 3000f];
+    private const float ShadowMaxDistance = 3000f;
     private const int ShadowUnit = 7;
     private const int SpecularUnit = 9;
     private const int GL_DEPTH_COMPONENT = 0x1902;
@@ -672,24 +675,40 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         uniform highp sampler2DShadow uShadowMap;
         uniform highp sampler2DArray uTexArray;
         uniform int uUseArray;
-        uniform mat4 uShadowVp;
+        uniform mat4 uShadowVp[6];
         uniform float uShadowOn;
         uniform float uShadowTexel;
 
+        vec3 cascadeCoord(int i, vec3 world) {
+            return (uShadowVp[i] * vec4(world, 1.0)).xyz * 0.5 + 0.5;
+        }
+
+        float cascadeLit(int i, vec3 p) {
+            float z = p.z - 0.0000625;
+            float tx = uShadowTexel / 6.0;
+            float lit = 0.0;
+            for (int x = -1; x <= 1; x++)
+                for (int y = -1; y <= 1; y++)
+                    lit += texture(uShadowMap, vec3((p.x + float(i)) / 6.0 + float(x) * tx, p.y + float(y) * uShadowTexel, z));
+            return lit / 9.0;
+        }
+
         float shadowAt(vec3 world) {
             if (uShadowOn < 0.5) return 1.0;
-            vec4 sc = uShadowVp * vec4(world, 1.0);
-            vec3 p = sc.xyz * 0.5 + 0.5;
-            vec2 edge = min(p.xy, 1.0 - p.xy);
-            if (edge.x <= 0.0 || edge.y <= 0.0 || p.z >= 1.0) return 1.0;
-            float z = p.z - 0.00015;
-            float o = uShadowTexel;
-            float lit = texture(uShadowMap, vec3(p.xy + vec2(-o, -o), z))
-                + texture(uShadowMap, vec3(p.xy + vec2(o, -o), z))
-                + texture(uShadowMap, vec3(p.xy + vec2(-o, o), z))
-                + texture(uShadowMap, vec3(p.xy + vec2(o, o), z));
-            float fade = clamp(min(edge.x, edge.y) * 12.0, 0.0, 1.0);
-            return mix(1.0, lit * 0.25, fade);
+            float lo = uShadowTexel, hi = 1.0 - uShadowTexel;
+            for (int i = 0; i < 6; i++) {
+                vec3 p = cascadeCoord(i, world);
+                if (min(p.x, p.y) <= lo || max(p.x, p.y) >= hi || p.z >= 1.0) continue;
+                float lit = cascadeLit(i, p);
+                float band = min(min(p.x, p.y), min(1.0 - p.x, 1.0 - p.y));
+                if (band < 0.05 && i < 5) {
+                    vec3 q = cascadeCoord(i + 1, world);
+                    float next = min(q.x, q.y) > lo && max(q.x, q.y) < hi && q.z < 1.0 ? cascadeLit(i + 1, q) : 1.0;
+                    lit = mix(next, lit, band / 0.05);
+                }
+                return lit;
+            }
+            return 1.0;
         }
         uniform int uLayers;
         uniform int uHasTex;
@@ -1902,8 +1921,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
 
         bool world = _streaming || Scene is not null;
         var atmosphere = world ? AtmosphereSource?.Invoke(TimeOfDay) ?? Atmosphere.At(TimeOfDay) : default;
-        Matrix4x4? shadowVp = world && Shadows && atmosphere.Night < 0.5f ? RenderShadows(gl, model, target, atmosphere.Light, eye) : null;
-        if (shadowVp is not null)
+        bool shadowed = world && Shadows && atmosphere.Night < 0.5f && RenderShadows(gl, model, view, w / (float)h, near, atmosphere.Light, eye);
+        if (shadowed)
         {
             gl.BindFramebuffer(GL_FRAMEBUFFER, ms ? _msFbo : fb);
             gl.Viewport(0, 0, w, h);
@@ -1944,9 +1963,10 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         if (world)
         {
             float exposure = (float)Exposure;
-            if (shadowVp is { } svp)
+            if (shadowed)
             {
-                gl.UniformMatrix4fv(_uShadowVp, 1, false, &svp);
+                fixed (Matrix4x4* cascades = _shadowVp)
+                    gl.UniformMatrix4fv(_uShadowVp, CascadeCount, false, cascades);
                 gl.Uniform1f(_uShadowOn, 1f);
                 gl.Uniform1f(_uShadowTexel, 1f / ShadowSize);
                 gl.ActiveTexture(GL_TEXTURE0 + ShadowUnit);
@@ -2115,7 +2135,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         if (_shadowFailed) return false;
         _shadowTex = gl.GenTexture();
         gl.BindTexture(GL_TEXTURE_2D, _shadowTex);
-        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, ShadowSize, ShadowSize, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT_TYPE, IntPtr.Zero);
+        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, ShadowSize * CascadeCount, ShadowSize, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT_TYPE, IntPtr.Zero);
         gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER_SHADOW, GL_LINEAR);
         gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER_SHADOW, GL_LINEAR);
         gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S_SHADOW, GL_CLAMP_TO_EDGE_SHADOW);
@@ -2140,27 +2160,49 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         _shadowState = null;
     }
 
-    private unsafe Matrix4x4? RenderShadows(GlInterface gl, Matrix4x4 model, Vector3 focus, Vector3 light, Vector3 eye)
+    private static Vector3[] SliceCorners(Matrix4x4 viewInverse, float aspect, float near, float far)
     {
-        if (_shadowProgram == 0 || light.Y < 0.05f || !EnsureShadowTarget(gl)) return null;
-        float radius = Math.Clamp(_distance * 1.2f, 120f, 700f);
+        float t = MathF.Tan(0.4f);
+        var corners = new Vector3[8];
+        int k = 0;
+        foreach (float d in new[] { near, far })
+            foreach (var (sx, sy) in new[] { (-1f, -1f), (1f, -1f), (1f, 1f), (-1f, 1f) })
+                corners[k++] = Vector3.Transform(new Vector3(sx * t * aspect * d, sy * t * d, -d), viewInverse);
+        return corners;
+    }
+
+    private unsafe bool RenderShadows(GlInterface gl, Matrix4x4 model, Matrix4x4 view, float aspect, float near, Vector3 light, Vector3 eye)
+    {
+        if (_shadowProgram == 0 || light.Y < 0.05f || !EnsureShadowTarget(gl) || !Matrix4x4.Invert(view, out var viewInverse)) return false;
         var dir = Vector3.Normalize(light);
-        float back = radius + 500f;
-        var lightView = Matrix4x4.CreateLookAt(focus + dir * back, focus, MathF.Abs(dir.Y) > 0.99f ? Vector3.UnitX : Vector3.UnitY);
-        var center = Vector3.Transform(focus, lightView);
-        float texel = radius * 2f / ShadowSize;
-        float cx = MathF.Round(center.X / texel) * texel, cy = MathF.Round(center.Y / texel) * texel;
-        var lightProj = Matrix4x4.CreateOrthographicOffCenter(cx - radius, cx + radius, cy - radius, cy + radius, 1f, back + radius + 500f);
-        var lightVp = lightView * lightProj;
-        var state = (_chunkVersion, cx, cy, radius, dir);
-        if (_shadowState == state) return _shadowVp;
+        var state = (_chunkVersion, view, dir, aspect);
+        if (_shadowState == state) return true;
         _shadowState = state;
-        _shadowVp = lightVp;
-        var planes = FrustumPlanes(lightVp);
-        var mvp = model * lightVp;
+        var lightView = Matrix4x4.CreateLookAt(dir, Vector3.Zero, MathF.Abs(dir.Y) > 0.99f ? Vector3.UnitX : Vector3.UnitY);
+        var bounds = new (float Bound, float Texel)[CascadeCount];
+        for (int c = 0; c < CascadeCount; c++)
+        {
+            var corners = SliceCorners(viewInverse, aspect, near, CascadeIntervals[c]);
+            var min = new Vector3(float.MaxValue);
+            var max = new Vector3(float.MinValue);
+            foreach (var corner in corners)
+            {
+                var l = Vector3.Transform(corner, lightView);
+                min = Vector3.Min(min, l);
+                max = Vector3.Max(max, l);
+            }
+            float bound = (corners[0] - corners[6]).Length();
+            var border = (new Vector2(bound) - new Vector2(max.X - min.X, max.Y - min.Y)) * 0.5f;
+            float texel = bound / ShadowSize;
+            float x0 = MathF.Floor((min.X - border.X) / texel) * texel, x1 = MathF.Floor((max.X + border.X) / texel) * texel;
+            float y0 = MathF.Floor((min.Y - border.Y) / texel) * texel, y1 = MathF.Floor((max.Y + border.Y) / texel) * texel;
+            var proj = Matrix4x4.CreateOrthographicOffCenter(x0, x1, y0, y1, -(max.Z + 2000f), -min.Z + 10f);
+            _shadowVp[c] = lightView * proj;
+            bounds[c] = (bound, texel);
+        }
 
         gl.BindFramebuffer(GL_FRAMEBUFFER, _shadowFbo);
-        gl.Viewport(0, 0, ShadowSize, ShadowSize);
+        gl.Viewport(0, 0, ShadowSize * CascadeCount, ShadowSize);
         gl.ClearDepth(1f);
         gl.Clear(GL_DEPTH_BUFFER_BIT);
         gl.Enable(GL_DEPTH_TEST);
@@ -2171,8 +2213,6 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             offset(1.5f, 2f);
         }
         gl.UseProgram(_shadowProgram);
-        gl.UniformMatrix4fv(_sMvp, 1, false, &mvp);
-        gl.Uniform1i(_sInstanced, 0);
         gl.Uniform1i(_sLodVis, LodUnit);
         gl.Uniform1i(_sLodOn, _lodTex != 0 && LodTree is not null ? 1 : 0);
         gl.Uniform1f(_sAlphaRef, (float)AlphaReference);
@@ -2199,21 +2239,30 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                 boundTexture = t;
             }
         }
-        foreach (var chunk in _chunks.Values)
-            foreach (var b in chunk.Batches)
-            {
-                if (b.Mesh.Blend || b.Mesh.Coverage || !InView(planes, eye, b.Center, b.Radius, b.Small) || LodHidden(b)) continue;
-                Material(b.Mesh);
-                gl.BindVertexArray(b.Mesh.Vao);
-                gl.DrawElements(GL_TRIANGLES, b.Mesh.Count, b.Mesh.IndexType, IntPtr.Zero);
-            }
-        if (_drawInstanced is { } drawInstanced)
+        for (int c = 0; c < CascadeCount; c++)
         {
+            gl.Viewport(ShadowSize * c, 0, ShadowSize, ShadowSize);
+            var mvp = model * _shadowVp[c];
+            gl.UniformMatrix4fv(_sMvp, 1, false, &mvp);
+            gl.Uniform1i(_sInstanced, 0);
+            var planes = FrustumPlanes(_shadowVp[c]);
+            float minRadius = bounds[c].Texel * 5f;
+            bool Caster(Vector3 center, float radius) =>
+                radius > minRadius && Vector3.Distance(eye, center) - radius <= ShadowMaxDistance && InView(planes, eye, center, radius, false);
+            foreach (var chunk in _chunks.Values)
+                foreach (var b in chunk.Batches)
+                {
+                    if (b.Mesh.Blend || b.Mesh.Coverage || !Caster(b.Center, b.Radius) || LodHidden(b)) continue;
+                    Material(b.Mesh);
+                    gl.BindVertexArray(b.Mesh.Vao);
+                    gl.DrawElements(GL_TRIANGLES, b.Mesh.Count, b.Mesh.IndexType, IntPtr.Zero);
+                }
+            if (_drawInstanced is not { } drawInstanced) continue;
             gl.Uniform1i(_sInstanced, 1);
             foreach (var chunk in _chunks.Values)
                 foreach (var g in chunk.Groups)
                 {
-                    if (g.TooFar(eye) || !InView(planes, eye, g.Center, g.Radius, g.Small) || LodHidden(g)) continue;
+                    if (g.TooFar(eye) || !Caster(g.Center, g.Radius) || LodHidden(g)) continue;
                     foreach (var (vao, m) in g.Meshes)
                     {
                         if (m.Blend || m.Coverage) continue;
@@ -2225,7 +2274,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         }
         gl.BindVertexArray(0);
         gl.Disable(GL_POLYGON_OFFSET_FILL);
-        return lightVp;
+        return true;
     }
 
     public void SetLights(float[]? zUpLights)
