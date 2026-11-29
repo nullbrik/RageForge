@@ -40,6 +40,9 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     public static readonly StyledProperty<double> ExposureProperty =
         AvaloniaProperty.Register<ModelViewport, double>(nameof(Exposure), 1.0);
 
+    public static readonly StyledProperty<double> AlphaReferenceProperty =
+        AvaloniaProperty.Register<ModelViewport, double>(nameof(AlphaReference), 0.5);
+
     private const int GL_ARRAY_BUFFER = 0x8892;
     private const int GL_ELEMENT_ARRAY_BUFFER = 0x8893;
     private const int GL_STATIC_DRAW = 0x88E4;
@@ -78,6 +81,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private const int GL_VERTEX_SHADER = 0x8B31;
     private const int GL_FRAGMENT_SHADER = 0x8B30;
     private const int GL_BLEND = 0x0BE2;
+    private const int GL_SAMPLE_ALPHA_TO_COVERAGE = 0x809E;
     private const int GL_SRC_ALPHA = 0x0302;
     private const int GL_ONE_MINUS_SRC_ALPHA = 0x0303;
     private const int GL_POLYGON_OFFSET_FILL = 0x8037;
@@ -193,6 +197,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         public bool IsArray { get; init; }
         public byte Emissive { get; init; }
         public float Bumpiness { get; init; } = 1f;
+        public bool Coverage { get; init; }
         public GpuTexture? Mask { get; init; }
         public GpuTexture[] Layers { get; init; } = [];
         public int IndexType { get; init; } = GL_UNSIGNED_INT;
@@ -267,7 +272,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private DrawArraysInstancedFn? _drawArraysInstanced;
     private VertexAttribDivisorFn? _attribDivisor;
     private int _program, _gridProgram, _gridVao, _gridVbo, _gridCount;
-    private int _uMvp, _uModel, _uInstanced, _uTex, _uNormalTex, _uHasTex, _uHasNormal, _uCutout, _uBlend, _uLight, _uEye, _gMvp, _uEmissive, _uBumpiness;
+    private int _uMvp, _uModel, _uInstanced, _uTex, _uNormalTex, _uHasTex, _uHasNormal, _uCutout, _uBlend, _uLight, _uEye, _gMvp, _uEmissive, _uBumpiness, _uCoverage, _uAlphaRef, _sAlphaRef;
     private float _emissiveAlways, _emissiveNight;
     private int _uVertexAo;
     private int _uLightColor, _uFill, _uSkyAmbient, _uGroundAmbient, _uFog;
@@ -372,6 +377,12 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     {
         get => GetValue(ExposureProperty);
         set => SetValue(ExposureProperty, value);
+    }
+
+    public double AlphaReference
+    {
+        get => GetValue(AlphaReferenceProperty);
+        set => SetValue(AlphaReferenceProperty, value);
     }
 
     public bool IsReady { get; private set; }
@@ -602,6 +613,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         uniform int uHasNormal;
         uniform float uBumpiness;
         uniform int uCutout;
+        uniform int uCoverage;
+        uniform float uAlphaRef;
         uniform float uEmissive;
         uniform float uVertexAo;
         uniform int uBlend;
@@ -645,9 +658,15 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                 base = vec4(mix(near, far, w.g), 1.0);
             }
             if (uLayers == 0) base.rgb *= vTint.rgb;
-            if (uCutout == 1 && base.a < 0.5) discard;
-            if (uBlend == 1) base.a *= vAlpha;
-            if (uBlend == 1 && base.a < 0.02) discard;
+            if (uCutout == 1 && base.a <= uAlphaRef) discard;
+            if (uCoverage == 1) {
+                if (base.a <= 0.0) discard;
+                base.a = clamp(base.a * 7.0, 0.0, 1.0) * vAlpha;
+            }
+            if (uBlend == 1) {
+                if (base.a <= 0.0) discard;
+                base.a *= vAlpha;
+            }
             vec3 albedo = pow(base.rgb, vec3(2.2));
 
             vec3 v = normalize(uEye.xyz - vWorld);
@@ -669,7 +688,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                 + uLightColor.rgb * spec * shade + ambient * rim;
             color += albedo * uEmissive;
             color = applyFog(color, uFog, length(uEye.xyz - vWorld));
-            fragColor = vec4(finish(color), uBlend == 1 ? base.a : 1.0);
+            fragColor = vec4(finish(color), uBlend == 1 || uCoverage == 1 ? base.a : 1.0);
         }
         """;
 
@@ -749,9 +768,10 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         uniform highp sampler2DArray uTexArray;
         uniform int uUseArray;
         uniform int uCutout;
+        uniform float uAlphaRef;
         out vec4 fragColor;
         void main() {
-            if (uCutout == 1 && (uUseArray == 1 ? texture(uTexArray, vec3(vUv, vLayer)).a : texture(uTex, vUv).a) < 0.5) discard;
+            if (uCutout == 1 && (uUseArray == 1 ? texture(uTexArray, vec3(vUv, vLayer)).a : texture(uTex, vUv).a) <= uAlphaRef) discard;
             fragColor = vec4(1.0);
         }
         """;
@@ -876,6 +896,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _uCutout = gl.GetUniformLocationString(_program, "uCutout");
             _uEmissive = gl.GetUniformLocationString(_program, "uEmissive");
             _uBumpiness = gl.GetUniformLocationString(_program, "uBumpiness");
+            _uCoverage = gl.GetUniformLocationString(_program, "uCoverage");
+            _uAlphaRef = gl.GetUniformLocationString(_program, "uAlphaRef");
             _uVertexAo = gl.GetUniformLocationString(_program, "uVertexAo");
             _uBlend = gl.GetUniformLocationString(_program, "uBlend");
             _uLight = gl.GetUniformLocationString(_program, "uLight");
@@ -910,6 +932,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _sMvp = gl.GetUniformLocationString(_shadowProgram, "uMvp");
             _sInstanced = gl.GetUniformLocationString(_shadowProgram, "uInstanced");
             _sCutout = gl.GetUniformLocationString(_shadowProgram, "uCutout");
+            _sAlphaRef = gl.GetUniformLocationString(_shadowProgram, "uAlphaRef");
             gl.UseProgram(_shadowProgram);
             gl.Uniform1i(gl.GetUniformLocationString(_shadowProgram, "uTex"), 0);
             gl.Uniform1i(gl.GetUniformLocationString(_shadowProgram, "uTexArray"), ArrayUnit);
@@ -1536,7 +1559,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
 
     private unsafe GpuMesh UploadGeometry(GlInterface gl, Chunk chunk, float[] vertices, uint[] indices,
         DecodedTexture? texture, DecodedTexture? normal, bool cutout, bool blend, DecodedTexture? mask = null, DecodedTexture?[]? layers = null, byte emissive = 0,
-        IReadOnlyList<DecodedTexture>? array = null, float bumpiness = 1f)
+        IReadOnlyList<DecodedTexture>? array = null, float bumpiness = 1f, bool coverage = false)
     {
         int vao = gl.GenVertexArray();
         gl.BindVertexArray(vao);
@@ -1567,7 +1590,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         GpuTexture[] layerNames = maskName is null || layers is null
             ? []
             : [.. layers.Where(l => l is not null).Take(4).Select(l => AcquireTexture(gl, chunk, l!.Value))];
-        return new GpuMesh(vao, vbo, ibo, indices.Length, tex, nrm, cutout, blend) { Mask = maskName, Layers = layerNames, IndexType = shortIndices ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT, Emissive = tex is null ? (byte)0 : emissive, IsArray = tex is not null && array is { Count: > 0 }, Bumpiness = bumpiness };
+        return new GpuMesh(vao, vbo, ibo, indices.Length, tex, nrm, cutout, blend) { Mask = maskName, Layers = layerNames, IndexType = shortIndices ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT, Emissive = tex is null ? (byte)0 : emissive, IsArray = tex is not null && array is { Count: > 0 }, Bumpiness = bumpiness, Coverage = tex is not null && coverage };
     }
 
     private static void BindVertexLayout(GlInterface gl)
@@ -1585,7 +1608,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     }
 
     private GpuMesh UploadBatch(GlInterface gl, Chunk chunk, SceneBatch b) =>
-        UploadGeometry(gl, chunk, b.Vertices, b.Indices, b.Texture, b.Normal, b.Cutout, b.Blend, b.Mask, b.Layers, b.Emissive, b.TextureArray, b.Bumpiness);
+        UploadGeometry(gl, chunk, b.Vertices, b.Indices, b.Texture, b.Normal, b.Cutout, b.Blend, b.Mask, b.Layers, b.Emissive, b.TextureArray, b.Bumpiness, b.Coverage);
 
     private IEnumerable<bool> UploadScene(GlInterface gl, Scene scene, Chunk chunk)
     {
@@ -1685,7 +1708,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             var tex = uv is not null && terrain is null ? m.Texture : null;
             var nrm = uv is not null ? m.NormalMap : null;
             bool blend = tex is not null && !m.TextureCutout && m.Pass is MaterialPass.Alpha or MaterialPass.Decal;
-            var mesh = UploadGeometry(gl, chunk, verts, [.. m.Indices], tex, nrm, m.TextureCutout, blend, terrain?.Mask, terrain?.Layers, m.Emissive, null, m.Bumpiness);
+            var mesh = UploadGeometry(gl, chunk, verts, [.. m.Indices], tex, nrm, m.TextureCutout, blend, terrain?.Mask, terrain?.Layers, m.Emissive, null, m.Bumpiness, m.Coverage);
             chunk.Batches.Add(new GpuBatch(mesh, Vector3.Zero, float.PositiveInfinity, false, m.Indices.Count / 3));
         }
         return chunk;
@@ -1885,7 +1908,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
 
     private struct DrawState
     {
-        public int Texture, Normal, HasTexture, HasNormal, Cutout, Mask, Layers, UseArray, Array;
+        public int Texture, Normal, HasTexture, HasNormal, Cutout, Coverage, Mask, Layers, UseArray, Array;
         public float Emissive, Bumpiness;
         public int Layer0, Layer1, Layer2, Layer3;
     }
@@ -2010,6 +2033,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         gl.UseProgram(_shadowProgram);
         gl.UniformMatrix4fv(_sMvp, 1, false, &mvp);
         gl.Uniform1i(_sInstanced, 0);
+        gl.Uniform1f(_sAlphaRef, (float)AlphaReference);
         int boundTexture = -1, boundArray = -1, cutout = -1, useArray = -1;
         void Material(GpuMesh m)
         {
@@ -2036,7 +2060,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         foreach (var chunk in _chunks.Values)
             foreach (var b in chunk.Batches)
             {
-                if (b.Mesh.Blend || !InView(planes, eye, b.Center, b.Radius, b.Small)) continue;
+                if (b.Mesh.Blend || b.Mesh.Coverage || !InView(planes, eye, b.Center, b.Radius, b.Small)) continue;
                 Material(b.Mesh);
                 gl.BindVertexArray(b.Mesh.Vao);
                 gl.DrawElements(GL_TRIANGLES, b.Mesh.Count, b.Mesh.IndexType, IntPtr.Zero);
@@ -2050,7 +2074,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                     if (g.TooFar(eye) || !InView(planes, eye, g.Center, g.Radius, g.Small)) continue;
                     foreach (var (vao, m) in g.Meshes)
                     {
-                        if (m.Blend) continue;
+                        if (m.Blend || m.Coverage) continue;
                         Material(m);
                         gl.BindVertexArray(vao);
                         drawInstanced(GL_TRIANGLES, m.Count, m.IndexType, IntPtr.Zero, g.Count);
@@ -2179,9 +2203,11 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                 }
             }
             gl.Uniform1i(_uBlend, blended ? 1 : 0);
+            gl.Uniform1i(_uCoverage, 0);
+            gl.Uniform1f(_uAlphaRef, (float)AlphaReference);
             var state = new DrawState
             {
-                Texture = -1, Normal = -1, HasTexture = -1, HasNormal = -1, Cutout = -1, Mask = -1, Layers = -1, Emissive = -1, Bumpiness = -1, UseArray = -1, Array = -1,
+                Texture = -1, Normal = -1, HasTexture = -1, HasNormal = -1, Cutout = -1, Coverage = 0, Mask = -1, Layers = -1, Emissive = -1, Bumpiness = -1, UseArray = -1, Array = -1,
                 Layer0 = -1, Layer1 = -1, Layer2 = -1, Layer3 = -1,
             };
 
@@ -2230,6 +2256,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                 gl.Uniform1i(_uInstanced, 0);
             }
             if (_layered) gl.Disable(GL_STENCIL_TEST);
+            if (state.Coverage == 1) SetCoverage(gl, false);
+            gl.Uniform1i(_uCoverage, 0);
 
             if (blended)
             {
@@ -2238,6 +2266,21 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                 gl.DepthMask(1);
                 gl.Disable(GL_BLEND);
             }
+        }
+    }
+
+    private void SetCoverage(GlInterface gl, bool on)
+    {
+        if (on)
+        {
+            gl.Enable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+            gl.Enable(GL_BLEND);
+            _blendFunc?.Invoke(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        }
+        else
+        {
+            gl.Disable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+            gl.Disable(GL_BLEND);
         }
     }
 
@@ -2268,6 +2311,13 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         if (hn != s.HasNormal) { gl.Uniform1i(_uHasNormal, hn); s.HasNormal = hn; }
         if (hn == 1 && m.Bumpiness != s.Bumpiness) { gl.Uniform1f(_uBumpiness, m.Bumpiness); s.Bumpiness = m.Bumpiness; }
         if (ct != s.Cutout) { gl.Uniform1i(_uCutout, ct); s.Cutout = ct; }
+        int cv = m.Coverage ? 1 : 0;
+        if (cv != s.Coverage)
+        {
+            gl.Uniform1i(_uCoverage, cv);
+            SetCoverage(gl, cv == 1);
+            s.Coverage = cv;
+        }
         float em = m.Emissive switch { 1 => _emissiveAlways, 2 => _emissiveNight, _ => 0f };
         if (em != s.Emissive) { gl.Uniform1f(_uEmissive, em); s.Emissive = em; }
         if (texture != s.Texture)

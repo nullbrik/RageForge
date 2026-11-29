@@ -90,8 +90,9 @@ public sealed class Gta5ModelLoader
             Texture = texture,
             NormalMap = normal,
             Bumpiness = shader?.Bumpiness ?? 1f,
+            Coverage = shader?.IsGrass == true,
             TextureName = shader?.Diffuse,
-            TextureCutout = pass == MaterialPass.Cutout,
+            TextureCutout = pass == MaterialPass.Cutout && shader?.IsGrass != true,
             Pass = pass,
             Emissive = (byte)(shader?.Emission ?? Gta5Emission.None),
         };
