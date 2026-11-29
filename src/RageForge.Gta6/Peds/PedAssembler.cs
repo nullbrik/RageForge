@@ -24,7 +24,7 @@ public static class PedAssembler
     private const float RootExtent = 0.12f;
     private const float RootHeight = -0.85f;
 
-    public static AssembledPed Assemble(string gameRoot, PedCharacter character, TextureCatalog catalog, FacePresets faces)
+    public static AssembledPed Assemble(string gameRoot, PedCharacter character, TextureCatalog catalog, FacePresets faces, Wardrobe? wardrobe = null)
     {
         var pieces = new IReadOnlyList<DecodedMesh>[character.Pieces.Count];
         Parallel.For(0, pieces.Length, i =>
@@ -50,6 +50,8 @@ public static class PedAssembler
         for (int i = 0; i < pieces.Length; i++)
         {
             var slot = character.Pieces[i].Slot;
+            var ramp = slot == PedSlot.Clothing ? wardrobe?.Ramp(pieces[i].SelectMany(m => m.TextureHashes)) : null;
+            ulong rampKey = ramp is null ? 0 : (ulong)ramp.Aggregate(17L, (h, c) => h * 31 + c) << 1;
             foreach (var m in pieces[i])
             {
                 if (m.Texture is not null) continue;
@@ -62,10 +64,11 @@ public static class PedAssembler
                     Apply(m, s, SkinKey ^ face!.Value.Albedo);
                 else if (m.TextureParams.FirstOrDefault(p => p.Param == MaterialMaskParam) is { Hash: not 0 } mask)
                 {
-                    if (!cloth.TryGetValue(mask.Hash, out var shade))
-                        cloth[mask.Hash] = shade = catalog.Decode(mask.Hash) is { } raw ? Cloth(raw, ClothKey ^ mask.Hash) : null;
+                    ulong key = ClothKey ^ mask.Hash ^ rampKey;
+                    if (!cloth.TryGetValue(key, out var shade))
+                        cloth[key] = shade = catalog.Decode(mask.Hash) is { } raw ? Cloth(raw, key, ramp) : null;
                     if (shade is { } c)
-                        Apply(m, c, ClothKey ^ mask.Hash);
+                        Apply(m, c, key);
                 }
             }
         }
@@ -123,11 +126,17 @@ public static class PedAssembler
         return new DecodedTexture { Rgba = rgba, Width = SkinTexels, Height = SkinTexels, Mip = 0, Key = SkinKey ^ face.Key };
     }
 
-    public static DecodedTexture Cloth(DecodedTexture mask, ulong key)
+    public static DecodedTexture Cloth(DecodedTexture mask, ulong key, uint[]? ramp = null)
     {
         var rgba = new byte[mask.Rgba.Length];
         for (int o = 0; o + 3 < rgba.Length; o += 4)
         {
+            if (ramp is { Length: > 0 })
+            {
+                uint c = ramp[mask.Rgba[o + 1] * (ramp.Length - 1) / 255];
+                BitConverter.TryWriteBytes(rgba.AsSpan(o, 4), c | 0xff00_0000);
+                continue;
+            }
             byte v = (byte)Math.Clamp(ClothFloor + mask.Rgba[o + 1] * ClothRange, 0, 255);
             rgba[o] = v;
             rgba[o + 1] = v;

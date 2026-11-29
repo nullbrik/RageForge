@@ -119,12 +119,39 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
         return _faces;
     }
 
+    private Task<RageForge.Gta6.Peds.Wardrobe?>? _wardrobe;
+    private object? _wardrobeFrom;
+
+    private Task<RageForge.Gta6.Peds.Wardrobe?> Wardrobe()
+    {
+        var index = _index();
+        var root = _gameRoot();
+        if (_wardrobe is null || !ReferenceEquals(_wardrobeFrom, index))
+        {
+            _wardrobeFrom = index;
+            _wardrobe = Task.Run(() =>
+            {
+                try
+                {
+                    return (RageForge.Gta6.Peds.Wardrobe?)RageForge.Gta6.Peds.Wardrobe.Load(index, root);
+                }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
+                {
+                    return null;
+                }
+            });
+        }
+        return _wardrobe;
+    }
+
     private async Task<AssembledPed> AssembleAsync(PedCharacter ped, TextureCatalog catalog, CancellationToken ct)
     {
         var faces = ped.Head is null ? FacePresets.Empty : await Faces();
         ct.ThrowIfCancellationRequested();
         var root = _gameRoot();
-        return await Task.Run(() => PedAssembler.Assemble(root, ped, catalog, faces), ct);
+        var wardrobe = await Wardrobe();
+        ct.ThrowIfCancellationRequested();
+        return await Task.Run(() => PedAssembler.Assemble(root, ped, catalog, faces, wardrobe), ct);
     }
 
     private async Task ShowAsync(PedCharacter ped)
