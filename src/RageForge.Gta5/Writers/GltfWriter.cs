@@ -16,7 +16,9 @@ public enum GltfAlpha
 
 public sealed record GltfMaterial(string Name, byte[]? BaseColorPng, byte[]? NormalPng, GltfAlpha Alpha);
 
-public sealed record GltfMesh(string Name, Vector3[] Positions, Vector3[]? Normals, Vector2[]? Uv, uint[] Indices, int Material);
+public sealed record GltfMesh(string Name, Vector3[] Positions, Vector3[]? Normals, Vector2[]? Uv, uint[] Indices, int Material, ushort[]? Joints = null, float[]? Weights = null);
+
+public sealed record GltfBone(string Name, int Parent, Matrix4x4 Bind);
 
 public static class GltfWriter
 {
@@ -25,11 +27,13 @@ public static class GltfWriter
     private const uint BinChunk = 0x004E4942;
     private const int FloatType = 5126;
     private const int UIntType = 5125;
+    private const int UShortType = 5123;
     private const int ArrayBuffer = 34962;
     private const int ElementArrayBuffer = 34963;
 
-    public static byte[] WriteGlb(IReadOnlyList<GltfMesh> meshes, IReadOnlyList<GltfMaterial> materials, string generator = "RageForge")
+    public static byte[] WriteGlb(IReadOnlyList<GltfMesh> meshes, IReadOnlyList<GltfMaterial> materials, string generator = "RageForge", IReadOnlyList<GltfBone>? bones = null)
     {
+        bones ??= [];
         var bin = new MemoryStream();
         var views = new List<(int Offset, int Length, int? Target)>();
         var accessors = new List<Action<Utf8JsonWriter>>();
@@ -81,7 +85,7 @@ public static class GltfWriter
             return images.Count - 1;
         }
 
-        var primitives = new List<(string Name, int Position, int? Normal, int? Uv, int Indices, int Material)>();
+        var primitives = new List<(string Name, int Position, int? Normal, int? Uv, int Indices, int Material, int? Joints, int? Weights)>();
         foreach (var mesh in meshes)
         {
             var positions = mesh.Positions.Select(ToYUp).ToArray();
@@ -98,8 +102,24 @@ public static class GltfWriter
             for (int i = 0; i < mesh.Indices.Length; i++)
                 BinaryPrimitives.WriteUInt32LittleEndian(indexBytes.AsSpan(i * 4), mesh.Indices[i]);
             int idx = Accessor(View(indexBytes, ElementArrayBuffer), UIntType, mesh.Indices.Length, "SCALAR");
-            primitives.Add((mesh.Name, pos, nrm, uv, idx, mesh.Material));
+            int? joints = null, weights = null;
+            if (bones.Count > 0 && mesh.Joints is { } js && mesh.Weights is { } ws && js.Length == 4 * positions.Length && ws.Length == js.Length)
+            {
+                var jointBytes = new byte[js.Length * 2];
+                for (int i = 0; i < js.Length; i++)
+                    BinaryPrimitives.WriteUInt16LittleEndian(jointBytes.AsSpan(i * 2), js[i]);
+                joints = Accessor(View(jointBytes, ArrayBuffer), UShortType, positions.Length, "VEC4");
+                weights = Accessor(View(Floats(ws), ArrayBuffer), FloatType, positions.Length, "VEC4");
+            }
+            primitives.Add((mesh.Name, pos, nrm, uv, idx, mesh.Material, joints, weights));
         }
+
+        var yUp = bones.Select(b => ToYUp(b.Bind)).ToArray();
+        int? inverseBinds = null;
+        if (bones.Count > 0)
+            inverseBinds = Accessor(View(Floats(yUp.SelectMany(m => Matrix4x4.Invert(m, out var inv) ? Elements(inv) : Elements(Matrix4x4.Identity))), null), FloatType, bones.Count, "MAT4");
+        bool skinned = primitives.Any(p => p.Joints is not null);
+        int boneBase = primitives.Count;
 
         while (bin.Length % 4 != 0) bin.WriteByte(0);
 
@@ -116,6 +136,8 @@ public static class GltfWriter
             w.WriteStartObject();
             w.WriteStartArray("nodes");
             for (int i = 0; i < primitives.Count; i++) w.WriteNumberValue(i);
+            for (int i = 0; i < bones.Count; i++)
+                if (bones[i].Parent < 0 || bones[i].Parent >= bones.Count) w.WriteNumberValue(boneBase + i);
             w.WriteEndArray();
             w.WriteEndObject();
             w.WriteEndArray();
@@ -126,9 +148,40 @@ public static class GltfWriter
                 w.WriteStartObject();
                 w.WriteString("name", primitives[i].Name);
                 w.WriteNumber("mesh", i);
+                if (primitives[i].Joints is not null) w.WriteNumber("skin", 0);
+                w.WriteEndObject();
+            }
+            for (int i = 0; i < bones.Count; i++)
+            {
+                w.WriteStartObject();
+                w.WriteString("name", bones[i].Name);
+                int parent = bones[i].Parent;
+                var local = parent >= 0 && parent < bones.Count && Matrix4x4.Invert(yUp[parent], out var parentInverse) ? yUp[i] * parentInverse : yUp[i];
+                w.WriteStartArray("matrix");
+                foreach (float f in Elements(local)) w.WriteNumberValue(f);
+                w.WriteEndArray();
+                var children = Enumerable.Range(0, bones.Count).Where(c => bones[c].Parent == i).ToArray();
+                if (children.Length > 0)
+                {
+                    w.WriteStartArray("children");
+                    foreach (int c in children) w.WriteNumberValue(boneBase + c);
+                    w.WriteEndArray();
+                }
                 w.WriteEndObject();
             }
             w.WriteEndArray();
+
+            if (skinned && inverseBinds is { } ibm)
+            {
+                w.WriteStartArray("skins");
+                w.WriteStartObject();
+                w.WriteNumber("inverseBindMatrices", ibm);
+                w.WriteStartArray("joints");
+                for (int i = 0; i < bones.Count; i++) w.WriteNumberValue(boneBase + i);
+                w.WriteEndArray();
+                w.WriteEndObject();
+                w.WriteEndArray();
+            }
 
             w.WriteStartArray("meshes");
             foreach (var p in primitives)
@@ -141,6 +194,11 @@ public static class GltfWriter
                 w.WriteNumber("POSITION", p.Position);
                 if (p.Normal is { } n) w.WriteNumber("NORMAL", n);
                 if (p.Uv is { } t) w.WriteNumber("TEXCOORD_0", t);
+                if (p.Joints is { } j && p.Weights is { } wt)
+                {
+                    w.WriteNumber("JOINTS_0", j);
+                    w.WriteNumber("WEIGHTS_0", wt);
+                }
                 w.WriteEndObject();
                 w.WriteNumber("indices", p.Indices);
                 if (p.Material >= 0 && p.Material < materials.Count) w.WriteNumber("material", p.Material);
@@ -258,6 +316,13 @@ public static class GltfWriter
     }
 
     private static Vector3 ToYUp(Vector3 v) => new(v.X, v.Z, -v.Y);
+
+    private static readonly Matrix4x4 ZUpToYUp = new(1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1);
+
+    private static Matrix4x4 ToYUp(Matrix4x4 m) => Matrix4x4.Transpose(ZUpToYUp) * m * ZUpToYUp;
+
+    private static float[] Elements(Matrix4x4 m) =>
+        [m.M11, m.M12, m.M13, m.M14, m.M21, m.M22, m.M23, m.M24, m.M31, m.M32, m.M33, m.M34, m.M41, m.M42, m.M43, m.M44];
 
     private static byte[] Floats(IEnumerable<float> values)
     {
