@@ -7,6 +7,12 @@ using RageForge.Gta6.Carve;
 using RageForge.Gta6.Index;
 using RageForge.Gta6.Model;
 
+if (OperatingSystem.IsWindows() && args is [GameExecutable.HostArgument, var cipherExe])
+    return GameCipherHost.Run(cipherExe);
+
+if (args is ["toc", var tocRoot, var tocArchive, ..])
+    return TocCommand.Run(tocRoot, tocArchive, args.Contains("--read"));
+
 if (Gta5Commands.Run(args) is { } gta5Result)
     return gta5Result;
 
