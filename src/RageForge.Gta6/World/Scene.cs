@@ -97,6 +97,11 @@ public sealed class Scene
                     meshes.RemoveAll(m => m.Pass == MaterialPass.Decal && m.Texture is null && m.Terrain is null);
                     foreach (var m in meshes)
                     {
+                        if (textureArrays)
+                        {
+                            m.NormalMap = null;
+                            m.SpecularMap = null;
+                        }
                         m.KeepVertexAlpha();
                         m.KeepTintIndex();
                         m.Colors = null;
