@@ -31,7 +31,7 @@ public sealed class Gta5World
 
     public IReadOnlyList<Gta5WaterArea> Water { get; }
 
-    public IReadOnlyDictionary<string, Gta5Timecycle> Weathers { get; private init; } = new Dictionary<string, Gta5Timecycle>();
+    public IReadOnlyDictionary<string, RageForge.Core.Lighting.Timecycle> Weathers { get; private init; } = new Dictionary<string, RageForge.Core.Lighting.Timecycle>();
 
     public int ArchetypeCount => _archetypes.Count;
     public int TextureParentCount => _textureParents.Count;
@@ -78,26 +78,26 @@ public sealed class Gta5World
             }
         }
         var maps = Gta5MapIndex.Build(dlc ? Gta5MapSelection.Active(all, progress) : Gta5MapSelection.Base(all), progress, ct);
-        var hours = Gta5Timecycle.DefaultHours;
+        var hours = RageForge.Core.Lighting.Timecycle.DefaultHours;
         if (ordered.LastOrDefault(f => f.Entry.Name.Equals("time.xml", StringComparison.OrdinalIgnoreCase)
                 && f.Path.Contains(@"\levels\gta5\", StringComparison.OrdinalIgnoreCase)) is { } timeFile)
         {
             try
             {
-                hours = Gta5Timecycle.ReadHours(timeFile.Read());
+                hours = RageForge.Core.Lighting.Timecycle.ReadHours(timeFile.Read());
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException or System.Xml.XmlException or ArgumentException)
             {
                 unreadable++;
             }
         }
-        var weathers = new Dictionary<string, Gta5Timecycle>(StringComparer.OrdinalIgnoreCase);
+        var weathers = new Dictionary<string, RageForge.Core.Lighting.Timecycle>(StringComparer.OrdinalIgnoreCase);
         foreach (var f in ordered.Where(f => f.Path.Contains(@"\data\timecycle\w_", StringComparison.OrdinalIgnoreCase) && f.Entry.Extension == ".xml"
                      && !Path.GetFileNameWithoutExtension(f.Entry.Name).EndsWith("_pc", StringComparison.OrdinalIgnoreCase)))
         {
             try
             {
-                weathers[Path.GetFileNameWithoutExtension(f.Entry.Name)[2..].ToUpperInvariant()] = Gta5Timecycle.Read(f.Read(), hours);
+                weathers[Path.GetFileNameWithoutExtension(f.Entry.Name)[2..].ToUpperInvariant()] = RageForge.Core.Lighting.Timecycle.Read(f.Read(), hours);
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException or System.Xml.XmlException or ArgumentException)
             {

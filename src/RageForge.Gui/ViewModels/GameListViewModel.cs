@@ -95,7 +95,7 @@ public sealed partial class GameListViewModel : ViewModelBase
 
     public IReadOnlyList<string> WeatherNames { get; } = ["EXTRASUNNY", "CLEAR", "CLOUDS", "OVERCAST", "RAIN", "THUNDER", "FOGGY", "SMOG", "SNOW", "XMAS"];
 
-    public event Action<Gta5Timecycle?>? WeatherChanged;
+    public event Action<RageForge.Core.Lighting.Timecycle?>? WeatherChanged;
 
     [RelayCommand]
     private void SetWeather(string name) => Weather = name;

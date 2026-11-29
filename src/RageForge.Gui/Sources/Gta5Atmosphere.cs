@@ -21,10 +21,10 @@ public static class Gta5Atmosphere
 
     private static (string, string, string) Names(string prefix) => (prefix + "_r", prefix + "_g", prefix + "_b");
 
-    private static Vector3 Colour(Gta5Timecycle cycle, (string R, string G, string B) names, double hours) =>
+    private static Vector3 Colour(RageForge.Core.Lighting.Timecycle cycle, (string R, string G, string B) names, double hours) =>
         cycle.Colour(names.R, names.G, names.B, hours);
 
-    public static Atmosphere From(Gta5Timecycle cycle, double hours)
+    public static Atmosphere From(RageForge.Core.Lighting.Timecycle cycle, double hours)
     {
         var baseline = Atmosphere.At(hours);
         float sky = MathF.Max(cycle.Value("sky_hdr", hours), 1f);
@@ -53,7 +53,7 @@ public static class Gta5Atmosphere
         };
     }
 
-    private static float Mult(Gta5Timecycle cycle, string name, double hours) => cycle.Has(name) ? cycle.Value(name, hours) : 1f;
+    private static float Mult(RageForge.Core.Lighting.Timecycle cycle, string name, double hours) => cycle.Has(name) ? cycle.Value(name, hours) : 1f;
 
     private static float Positive(float value) => MathF.Max(value, 0f);
 

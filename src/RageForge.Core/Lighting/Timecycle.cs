@@ -1,19 +1,19 @@
-/* RAGEFORGE - GTA V Timecycle */
+/* RAGEFORGE - Timecycle */
 
 using System.Globalization;
 using System.Numerics;
 using System.Xml;
 
-namespace RageForge.Gta5.Maps;
+namespace RageForge.Core.Lighting;
 
-public sealed class Gta5Timecycle
+public sealed class Timecycle
 {
     public static readonly IReadOnlyList<float> DefaultHours = [0, 5, 6, 7, 10, 12, 16, 17, 18, 19, 20, 21, 22];
 
     private readonly Dictionary<string, float[]> _values;
     private readonly IReadOnlyList<float> _hours;
 
-    private Gta5Timecycle(string name, Dictionary<string, float[]> values, IReadOnlyList<float> hours)
+    private Timecycle(string name, Dictionary<string, float[]> values, IReadOnlyList<float> hours)
     {
         Name = name;
         _values = values;
@@ -32,7 +32,7 @@ public sealed class Gta5Timecycle
         return hours.Count > 0 ? hours : DefaultHours;
     }
 
-    public static Gta5Timecycle Read(byte[] xml, IReadOnlyList<float>? hours = null)
+    public static Timecycle Read(byte[] xml, IReadOnlyList<float>? hours = null)
     {
         var doc = Load(xml);
         var cycle = doc.DocumentElement?.ChildNodes.OfType<XmlElement>().FirstOrDefault(e => e.Name == "cycle")
@@ -49,7 +49,7 @@ public sealed class Gta5Timecycle
                 float.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out numbers[i]);
             values[e.Name] = numbers;
         }
-        return new Gta5Timecycle(cycle.GetAttribute("name"), values, hours ?? DefaultHours);
+        return new Timecycle(cycle.GetAttribute("name"), values, hours ?? DefaultHours);
     }
 
     public float Value(string name, double hour)
