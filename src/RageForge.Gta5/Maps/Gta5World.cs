@@ -25,6 +25,8 @@ public sealed class Gta5World
         Index = index;
     }
 
+    private static readonly string[] ResidentDictionaries = ["mapdetail", "vehshare"];
+
     public Gta5MapIndex Index { get; }
 
     public IReadOnlyList<Gta5WaterArea> Water { get; }
@@ -130,16 +132,18 @@ public sealed class Gta5World
 
     public Gta5ModelSource? ModelOf(Gta5Archetype archetype)
     {
-        if (archetype.Kind == Gta5ArchetypeKind.Interior || archetype.AssetType == Gta5AssetType.Assetless)
-            return null;
-        if (archetype.AssetType == Gta5AssetType.DrawableDictionary)
-            return File(archetype.DrawableDictionary, ".ydd") is { } ydd ? new Gta5ModelSource(ydd, archetype.Name) : null;
-        uint asset = archetype.AssetName != 0 ? archetype.AssetName : archetype.Name;
-        if (archetype.AssetType != Gta5AssetType.Fragment && File(asset, ".ydr") is { } ydr)
+        if (archetype.DrawableDictionary != 0 && File(archetype.DrawableDictionary, ".ydd") is { } ydd)
+            return new Gta5ModelSource(ydd, archetype.Name);
+        if (File(archetype.Name, ".ydr") is { } ydr)
             return new Gta5ModelSource(ydr, 0);
-        if (File(asset, ".yft") is { } yft)
-            return new Gta5ModelSource(yft, 0);
-        return File(asset, ".ydr") is { } any ? new Gta5ModelSource(any, 0) : null;
+        return File(archetype.Name, ".yft") is { } yft ? new Gta5ModelSource(yft, 0) : null;
+    }
+
+    public IEnumerable<Gta5File> ResidentTextureDictionaries()
+    {
+        foreach (var name in ResidentDictionaries)
+            if (File(Joaat.Hash(name), ".ytd") is { } ytd)
+                yield return ytd;
     }
 
     public Gta5File? HdTextures(Gta5File ytd) =>

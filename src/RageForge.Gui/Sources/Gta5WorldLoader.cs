@@ -307,6 +307,12 @@ public sealed class Gta5WorldLoader
                 Dictionary(ytd)?.FirstOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } t ? Decode(t, blocks) : null);
             if (hit is not null) return hit;
         }
+        foreach (var ytd in _world.ResidentTextureDictionaries())
+        {
+            var hit = Cached(counters, (ytd.Path, key, blocks), () =>
+                Dictionary(ytd)?.FirstOrDefault(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } t ? Decode(t, blocks) : null);
+            if (hit is not null) return hit;
+        }
         return null;
     }
 
