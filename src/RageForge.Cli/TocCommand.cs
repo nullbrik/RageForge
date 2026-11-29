@@ -4,6 +4,32 @@ using RageForge.Gta6.Rpf9;
 
 static class TocCommand
 {
+    public static int Match(string gameRoot)
+    {
+        using var cipher = GameCipherClient.TryStart(gameRoot, out string reason);
+        if (cipher is null)
+        {
+            Console.Error.WriteLine($"Table of contents unavailable: {reason}.");
+            return 1;
+        }
+        string indexDir = RageForge.Gta6.Index.GameIndexer.DefaultIndexDir;
+        long totalToc = 0, totalMissing = 0, encryptedMissing = 0;
+        foreach (var path in RageForge.Gta6.Index.GameIndexer.FindFiles(gameRoot, "*.rpf").OrderBy(p => new FileInfo(p).Length))
+        {
+            string rel = Path.GetRelativePath(gameRoot, path).Replace(Path.DirectorySeparatorChar, '/');
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var toc = RageForge.Gta6.Index.TocIndex.LoadOrRead(path, rel, indexDir, cipher);
+            var carved = RageForge.Gta6.Index.GameIndexer.Load(Path.Combine(indexDir, rel.Replace('/', '_') + ".rfx"))?.Entries ?? [];
+            var missing = RageForge.Gta6.Index.TocIndex.Unmatched(toc, carved);
+            totalToc += toc.Count;
+            totalMissing += missing.Count;
+            encryptedMissing += missing.Count(m => m.Entry.Crypto is not null);
+            Console.WriteLine($"{rel,-60} toc {toc.Count,8:N0}  carved {carved.Count,8:N0}  only in toc {missing.Count,7:N0} ({missing.Count(m => m.Entry.Crypto is not null):N0} encrypted, {missing.Count(m => m.Entry.ResourceType is not null):N0} resources)  {sw.Elapsed.TotalSeconds:F1} s");
+        }
+        Console.WriteLine($"total: {totalToc:N0} files in tables of contents, {totalMissing:N0} not found by scanning ({encryptedMissing:N0} encrypted)");
+        return 0;
+    }
+
     public static int Run(string gameRoot, string archive, bool read)
     {
         string path = Path.IsPathRooted(archive) ? archive : Path.Combine(gameRoot, archive);

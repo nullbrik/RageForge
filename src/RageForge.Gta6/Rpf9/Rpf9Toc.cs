@@ -256,7 +256,9 @@ public sealed class Rpf9Toc
             plain.AsSpan((int)offset, (int)length).CopyTo(data.Slice((int)offset, (int)length));
     }
 
-    public static byte[] Unpack(ReadOnlySpan<byte> stored, int start, long unpacked, uint flags)
+    public static byte[] Unpack(ReadOnlySpan<byte> stored, int start, long unpacked, uint flags) => UnpackParts(stored, start, unpacked, flags, false).First;
+
+    public static (byte[] First, byte[] Second) UnpackParts(ReadOnlySpan<byte> stored, int start, long unpacked, uint flags, bool second = true)
     {
         if (start > stored.Length) throw new InvalidDataException("Stored bytes are shorter than their prefix.");
         int want = checked((int)unpacked);
@@ -266,28 +268,33 @@ public sealed class Rpf9Toc
             var (whole, used) = Inflate(source, 0, true, want) ?? throw new InvalidDataException("The deflate stream is damaged.");
             if (whole.Length != want || source.Length - used >= 16)
                 throw new InvalidDataException($"Unpacked to {whole.Length} bytes, the table says {want}.");
-            return whole;
+            return (whole, []);
         }
-        var output = new byte[want];
-        int written = 0, p = start;
-        while (p < source.Length && written < want)
+        int p = start;
+        var first = Chunks(source, ref p, want, true);
+        if (first.Length != want) throw new InvalidDataException($"Unpacked to {first.Length} bytes, the table says {want}.");
+        return (first, second ? Chunks(source, ref p, int.MaxValue, false) : []);
+    }
+
+    private static byte[] Chunks(byte[] source, ref int p, int want, bool exact)
+    {
+        var output = new MemoryStream();
+        while (p < source.Length && output.Length < want)
         {
-            int left = want - written;
-            if (source.Length - p >= 2 && source[p] == 0x78 && source[p + 1] == 0xDA && Inflate(source, p, false, left) is var (part, used))
+            if (!exact && source.AsSpan(p).IndexOfAnyExcept((byte)0) < 0) break;
+            int left = (int)Math.Min(want - output.Length, int.MaxValue);
+            if (source.Length - p >= 2 && source[p] == 0x78 && source[p + 1] == 0xDA && Inflate(source, p, false, exact ? left : Array.MaxLength - 1) is var (part, used))
             {
-                part.CopyTo(output, written);
-                written += part.Length;
+                output.Write(part);
                 p = Round16(p + (long)used);
                 continue;
             }
-            int n = Math.Min(left, Chunk);
-            if (p + n > source.Length) throw new InvalidDataException($"Stored bytes end inside a chunk at 0x{p:x}.");
-            Array.Copy(source, p, output, written, n);
-            written += n;
+            int n = Math.Min(Math.Min(left, Chunk), source.Length - p);
+            if (exact && n < Math.Min(left, Chunk)) throw new InvalidDataException($"Stored bytes end inside a chunk at 0x{p:x}.");
+            output.Write(source, p, n);
             p = Round16(p + (long)n);
         }
-        if (written != want) throw new InvalidDataException($"Unpacked to {written} bytes, the table says {want}.");
-        return output;
+        return output.ToArray();
     }
 
     private static (byte[] Data, int Used)? Inflate(byte[] source, int offset, bool raw, int limit)
@@ -319,14 +326,17 @@ public sealed class Rpf9Toc
         return (output, source.Length - offset - inflater.RemainingInput);
     }
 
-    public static byte[] ReadFile(Stream stream, long archiveBase, Rpf9TocEntry entry, IRpf9Cipher cipher)
+    public static byte[] ReadFile(Stream stream, long archiveBase, Rpf9TocEntry entry, IRpf9Cipher? cipher) =>
+        ReadParts(stream, archiveBase, entry, cipher, false).First;
+
+    public static (byte[] First, byte[] Second) ReadParts(Stream stream, long archiveBase, Rpf9TocEntry entry, IRpf9Cipher? cipher, bool second = true)
     {
         if (entry.Stored > int.MaxValue) throw new InvalidDataException($"Stored size 0x{entry.Stored:x} is not plausible.");
         var stored = new byte[entry.Stored];
         stream.Seek(archiveBase + (long)entry.Offset, SeekOrigin.Begin);
         stream.ReadExactly(stored);
         if (entry.Crypto is { } record)
-            Decrypt(cipher, stored, entry.DataStart, record);
-        return Unpack(stored, entry.DataStart, (long)entry.Unpacked, entry.Flags);
+            Decrypt(cipher ?? throw new InvalidOperationException("This file is encrypted and the game executable is not available."), stored, entry.DataStart, record);
+        return UnpackParts(stored, entry.DataStart, (long)entry.Unpacked, entry.Flags, second);
     }
 }

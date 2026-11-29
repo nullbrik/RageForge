@@ -285,7 +285,7 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
                     MapPlacement? mp;
                     try
                     {
-                        mp = MapPlacement.Parse(RageResource.Load(Path.Combine(root, b.Archive), b.ToCarved(), withGfx: false));
+                        mp = MapPlacement.Parse(b.Load(Path.Combine(root, b.Archive), withGfx: false));
                     }
                     catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException)
                     {
@@ -716,7 +716,7 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
         MapPlacement? mp;
         try
         {
-            mp = MapPlacement.Parse(RageResource.Load(Path.Combine(_streamRoot, block.Archive), block.ToCarved(), withGfx: false));
+            mp = MapPlacement.Parse(block.Load(Path.Combine(_streamRoot, block.Archive), withGfx: false));
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException)
         {

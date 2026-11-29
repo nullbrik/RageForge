@@ -327,7 +327,7 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
         if (e.Tag is "it" or "mp")
         {
             var entries = await Task.Run(() => (_modelEntries?.Invoke() ?? ModelLookup.Empty).Models, ct);
-            var placement = await Task.Run(() => RageForge.Gta6.World.MapPlacement.Parse(RageResource.Load(path, e.ToCarved(), withGfx: false)), ct);
+            var placement = await Task.Run(() => RageForge.Gta6.World.MapPlacement.Parse(e.Load(path, withGfx: false)), ct);
             ct.ThrowIfCancellationRequested();
             if (placement is not null)
             {
@@ -350,7 +350,7 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
         {
             var textures = await Task.Run(() =>
             {
-                var r = RageResource.Load(path, e.ToCarved(), withGfx: true);
+                var r = e.Load(path, withGfx: true);
                 return TextureDictionary.Read(r).Values
                     .Select(t => new DictTexture(t.Name, t.Width, t.Height, TtpfFormats.DxgiName(t.Dxgi),
                         () => t.Decode() is { } d ? new DecodedImage(d.Rgba, d.Width, d.Height) : null))
@@ -373,7 +373,7 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
             ct.ThrowIfCancellationRequested();
             var (meshes, raw) = await Task.Run(() =>
             {
-                var r = RageResource.Load(path, e.ToCarved(), withGfx: true);
+                var r = e.Load(path, withGfx: true);
                 ct.ThrowIfCancellationRequested();
                 var m = Drawable.ExtractMeshes(r, catalog);
                 return (m, m.Count == 0 ? [.. r.Sys, .. r.Gfx] : null as byte[]);
@@ -387,7 +387,7 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
             data = raw;
         }
 
-        data ??= await Task.Run(() => RageResource.ReadAll(path, e.ToCarved()), ct);
+        data ??= await Task.Run(() => e.ReadAll(path), ct);
         ct.ThrowIfCancellationRequested();
         _data = data;
 

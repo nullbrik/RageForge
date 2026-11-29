@@ -81,7 +81,7 @@ public sealed class FacePresets
             {
                 try
                 {
-                    foreach (var (drawable, tex) in Parse(RageResource.Load(fs, e.ToCarved(), withGfx: false).Sys))
+                    foreach (var (drawable, tex) in Parse(e.Load(fs, withGfx: false).Sys))
                         found.TryAdd(drawable, tex);
                 }
                 catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException)

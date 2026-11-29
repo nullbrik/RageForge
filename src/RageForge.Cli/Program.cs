@@ -10,6 +10,9 @@ using RageForge.Gta6.Model;
 if (OperatingSystem.IsWindows() && args is [GameExecutable.HostArgument, var cipherExe])
     return GameCipherHost.Run(cipherExe);
 
+if (args is ["toc-match", var matchRoot])
+    return TocCommand.Match(matchRoot);
+
 if (args is ["toc", var tocRoot, var tocArchive, ..])
     return TocCommand.Run(tocRoot, tocArchive, args.Contains("--read"));
 
@@ -24,7 +27,10 @@ if (args is ["index", var gameRoot])
     if (!Directory.Exists(gameRoot)) { Console.Error.WriteLine($"Folder not found: {gameRoot}"); return 1; }
     var sw = System.Diagnostics.Stopwatch.StartNew();
     var progress = new SyncProgress(s => Console.Error.Write($"\r{s,-90}"));
-    var all = GameIndexer.IndexGame(gameRoot, GameIndexer.DefaultIndexDir, progress);
+    TocCipher.Use(gameRoot);
+    var all = GameIndexer.IndexGame(gameRoot, GameIndexer.DefaultIndexDir, progress, default, TocCipher.Current);
+    Console.Error.WriteLine();
+    Console.Error.WriteLine(TocCipher.Current is null ? $"tables of contents not read: {TocCipher.Reason}" : $"{all.Count(e => e.Toc is not null):N0} entries come from the tables of contents");
     Console.Error.WriteLine();
     foreach (var g in all.GroupBy(e => e.Category).OrderBy(g => g.Key))
         Console.WriteLine($"  {Categorizer.Label(g.Key),-20} {g.Count(),9:N0}");
@@ -50,7 +56,7 @@ if (args is ["materials", var mRoot, var mName])
     var hit = all.FirstOrDefault(e => e.Name.Equals(mName, StringComparison.OrdinalIgnoreCase) && Categorizer.IsModel(e.Category));
     if (hit is null) { Console.Error.WriteLine($"'{mName}' not in the index."); return 1; }
     var catalog = TextureCatalog.Build(mRoot);
-    var res = RageResource.Load(Path.Combine(mRoot, hit.Archive), hit.ToCarved(), withGfx: true);
+    var res = hit.Load(Path.Combine(mRoot, hit.Archive), withGfx: true);
     foreach (var line in Materials.Describe(res, catalog))
         Console.WriteLine(line);
     return 0;

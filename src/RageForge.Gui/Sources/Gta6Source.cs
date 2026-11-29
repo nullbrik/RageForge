@@ -102,6 +102,7 @@ public sealed class Gta6Source : IGameSource
             r.Count = -1;
         }
 
+        RageForge.Gta6.Rpf9.TocCipher.Use(Directory.Exists(FolderPath) ? FolderPath : null);
         if (!Directory.Exists(FolderPath))
         {
             Host.Status = "Use File > Open game folder to start.";
@@ -178,9 +179,16 @@ public sealed class Gta6Source : IGameSource
             var all = await Task.Run(() => GameIndexer.LoadCached(root, GameIndexer.DefaultIndexDir));
             if (root != FolderPath) return;
             await SetIndexAsync(all);
+            bool toc = RageForge.Gta6.Rpf9.TocCipher.IsAvailable(root);
             Host.Status = all.Count == 0
                 ? "No index for this folder yet. Use Index > Build index (one-time scan, cached per archive)."
-                : $"Index loaded: {all.Count:N0} entries found by scanning (tables of contents are encrypted and not decrypted; names come from resource data or are generated).";
+                : $"Index loaded: {all.Count:N0} entries ({IndexSource(toc)}).";
+            if (all.Count > 0 && toc && !all.Any(e => e.Toc is not null))
+            {
+                Host.IsBusy = false;
+                _ = BuildIndexAsync();
+                return;
+            }
         }
         catch (Exception ex)
         {
@@ -205,10 +213,10 @@ public sealed class Gta6Source : IGameSource
         try
         {
             var progress = new Progress<string>(s => Host.Status = s);
-            var all = await Task.Run(() => GameIndexer.IndexGame(root, GameIndexer.DefaultIndexDir, progress, cts.Token), cts.Token);
+            var all = await Task.Run(() => GameIndexer.IndexGame(root, GameIndexer.DefaultIndexDir, progress, cts.Token, RageForge.Gta6.Rpf9.TocCipher.Current), cts.Token);
             if (root != FolderPath) return;
             await SetIndexAsync(all);
-            Host.Status = $"Index ready: {all.Count:N0} entries found by scanning (tables of contents are encrypted and not decrypted; names come from resource data or are generated).";
+            Host.Status = $"Index ready: {all.Count:N0} entries ({IndexSource(RageForge.Gta6.Rpf9.TocCipher.Current is not null)}).";
         }
         catch (OperationCanceledException)
         {
@@ -226,6 +234,10 @@ public sealed class Gta6Source : IGameSource
     }
 
     public void CancelIndex() => _indexCts?.Cancel();
+
+    private static string IndexSource(bool toc) => toc
+        ? "found by scanning and completed with the tables of contents read through the game executable"
+        : $"found by scanning; tables of contents not read: {(RageForge.Gta6.Rpf9.TocCipher.Reason.Length > 0 ? RageForge.Gta6.Rpf9.TocCipher.Reason : "game executable not available")}";
 
     private async Task SetIndexAsync(List<IndexEntry> all)
     {

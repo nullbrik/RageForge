@@ -72,7 +72,7 @@ public sealed class Scene
             try
             {
                 var entry = models[group.First()].Entry;
-                r = RageResource.Load(Path.Combine(gameRoot, entry.Archive), entry.ToCarved(), withGfx: true);
+                r = entry.Load(Path.Combine(gameRoot, entry.Archive), withGfx: true);
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException)
             {

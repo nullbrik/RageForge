@@ -115,7 +115,7 @@ static class UserCommands
         var path = Path.Combine(root, e.Archive);
         Console.WriteLine($"{e.Display}    {Categorizer.Label(e.Category)}    {Size(e.Size)}    {e.Archive} @ 0x{e.Offset:x}");
 
-        if (e.Tag is "it" or "mp" && MapPlacement.Parse(RageResource.Load(path, e.ToCarved(), withGfx: false)) is { } mp)
+        if (e.Tag is "it" or "mp" && MapPlacement.Parse(e.Load(path, withGfx: false)) is { } mp)
         {
             var models = Models(all);
             Console.WriteLine($"{(mp.IsInterior ? "Interior" : "Map block")}: {mp.Entities.Count:N0} objects, {mp.Entities.Select(x => x.Archetype).Distinct().Count():N0} models"
@@ -127,7 +127,7 @@ static class UserCommands
         }
         if (e.Tag == "td")
         {
-            var textures = TextureDictionary.Read(RageResource.Load(path, e.ToCarved(), withGfx: true)).Values.OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();
+            var textures = TextureDictionary.Read(e.Load(path, withGfx: true)).Values.OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase).ToList();
             Console.WriteLine($"Texture dictionary: {textures.Count} textures");
             foreach (var t in textures)
                 Console.WriteLine($"  {t.Name,-40} {t.Width,5} x {t.Height,-5} {TtpfFormats.DxgiName(t.Dxgi)}");
@@ -135,7 +135,7 @@ static class UserCommands
         }
         if (Categorizer.IsModel(e.Category))
         {
-            var meshes = Drawable.ExtractMeshes(RageResource.Load(path, e.ToCarved(), withGfx: true), TextureCatalog.Build(root));
+            var meshes = Drawable.ExtractMeshes(e.Load(path, withGfx: true), TextureCatalog.Build(root));
             Console.WriteLine($"Model: {meshes.Count} meshes ({meshes.Count(m => m.Texture is not null)} textured), "
                 + $"{meshes.Sum(m => (long)m.Positions.Count):N0} vertices, {meshes.Sum(m => (long)m.Indices.Count / 3):N0} triangles");
             foreach (var m in meshes)
@@ -146,7 +146,7 @@ static class UserCommands
             return 0;
         }
 
-        var data = RageResource.ReadAll(path, e.ToCarved());
+        var data = e.ReadAll(path);
         switch (e.Kind)
         {
             case ResourceKind.Audio:

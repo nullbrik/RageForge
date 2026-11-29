@@ -26,6 +26,31 @@ public sealed class IndexEntry
 
     public string Display => Tag is null ? Name : $"{Name}.#{Tag}";
 
+    public TocFile? Toc { get; init; }
+
+    public RageResource Load(string archivePath, bool withGfx = true)
+    {
+        using var f = RageResource.OpenShared(archivePath);
+        return Load(f, withGfx);
+    }
+
+    public RageResource Load(FileStream f, bool withGfx = true)
+    {
+        if (Toc is not { } toc)
+            return RageResource.Load(f, ToCarved(), withGfx);
+        var (first, second) = Rpf9.Rpf9Toc.ReadParts(f, toc.ArchiveBase, toc.Entry, Rpf9.TocCipher.Current, withGfx);
+        return RageResource.FromPages(first, second);
+    }
+
+    public byte[] ReadAll(string archivePath)
+    {
+        if (Toc is not { } toc)
+            return RageResource.ReadAll(archivePath, ToCarved());
+        using var f = RageResource.OpenShared(archivePath);
+        var (first, second) = Rpf9.Rpf9Toc.ReadParts(f, toc.ArchiveBase, toc.Entry, Rpf9.TocCipher.Current);
+        return second.Length == 0 ? first : [.. first, .. second];
+    }
+
     public CarvedEntry ToCarved() => new()
     {
         Id = $"{Path.GetFileNameWithoutExtension(Archive)}@{Offset:x}",
@@ -54,7 +79,7 @@ public static class GameIndexer
     public static string DefaultIndexDir =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RageForge", "index");
 
-    public static List<IndexEntry> IndexGame(string gameRoot, string indexDir, IProgress<string>? progress = null, CancellationToken ct = default)
+    public static List<IndexEntry> IndexGame(string gameRoot, string indexDir, IProgress<string>? progress = null, CancellationToken ct = default, Rpf9.IRpf9Cipher? cipher = null)
     {
         Directory.CreateDirectory(indexDir);
         var archives = GameIndexer.FindFiles(gameRoot, "*.rpf")
@@ -71,17 +96,23 @@ public static class GameIndexer
             var cache = Path.Combine(indexDir, rel.Replace('/', '_') + ".rfx");
             long stamp = file.LastWriteTimeUtc.Ticks;
 
-            var cached = Load(cache);
-            if (cached is not null && cached.Length == file.Length && cached.Stamp == stamp)
-            {
-                all.AddRange(cached.Entries);
-                continue;
-            }
-
             string prefix = $"[{i + 1}/{archives.Count}] {rel}";
-            var index = IndexArchive(file.FullName, rel, s => progress?.Report($"{prefix}: {s}"), ct);
-            Save(index with { Length = file.Length, Stamp = stamp }, cache);
-            all.AddRange(index.Entries);
+            var cached = Load(cache);
+            List<IndexEntry> carved;
+            if (cached is not null && cached.Length == file.Length && cached.Stamp == stamp)
+                carved = cached.Entries;
+            else
+            {
+                var index = IndexArchive(file.FullName, rel, s => progress?.Report($"{prefix}: {s}"), ct);
+                Save(index with { Length = file.Length, Stamp = stamp }, cache);
+                carved = index.Entries;
+            }
+            all.AddRange(carved);
+            if (cipher is not null || File.Exists(TocIndex.ExtrasPath(indexDir, rel)))
+            {
+                progress?.Report($"{prefix}: table of contents");
+                all.AddRange(TocIndex.Extras(file.FullName, rel, indexDir, carved, cipher, ct));
+            }
         }
 
         progress?.Report($"Indexed {all.Count:N0} entries in {archives.Count} archives.");
@@ -99,7 +130,10 @@ public static class GameIndexer
             var rel = Path.GetRelativePath(gameRoot, path).Replace('\\', '/');
             if (Load(Path.Combine(indexDir, rel.Replace('/', '_') + ".rfx")) is { } idx
                 && idx.Length == file.Length && idx.Stamp == file.LastWriteTimeUtc.Ticks)
+            {
                 all.AddRange(idx.Entries);
+                all.AddRange(TocIndex.LoadExtras(TocIndex.ExtrasPath(indexDir, rel), file) ?? []);
+            }
         }
         return all;
     }
@@ -124,35 +158,15 @@ public static class GameIndexer
             {
                 try
                 {
-                    var res = RageResource.Load(fs, entries[i], withGfx: false);
-                    var sys = res.Sys;
-                    if (RageResource.FindResourceName(sys) is { } nm)
-                    {
-                        var skel = nm.Tag == "ft" ? Categorizer.VehicleFromSkeleton(sys, nm.Name) : null;
-                        named[i] = (nm.Name, nm.Tag, skel);
-                        if (nm.Tag == "dr" && Model.DrawableTree.Dictionary(res) is { Count: > 1 } kids)
-                            children[i] = [.. kids];
-                    }
-                    else if (Model.TextureDictionary.Probe(sys) is { } td)
-                    {
-                        named[i] = (td.Name, "td", null);
-                    }
-                    else if (World.MapPlacement.Parse(res) is { } mp)
-                    {
-                        placements[i] = (mp.IsInterior, mp.Entities.Select(x => x.Archetype).Distinct().ToArray(), mp.Bounds());
-                        if (World.ArchetypeDefs.Parse(res) is { } defs)
-                            archetypes[i] = defs;
-                    }
-                    else if (World.ArchetypeDefs.Parse(res) is { } defs)
-                    {
-                        named[i] = ($"archetypes_{entries[i].Offset:x}", "at", null);
+                    var about = Describe(RageResource.Load(fs, entries[i], withGfx: false), entries[i].Offset);
+                    if (about.Placement is { } mp)
+                        placements[i] = mp;
+                    else if (about.Name is { } nm)
+                        named[i] = (nm, about.Tag!, about.Skeleton);
+                    if (about.Children is { } kids)
+                        children[i] = kids;
+                    if (about.Archetypes is { } defs)
                         archetypes[i] = defs;
-                    }
-                    else if (Model.DrawableTree.Dictionary(res) is { } kids)
-                    {
-                        named[i] = ($"drawables_{entries[i].Offset:x}", "dd", null);
-                        children[i] = [.. kids];
-                    }
                 }
                 catch { }
 
@@ -212,6 +226,106 @@ public static class GameIndexer
         return new ArchiveIndex(relative, 0, 0, result);
     }
 
+    public sealed record Description(string? Name, string? Tag, AssetCategory? Skeleton, (bool Interior, uint[] Archetypes, System.Numerics.Vector4 Bounds)? Placement, (uint, int)[]? Children, World.ArchetypeDef[]? Archetypes);
+
+    public static Description Describe(RageResource res, ulong offset)
+    {
+        var sys = res.Sys;
+        if (RageResource.FindResourceName(sys) is { } nm)
+        {
+            var skel = nm.Tag == "ft" ? Categorizer.VehicleFromSkeleton(sys, nm.Name) : null;
+            var kids = nm.Tag == "dr" && Model.DrawableTree.Dictionary(res) is { Count: > 1 } k ? k.ToArray() : null;
+            return new Description(nm.Name, nm.Tag, skel, null, kids, null);
+        }
+        if (Model.TextureDictionary.Probe(sys) is { } td)
+            return new Description(td.Name, "td", null, null, null, null);
+        if (World.MapPlacement.Parse(res) is { } mp)
+            return new Description(null, null, null, (mp.IsInterior, mp.Entities.Select(x => x.Archetype).Distinct().ToArray(), mp.Bounds()), null, World.ArchetypeDefs.Parse(res));
+        if (World.ArchetypeDefs.Parse(res) is { } defs)
+            return new Description($"archetypes_{offset:x}", "at", null, null, null, defs);
+        if (Model.DrawableTree.Dictionary(res) is { } dict)
+            return new Description($"drawables_{offset:x}", "dd", null, null, dict.ToArray(), null);
+        return new Description(null, null, null, null, null, null);
+    }
+
+    public static string PlacementLabel(uint[] archetypes, Dictionary<uint, string> models, ulong offset) => PlacementName(archetypes, models, offset);
+
+    public static string Synthetic(CarvedEntry e) => SyntheticName(e);
+
+    public static void WriteEntry(BinaryWriter w, IndexEntry e)
+    {
+        w.Write(e.Offset);
+        w.Write(e.Size);
+        w.Write((byte)e.Kind);
+        w.Write(e.Sub);
+        w.Write(e.Name);
+        w.Write(e.Tag ?? string.Empty);
+        w.Write((byte)e.Category);
+        w.Write(e.Bounds.X);
+        w.Write(e.Bounds.Y);
+        w.Write(e.Bounds.Z);
+        w.Write(e.Bounds.W);
+        w.Write(e.Streams.Length);
+        foreach (var st in e.Streams)
+        {
+            w.Write(st.Offset);
+            w.Write(st.Csize);
+            w.Write(st.Usize);
+        }
+        w.Write(e.Children?.Length ?? 0);
+        foreach (var (hash, drawable) in e.Children ?? [])
+        {
+            w.Write(hash);
+            w.Write(drawable);
+        }
+        w.Write(e.Archetypes?.Length ?? 0);
+        foreach (var a in e.Archetypes ?? [])
+        {
+            w.Write(a.Name);
+            w.Write(a.LodDistance);
+            w.Write(a.Radius);
+        }
+    }
+
+    public static IndexEntry ReadEntry(BinaryReader r, string archive, Func<string, string> shared)
+    {
+        ulong off = r.ReadUInt64();
+        ulong size = r.ReadUInt64();
+        var kind = (ResourceKind)r.ReadByte();
+        string sub = shared(r.ReadString());
+        string name = r.ReadString();
+        string tag = shared(r.ReadString());
+        var cat = (AssetCategory)r.ReadByte();
+        var bnd = new System.Numerics.Vector4(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+        int ns = r.ReadInt32();
+        var streams = new ZlibStream[ns];
+        for (int k = 0; k < ns; k++)
+            streams[k] = new ZlibStream(r.ReadUInt64(), r.ReadUInt64(), r.ReadUInt64());
+        int nc = r.ReadInt32();
+        (uint, int)[]? kids = nc == 0 ? null : new (uint, int)[nc];
+        for (int k = 0; k < nc; k++)
+            kids![k] = (r.ReadUInt32(), r.ReadInt32());
+        int na = r.ReadInt32();
+        World.ArchetypeDef[]? defs = na == 0 ? null : new World.ArchetypeDef[na];
+        for (int k = 0; k < na; k++)
+            defs![k] = new World.ArchetypeDef(r.ReadUInt32(), r.ReadSingle(), r.ReadSingle());
+        return new IndexEntry
+        {
+            Archive = archive,
+            Offset = off,
+            Size = size,
+            Kind = kind,
+            Sub = sub,
+            Name = name,
+            Tag = tag.Length == 0 ? null : tag,
+            Category = cat,
+            Streams = streams,
+            Bounds = bnd,
+            Children = kids,
+            Archetypes = defs,
+        };
+    }
+
     private static readonly string[] GenericPrefixes = ["prop_", "mint_", "p_", "v_", "cvar_", "w_", "veg_", "lo_", "decal_", "td_"];
 
     private static string PlacementName(uint[] archetypes, Dictionary<uint, string> models, ulong offset)
@@ -251,39 +365,7 @@ public static class GameIndexer
             w.Write(index.Stamp);
             w.Write(index.Entries.Count);
             foreach (var e in index.Entries)
-            {
-                w.Write(e.Offset);
-                w.Write(e.Size);
-                w.Write((byte)e.Kind);
-                w.Write(e.Sub);
-                w.Write(e.Name);
-                w.Write(e.Tag ?? string.Empty);
-                w.Write((byte)e.Category);
-                w.Write(e.Bounds.X);
-                w.Write(e.Bounds.Y);
-                w.Write(e.Bounds.Z);
-                w.Write(e.Bounds.W);
-                w.Write(e.Streams.Length);
-                foreach (var s in e.Streams)
-                {
-                    w.Write(s.Offset);
-                    w.Write(s.Csize);
-                    w.Write(s.Usize);
-                }
-                w.Write(e.Children?.Length ?? 0);
-                foreach (var (hash, drawable) in e.Children ?? [])
-                {
-                    w.Write(hash);
-                    w.Write(drawable);
-                }
-                w.Write(e.Archetypes?.Length ?? 0);
-                foreach (var a in e.Archetypes ?? [])
-                {
-                    w.Write(a.Name);
-                    w.Write(a.LodDistance);
-                    w.Write(a.Radius);
-                }
-            }
+                WriteEntry(w, e);
         }
         File.Move(tmp, path, overwrite: true);
     }
@@ -306,43 +388,7 @@ public static class GameIndexer
             var pool = new Dictionary<string, string>(StringComparer.Ordinal);
             string Shared(string v) => pool.TryGetValue(v, out var s) ? s : pool[v] = v;
             for (int i = 0; i < count; i++)
-            {
-                ulong off = r.ReadUInt64();
-                ulong size = r.ReadUInt64();
-                var kind = (ResourceKind)r.ReadByte();
-                string sub = Shared(r.ReadString());
-                string name = r.ReadString();
-                string tag = Shared(r.ReadString());
-                var cat = (AssetCategory)r.ReadByte();
-                var bnd = new System.Numerics.Vector4(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
-                int ns = r.ReadInt32();
-                var streams = new ZlibStream[ns];
-                for (int k = 0; k < ns; k++)
-                    streams[k] = new ZlibStream(r.ReadUInt64(), r.ReadUInt64(), r.ReadUInt64());
-                int nc = r.ReadInt32();
-                (uint, int)[]? kids = nc == 0 ? null : new (uint, int)[nc];
-                for (int k = 0; k < nc; k++)
-                    kids![k] = (r.ReadUInt32(), r.ReadInt32());
-                int na = r.ReadInt32();
-                World.ArchetypeDef[]? defs = na == 0 ? null : new World.ArchetypeDef[na];
-                for (int k = 0; k < na; k++)
-                    defs![k] = new World.ArchetypeDef(r.ReadUInt32(), r.ReadSingle(), r.ReadSingle());
-                entries.Add(new IndexEntry
-                {
-                    Archive = archive,
-                    Offset = off,
-                    Size = size,
-                    Kind = kind,
-                    Sub = sub,
-                    Name = name,
-                    Tag = tag.Length == 0 ? null : tag,
-                    Category = cat,
-                    Streams = streams,
-                    Bounds = bnd,
-                    Children = kids,
-                    Archetypes = defs,
-                });
-            }
+                entries.Add(ReadEntry(r, archive, Shared));
             return new ArchiveIndex(archive, length, stamp, entries);
         }
         catch

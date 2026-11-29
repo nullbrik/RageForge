@@ -57,11 +57,14 @@ public sealed class GameCipherClient : IRpf9Cipher, IDisposable
         {
             host = Process.Start(start) ?? throw new IOException("The cipher process did not start.");
             var client = new GameCipherClient(host);
-            client.Receive();
+            var handshake = Task.Run(client.Receive);
+            if (!handshake.Wait(TimeSpan.FromSeconds(60)))
+                throw new IOException("The cipher process did not answer.");
+            handshake.GetAwaiter().GetResult();
             reason = string.Empty;
             return client;
         }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or EndOfStreamException or AggregateException or System.ComponentModel.Win32Exception)
         {
             try { host?.Kill(); } catch (InvalidOperationException) { }
             host?.Dispose();

@@ -32,7 +32,7 @@ public static class PedAssembler
             var e = character.Pieces[i].Entry;
             try
             {
-                var meshes = Drawable.ExtractMeshes(RageResource.Load(Path.Combine(gameRoot, e.Archive), e.ToCarved(), withGfx: true), catalog);
+                var meshes = Drawable.ExtractMeshes(e.Load(Path.Combine(gameRoot, e.Archive), withGfx: true), catalog);
                 pieces[i] = character.Pieces[i].Slot == PedSlot.Clothing && AtRoot(meshes) ? [] : meshes;
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException)
