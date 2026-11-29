@@ -28,17 +28,14 @@ public partial class LauncherWindow : Window
     private void Refresh()
     {
         ToolTip.SetTip(Gta5Card, Describe(GameKind.Gta5));
-        ToolTip.SetTip(Rdr2Card, Describe(GameKind.Rdr2));
         ToolTip.SetTip(Gta6Card, Describe(GameKind.Gta6));
     }
 
     private static string Describe(GameKind game) => GameFolders.Get(game) ?? "No folder selected";
 
     private void OnGta5(object? sender, RoutedEventArgs e) => _ = ChooseAsync(GameKind.Gta5, false);
-    private void OnRdr2(object? sender, RoutedEventArgs e) => _ = ChooseAsync(GameKind.Rdr2, false);
     private void OnGta6(object? sender, RoutedEventArgs e) => _ = ChooseAsync(GameKind.Gta6, false);
     private void OnGta5Folder(object? sender, RoutedEventArgs e) { e.Handled = true; _ = ChooseAsync(GameKind.Gta5, true); }
-    private void OnRdr2Folder(object? sender, RoutedEventArgs e) { e.Handled = true; _ = ChooseAsync(GameKind.Rdr2, true); }
     private void OnGta6Folder(object? sender, RoutedEventArgs e) { e.Handled = true; _ = ChooseAsync(GameKind.Gta6, true); }
 
     private async Task ChooseAsync(GameKind game, bool changeOnly)

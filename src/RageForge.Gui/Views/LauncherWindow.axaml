@@ -78,12 +78,11 @@
                 <TextBlock Classes="name" Text="GTA V" />
             </StackPanel>
             <StackPanel>
-                <Panel>
-                    <Button x:Name="Rdr2Card" Classes="game" Click="OnRdr2">
-                        <TextBlock Classes="glyph" Text="&#xE8B7;" />
-                    </Button>
-                    <Button Classes="dots" ToolTip.Tip="Change the RDR2 folder" Click="OnRdr2Folder" />
-                </Panel>
+                <Border x:Name="Rdr2Card" Width="120" Height="120" CornerRadius="8" BorderThickness="1"
+                        Background="#0E0E10" BorderBrush="{DynamicResource RfBorder}" Opacity="0.75">
+                    <TextBlock Text="Not available yet" Foreground="{DynamicResource RfSubtle}" FontSize="12" FontWeight="SemiBold"
+                               TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="8" />
+                </Border>
                 <TextBlock Classes="name" Text="RDR2" />
             </StackPanel>
             <StackPanel>

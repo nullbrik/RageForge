@@ -74,6 +74,13 @@ public partial class App : Application
     private static LauncherWindow CreateLauncher(IClassicDesktopStyleApplicationLifetime desktop)
     {
         var launcher = new LauncherWindow();
+        if (Option(Environment.GetCommandLineArgs(), "--window") is { } placement && placement.Split(',') is [var x, var y, ..]
+            && int.TryParse(x, out int px) && int.TryParse(y, out int py))
+        {
+            launcher.WindowStartupLocation = WindowStartupLocation.Manual;
+            launcher.Position = new Avalonia.PixelPoint(px, py);
+            launcher.ShowActivated = false;
+        }
         launcher.GameChosen += (game, folder) => OnGameChosen(desktop, launcher, game, folder);
         return launcher;
     }
