@@ -12,12 +12,19 @@ Designed for local inspection of lawfully accessible files. Resources are decode
 - **Explorer**: browse indexed resources by category (vehicles, weapons, characters,
   props, world, audio, video...) or by archive, with search and sortable columns.
 - **World**: fly over the map in 3D. Map blocks stream around the camera with the
-  game's own LOD hierarchy (HD, LOD, SLOD1-3) up to 6 km, plus sky, time of day,
-  fog and sea. Interiors open as full 3D scenes.
+  game's own LOD hierarchy (HD, LOD, SLOD1-3, prop batches) up to 16 km, with
+  interiors placed in the world. Lighting, fog and clouds follow the game's
+  timecycle and weathers (**View › Weather**), with sun shadows and the map's
+  placed lights at night. Interiors also open as full 3D scenes.
 - **Peds**: cutscene and story characters, world peds and animals assembled from
   their modular pieces (head, eyes, clothing, base hands and feet) and shown in 3D,
   with the face texture of each head.
-- **3D viewer** (GPU): textured models, orbit / pan / zoom.
+- **3D viewer** (GPU): textured models, orbit / pan / zoom; vehicles get their wheels
+  from their configuration; navigation meshes and collision bounds open as 3D.
+- **Export**: raw files, or models as glTF (`.glb`) with their textures, skeleton
+  and skinning (characters on their shared body skeleton).
+- **Game data** (CLI): `rageforge heightmap <game> <out.png>` (world height map),
+  `rageforge roads <game> <out.glb>` (road network coloured by speed limit).
 - **Textures** (`.ttpf`) decoded to images: AMD Gfx10/RDNA2 detiling + BC1–BC7, Xbox BCPack
   BC1 streams, and mip counts recovered from the store layout.
 - **Audio** (AWC / Opus): play audio.
