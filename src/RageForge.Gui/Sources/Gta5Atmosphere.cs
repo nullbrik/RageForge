@@ -9,8 +9,7 @@ namespace RageForge.Gui.Sources;
 public static class Gta5Atmosphere
 {
     private const float Adaptation = 0.6f;
-    private const float LightScale = 0.145f;
-    private const float AmbientScale = 0.2f;
+    private const float NoonKey = 33f;
     private const float SkyScale = 0.17f;
     private const float FogReference = 5f;
     private const float AdaptedKey = 1.1f;
@@ -36,23 +35,24 @@ public static class Gta5Atmosphere
         float sky = Adapt(cycle.Value("sky_hdr", hours)) * SkyScale;
         var zenith = Positive(Colour(cycle, ZenithCol, hours)) * sky;
         var horizon = Positive(Colour(cycle, EastCol, hours)) * sky;
-        var light = Positive(Colour(cycle, LightCol, hours)) * Adapt(cycle.Value("light_dir_mult", hours)) * LightScale;
-        var up = Positive(Colour(cycle, UpCol, hours)) * Adapt(cycle.Value("light_natural_amb_up_intensity", hours) * Mult(cycle, "light_natural_amb_up_intensity_mult", hours)) * AmbientScale;
-        var down = Positive(Colour(cycle, DownCol, hours)) * Adapt(cycle.Value("light_natural_amb_down_intensity", hours)) * AmbientScale;
+        var light = Positive(Colour(cycle, LightCol, hours)) * Positive(cycle.Value("light_dir_mult", hours));
+        var up = Positive(Colour(cycle, UpCol, hours)) * Positive(cycle.Value("light_natural_amb_up_intensity", hours) * Mult(cycle, "light_natural_amb_up_intensity_mult", hours));
+        var down = Positive(Colour(cycle, DownCol, hours)) * Positive(cycle.Value("light_natural_amb_down_intensity", hours));
         var dirAmb = Positive(Colour(cycle, DirAmbCol, hours))
-            * Adapt(cycle.Value("light_directional_amb_intensity", hours) * Mult(cycle, "light_directional_amb_intensity_mult", hours)) * AmbientScale;
-        var artUp = Positive(Colour(cycle, ArtUpCol, hours)) * Adapt(cycle.Value("light_artificial_ext_up_intensity", hours)) * AmbientScale;
-        var artDown = Positive(Colour(cycle, ArtDownCol, hours)) * Adapt(cycle.Value("light_artificial_ext_down_intensity", hours)) * AmbientScale;
+            * Positive(cycle.Value("light_directional_amb_intensity", hours) * Mult(cycle, "light_directional_amb_intensity_mult", hours));
+        var artUp = Positive(Colour(cycle, ArtUpCol, hours)) * Positive(cycle.Value("light_artificial_ext_up_intensity", hours));
+        var artDown = Positive(Colour(cycle, ArtDownCol, hours)) * Positive(cycle.Value("light_artificial_ext_down_intensity", hours));
         float key = Luminance(light) * 0.5f + Luminance(up) + Luminance(dirAmb);
-        float adapt = Math.Clamp(AdaptedKey / MathF.Max(key, 1e-3f), 1f, MaxAdaptation);
-        light *= adapt;
-        up *= adapt;
-        down *= adapt;
-        dirAmb *= adapt;
-        artUp *= adapt;
-        artDown *= adapt;
-        zenith *= MathF.Sqrt(adapt);
-        horizon *= MathF.Sqrt(adapt);
+        float exposure = AdaptedKey / MathF.Max(key, NoonKey / MaxAdaptation);
+        light *= exposure;
+        up *= exposure;
+        down *= exposure;
+        dirAmb *= exposure;
+        artUp *= exposure;
+        artDown *= exposure;
+        float boost = Math.Clamp(exposure * NoonKey / AdaptedKey, 1f, MaxAdaptation);
+        zenith *= MathF.Sqrt(boost);
+        horizon *= MathF.Sqrt(boost);
         float fog = cycle.Has("fog_density") ? Math.Clamp(cycle.Value("fog_density", hours) / FogReference, 0.3f, 8f) : 1f;
         return baseline with
         {
@@ -69,6 +69,8 @@ public static class Gta5Atmosphere
     }
 
     private static float Mult(Gta5Timecycle cycle, string name, double hours) => cycle.Has(name) ? cycle.Value(name, hours) : 1f;
+
+    private static float Positive(float value) => MathF.Max(value, 0f);
 
     private static float Adapt(float value) => MathF.Pow(MathF.Max(value, 0f), Adaptation);
 
