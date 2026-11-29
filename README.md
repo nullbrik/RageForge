@@ -3,7 +3,7 @@
 Independent open-source research and visualization toolkit for Grand Theft Auto VI's RAGE engine files
 (`RPF9` archives and `TTPF` texture stores). GUI + CLI, Windows x64.
 
-Designed for local inspection of lawfully accessible files. RageForge does not export, extract or save game resources: everything is decoded in memory for display.
+Designed for local inspection of lawfully accessible files. Resources are decoded in memory for display and written to disk only when you export them.
 
 [![Discord](https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/4MGdMd2Jh9)
 
@@ -103,7 +103,8 @@ none of which contains game resources:
 
 | What | Where | Content | Kept |
 |---|---|---|---|
-| Index cache | `%LOCALAPPDATA%\RageForge\index\` | per archive: offsets, sizes, kinds, categories, names found in resource data or generated, bounds, LOD links | until deleted |
+| Index cache | `%LOCALAPPDATA%\RageForge\index\` | per archive: offsets, sizes, kinds, categories, names found in resource data or generated, bounds, LOD links, table of contents entries | until deleted |
+| Exports | the folder you choose | the files or models you export | yours |
 | Settings | `%LOCALAPPDATA%\RageForge\lastfolder.txt`, `theme.txt` | last game folder, theme | until deleted |
 | Crash log (GUI) | `%LOCALAPPDATA%\RageForge\crash.log` | exception messages and stack traces, OS and app version; may contain file paths | until deleted |
 | Benchmark log (GUI, opt-in) | the file named by the `RAGEFORGE_BENCH` environment variable | GPU name, frame times, draw and memory statistics | until deleted; only when the variable is set |
@@ -117,8 +118,10 @@ to see whether a newer version exists. No game data, file names or user data are
 update exists, a button opens the release page in your browser; RageForge does not download or
 install anything itself. The CLI makes no network requests.
 
-**Processes.** The GUI starts no other program, except your default browser when you click the
-update button.
+**Processes.** The GUI starts your default browser when you click the update button. When a
+supported GTA VI game executable is in the game folder, RageForge also starts a second copy of
+itself (`--rpf9-cipher-host`) that loads that executable to read the RPF9 tables of contents; it
+exits with the application.
 
 ## Build from source
 
@@ -134,7 +137,7 @@ Questions, bug reports and findings: join the [Discord](https://discord.gg/4MGdM
 
 ## Project scope
 
-RageForge is independent and is not affiliated with or endorsed by Rockstar Games or Take-Two Interactive. It does not provide game files or encryption keys, decrypt archives, or modify original game files. Use only lawfully accessible data.
+RageForge is independent and is not affiliated with or endorsed by Rockstar Games or Take-Two Interactive. It does not provide game files or encryption keys, or modify original game files. Use only lawfully accessible data.
 
 See [LEGAL.md](LEGAL.md) for the project scope and legal framework, [CONTRIBUTING.md](CONTRIBUTING.md) for contribution rules, and [SECURITY.md](SECURITY.md) for security reporting.
 
@@ -147,5 +150,5 @@ The BCPack rANS model tables come from Microsoft's MIT-licensed
 
 ## Status
 
-The RPF9 table of contents (TOC) is encrypted. RageForge identifies accessible, non-encrypted resources through file carving and builds an independent index without decrypting or reconstructing the TOC. Paths and names from the encrypted TOC are unavailable; displayed names come from resource metadata or are generated. TTPF texture decoding is supported. See
+RageForge identifies resources through file carving. When the game executable of a supported build is in the game folder, it also reads the encrypted RPF9 table of contents (TOC) through that executable and adds the files only the TOC lists, encrypted ones included. The TOC stores name hashes, not names; displayed names come from resource metadata or are generated. TTPF texture decoding is supported. See
 [docs/RPF9.md](docs/RPF9.md) for the format notes.

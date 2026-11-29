@@ -4,9 +4,9 @@
 
 RageForge is an independent, open-source research and visualization toolkit for RAGE engine file formats, including RPF9 and TTPF. It is not affiliated with, endorsed by, or sponsored by Rockstar Games or Take-Two Interactive. Game content and trademarks remain subject to their respective owners' rights.
 
-The current release is intended for local inspection of lawfully accessible files. It contains no asset export or raw extraction features, does not distribute game files or encryption keys, and does not modify original archives. It identifies non-encrypted resources using file carving and standard decompression, without decrypting or reconstructing the encrypted RPF9 table of contents (TOC). Displayed names are obtained from resource metadata or generated independently.
+The current release is intended for local inspection of lawfully accessible files. It does not distribute game files or encryption keys and does not modify original archives. It identifies resources using file carving and standard decompression. When the user's own game executable of a supported build is present in the game folder, RageForge runs that executable's routines in a separate local process to read the RPF9 table of contents (TOC); no key or executable code is shipped with RageForge. Displayed names are obtained from resource metadata or generated independently. On explicit user request, files and models can be exported to a folder the user chooses.
 
-Read-only refers to the original input files, not to an absence of all writes: RageForge writes a local index cache, settings, a crash log and, only when explicitly enabled, a benchmark log, as listed in the README. These files hold metadata, not game resources. Resources are decoded in memory for display and are not written to disk. At startup the application checks GitHub for a newer release; it sends no game or user data and does not download or install updates itself.
+Read-only refers to the original input files, not to an absence of all writes: RageForge writes a local index cache, settings, a crash log and, only when explicitly enabled, a benchmark log, as listed in the README. These files hold metadata, not game resources. Resources are decoded in memory for display and are written to disk only when the user exports them. At startup the application checks GitHub for a newer release; it sends no game or user data and does not download or install updates itself.
 
 ## French and European legal framework
 
@@ -25,7 +25,7 @@ The following references describe relevant rights and limitations. They are not 
 - [Article L335-3-1](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006279236): provides sanctions for specified acts against effective technical measures and for knowingly supplying certain means designed or adapted for such acts. Research-related exceptions are limited to the conditions in the statute.
 - [CJEU, Nintendo v PC Box, C-355/12, 23 January 2014](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:62012CJ0355): recognizes the complex nature of video games and requires consideration of proportionality and legitimate uses when assessing technological measures.
 
-The absence of decryption does not, by itself, settle whether an alternative method of accessing resources constitutes circumvention. The role and effectiveness of the measure, the operations performed and the origin of the data are relevant. Software-related exceptions do not automatically extend to graphical, audio or audiovisual game content.
+Whether a method of accessing resources constitutes circumvention depends on the circumstances. The role and effectiveness of the measure, the operations performed and the origin of the data are relevant. Software-related exceptions do not automatically extend to graphical, audio or audiovisual game content.
 
 ## Responsible use and contributions
 
