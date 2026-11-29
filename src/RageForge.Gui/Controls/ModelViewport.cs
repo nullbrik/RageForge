@@ -275,7 +275,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private int _uMvp, _uModel, _uInstanced, _uTex, _uNormalTex, _uHasTex, _uHasNormal, _uCutout, _uBlend, _uLight, _uEye, _gMvp, _uEmissive, _uBumpiness, _uCoverage, _uAlphaRef, _sAlphaRef;
     private float _emissiveAlways, _emissiveNight;
     private int _uVertexAo;
-    private int _uLightColor, _uFill, _uSkyAmbient, _uGroundAmbient, _uFog;
+    private int _uLightColor, _uFill, _uSkyAmbient, _uGroundAmbient, _uFog, _uDirAmbient, _uArtificialUp, _uArtificialDown;
     private int _uLayers, _uMask;
     private readonly int[] _uLayer = new int[4];
     private int _skyProgram, _skyVao, _skyVbo, _sInvVp, _sEye, _sSun, _sSunColor, _sZenith, _sHorizon, _sNight;
@@ -623,6 +623,9 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         uniform vec4 uFill;
         uniform vec4 uSkyAmbient;
         uniform vec4 uGroundAmbient;
+        uniform vec4 uDirAmbient;
+        uniform vec4 uArtificialUp;
+        uniform vec4 uArtificialDown;
         uniform vec4 uFog;
         uniform vec4 uEye;
         out vec4 fragColor;
@@ -678,11 +681,16 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             float shade = dot(n, key) > 0.0 ? shadowAt(vWorld) : 1.0;
             float dKey = max(dot(n, key), 0.0) * shade;
             float dFill = max(dot(n, normalize(uFill.xyz)), 0.0) * uFill.w;
-            vec3 ambient = mix(uGroundAmbient.rgb, uSkyAmbient.rgb, n.y * 0.5 + 0.5);
-            if (uLayers == 0) ambient *= mix(1.0, 0.35 + 0.65 * vTint.a, uVertexAo);
+            float up = n.y * 0.5 + 0.5;
+            vec3 ambient = mix(uGroundAmbient.rgb, uSkyAmbient.rgb, up);
+            if (uVertexAo > 0.5) {
+                float natural = uLayers == 0 ? vTint.a : 1.0;
+                float artificial = uLayers == 0 ? clamp(vUv1.y, 0.0, 1.0) : 0.0;
+                ambient = ambient * natural + uDirAmbient.rgb + mix(uArtificialDown.rgb, uArtificialUp.rgb, up) * artificial;
+            }
             vec3 h = normalize(key + v);
             float spec = pow(max(dot(n, h), 0.0), 48.0) * 0.22 * step(0.0, dKey);
-            float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0) * 0.12;
+            float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0) * 0.12 * (1.0 - uVertexAo);
 
             vec3 color = albedo * (ambient + uLightColor.rgb * dKey + vec3(0.55, 0.65, 0.8) * dFill)
                 + uLightColor.rgb * spec * shade + ambient * rim;
@@ -907,6 +915,9 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _uFill = gl.GetUniformLocationString(_program, "uFill");
             _uSkyAmbient = gl.GetUniformLocationString(_program, "uSkyAmbient");
             _uGroundAmbient = gl.GetUniformLocationString(_program, "uGroundAmbient");
+            _uDirAmbient = gl.GetUniformLocationString(_program, "uDirAmbient");
+            _uArtificialUp = gl.GetUniformLocationString(_program, "uArtificialUp");
+            _uArtificialDown = gl.GetUniformLocationString(_program, "uArtificialDown");
             _uFog = gl.GetUniformLocationString(_program, "uFog");
 
             _skyProgram = Link(gl, header + SkyVertexShader, header + Finish + SkyFragmentShader);
@@ -1826,6 +1837,9 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _emissiveAlways = 0.25f + 1.25f * atmosphere.Night;
             _emissiveNight = 1.5f * atmosphere.Night;
             SetVec(_uGroundAmbient, atmosphere.GroundAmbient * exposure, 0);
+            SetVec(_uDirAmbient, atmosphere.DirectionalAmbient * exposure, 0);
+            SetVec(_uArtificialUp, atmosphere.ArtificialUp * exposure, 0);
+            SetVec(_uArtificialDown, atmosphere.ArtificialDown * exposure, 0);
             SetVec(_uFog, atmosphere.Horizon, FogDensity(atmosphere));
         }
         else

@@ -74,6 +74,8 @@ public static class SceneBatcher
     {
         public byte[]? Alpha => Mesh.VertexAlpha is { } a && a.Length == Vertices ? a : null;
 
+        public byte[]? Artificial => Mesh.ArtificialLight is { } a && a.Length == Vertices ? a : null;
+
         public float Tint(int vertex)
         {
             uint c = Mesh.TintColour(Row, vertex) ?? 0xFFFF_FFFFu;
@@ -285,7 +287,7 @@ public static class SceneBatcher
                 vertices[vo++] = part.Uv is null ? 0f : part.Uv[i].U;
                 vertices[vo++] = part.Uv is null ? 0f : part.Uv[i].V;
                 vertices[vo++] = part.Layer >= 0 ? part.Layer : part.Uv1 is null ? 0f : part.Uv1[i].U;
-                vertices[vo++] = part.Uv1 is null ? 0f : part.Uv1[i].V;
+                vertices[vo++] = part.Uv1 is not null ? part.Uv1[i].V : part.Artificial is { } art ? art[i] / 255f : 0f;
                 vertices[vo++] = part.Tint(i);
                 min = Vector3.Min(min, p);
                 max = Vector3.Max(max, p);

@@ -211,7 +211,10 @@ public sealed class Gta5WorldLoader
             if (texture is null && shader is { IsTerrain: true } && m.Uv is not null)
                 Terrain(mesh, m, shader, drawable, archetype, source, counters);
             else if (shader is not { IsGrass: true } && m.Colors is { } colours && colours.Length == m.Positions.Length * 4)
+            {
                 mesh.VertexTint = Occlusion(colours);
+                mesh.ArtificialLight = Channel(colours, 1);
+            }
             if (mesh.Pass == MaterialPass.Decal && mesh.Texture is null && mesh.Terrain is null) continue;
             mesh.Positions.TrimExcess();
             mesh.Indices.TrimExcess();
@@ -221,6 +224,14 @@ public sealed class Gta5WorldLoader
         if (meshes.Count == 0) return null;
         var (center, radius) = Bounds(meshes);
         return new SceneModel(archetype.Name, drawable.Name, meshes, center, radius);
+    }
+
+    private static byte[] Channel(byte[] colours, int channel)
+    {
+        var values = new byte[colours.Length / 4];
+        for (int i = 0; i < values.Length; i++)
+            values[i] = colours[i * 4 + channel];
+        return values;
     }
 
     private static byte[] Occlusion(byte[] colours)
