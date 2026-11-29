@@ -9,6 +9,8 @@ namespace RageForge.Gta5.Maps;
 
 public readonly record struct Gta5MapCell(int Level, int X, int Y);
 
+public readonly record struct Gta5LodLight(Vector3 Position, uint Rgbi, Gta5LodLightInfo Info);
+
 public sealed class Gta5MapIndex
 {
     public const int MaxLevel = 4;
@@ -34,6 +36,7 @@ public sealed class Gta5MapIndex
         public int Base { get; set; }
         public Gta5MapCell[] Grass { get; } = [.. data.Grass.Select(g => CellOf(0, g.Center))];
         public Gta5DistantLight[] Lights { get; } = [.. data.DistantLights];
+        public Gta5LodLightInfo[] LodLights { get; } = [.. data.LodLights];
         public int GrassInstances { get; } = data.Grass.Sum(g => g.Instances.Length);
     }
 
@@ -57,6 +60,17 @@ public sealed class Gta5MapIndex
             Array.Copy(m.ParentId, 0, _parentIds, m.Base, m.Count);
         _cells = cells;
         DistantLights = [.. maps.SelectMany(m => m.Lights)];
+        var byName = new Dictionary<uint, Map>();
+        foreach (var m in maps)
+            byName.TryAdd(m.Name, m);
+        var lodLights = new List<Gta5LodLight>();
+        foreach (var m in maps)
+        {
+            if (m.LodLights.Length == 0 || !byName.TryGetValue(m.Parent, out var parent)) continue;
+            for (int i = 0; i < m.LodLights.Length && i < parent.Lights.Length; i++)
+                lodLights.Add(new Gta5LodLight(parent.Lights[i].Position, parent.Lights[i].Rgbi, m.LodLights[i]));
+        }
+        LodLights = lodLights;
         UnreadableMaps = unreadable;
         LinkedEntities = linked;
         OrphanEntities = orphans;
@@ -75,6 +89,8 @@ public sealed class Gta5MapIndex
     public int BrokenLinks { get; }
     public IReadOnlyCollection<Gta5MapCell> Cells => _cells.Keys;
     public IReadOnlyList<Gta5DistantLight> DistantLights { get; }
+
+    public IReadOnlyList<Gta5LodLight> LodLights { get; }
     public int GrassBatchCount => _maps.Sum(m => m.Grass.Length);
     public long GrassInstanceCount => _maps.Sum(m => (long)m.GrassInstances);
 

@@ -89,6 +89,7 @@ public partial class MainWindow : Window
             vm.GameWorld.StreamStarted += (target, radius, camera) =>
             {
                 GameWorldViewport.LodTree = vm.GameWorld.LodTree;
+                GameWorldViewport.SetLodLights(vm.GameWorld.LodLights);
                 GameWorldViewport.BeginStreaming(target, radius, camera);
             };
             vm.GameWorld.WaterReady += (triangles, holes) => GameWorldViewport.SetWater(triangles, holes);

@@ -189,6 +189,8 @@ public sealed partial class GameListViewModel : ViewModelBase
 
     public RageForge.Gta5.Maps.Gta5LodTree? LodTree => _streamer?.Tree;
 
+    public IReadOnlyList<RageForge.Gta5.Maps.Gta5LodLight>? LodLights => _streamer?.Index.LodLights;
+
     private void Attach(Gta5MapStreamer streamer)
     {
         if (ReferenceEquals(streamer, _streamer)) return;

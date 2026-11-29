@@ -295,6 +295,30 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private const int GL_TEXTURE_2D_ARRAY = 0x8C1A;
     private const int ArrayUnit = 8;
     private const int LodUnit = 10;
+    private const int LightDataUnit = 11;
+    private const int LightCellUnit = 12;
+    private const int LightIndexUnit = 13;
+    private const int LightCells = 96;
+    private const float LightCellSize = 16f;
+    private const int LightTextureWidth = 1024;
+    private const int MaxLightsPerCell = 48;
+    private const int GL_RGBA32F = 0x8814;
+    private const int GL_RG32F = 0x8230;
+    private const int GL_R32F = 0x822E;
+    private const int GL_RG = 0x8227;
+    private IReadOnlyList<RageForge.Gta5.Maps.Gta5LodLight>? _lodLights;
+    private bool _lodLightsDirty;
+    private (int X, int Z, int Hour)? _lightGridKey;
+    private int _lightDataTex, _lightCellTex, _lightIndexTex;
+    private Vector2 _lightOrigin;
+    private int _uLightData, _uLightCells, _uLightIndex, _uLightGrid, _uLightScale;
+
+    public void SetLodLights(IReadOnlyList<RageForge.Gta5.Maps.Gta5LodLight>? lights)
+    {
+        _lodLights = lights;
+        _lodLightsDirty = true;
+        RequestNextFrameRendering();
+    }
     private const int GL_R8 = 0x8229;
     private const int GL_RED = 0x1903;
     private int _lodTex, _lodRows, _uLodVis, _uLodOn, _sLodVis, _sLodOn;
@@ -665,6 +689,11 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         uniform sampler2D uTex;
         uniform sampler2D uNormalTex;
         uniform sampler2D uSpecTex;
+        uniform highp sampler2D uLightData;
+        uniform highp sampler2D uLightCells;
+        uniform highp sampler2D uLightIndex;
+        uniform vec4 uLightGrid;
+        uniform float uLightScale;
         uniform int uHasSpec;
         uniform float uSpecIntensity;
         uniform sampler2D uMask;
@@ -751,6 +780,54 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             return normalize(mat3(t * inv, b * inv, n) * m);
         }
 
+        vec4 lightTexel(int i) {
+            return texelFetch(uLightData, ivec2(i % 1024, i / 1024), 0);
+        }
+
+        vec3 lodLights(vec3 p, vec3 n, vec3 v, vec3 albedo, float specMask) {
+            if (uLightScale <= 0.0) return vec3(0.0);
+            vec2 g = floor((p.xz - uLightGrid.xy) / uLightGrid.z);
+            if (g.x < 0.0 || g.y < 0.0 || g.x >= uLightGrid.w || g.y >= uLightGrid.w) return vec3(0.0);
+            vec2 cell = texelFetch(uLightCells, ivec2(g), 0).rg;
+            int first = int(cell.x + 0.5);
+            int count = min(int(cell.y + 0.5), 48);
+            vec3 sum = vec3(0.0);
+            vec3 refl = reflect(-v, n);
+            for (int k = 0; k < count; k++) {
+                int e = first + k;
+                int id = int(texelFetch(uLightIndex, ivec2(e % 1024, e / 1024), 0).r + 0.5) * 4;
+                vec4 t0 = lightTexel(id);
+                vec4 t1 = lightTexel(id + 1);
+                vec4 t2 = lightTexel(id + 2);
+                vec4 t3 = lightTexel(id + 3);
+                vec3 srpos = t0.xyz - p;
+                float falloff = t0.w;
+                int type = int(t2.w + 0.5);
+                if (type == 4) {
+                    vec3 ext = t2.xyz * t3.y;
+                    vec3 ab = -2.0 * ext;
+                    vec3 av = srpos - ext;
+                    float h = clamp(dot(av, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+                    srpos = av - ab * h;
+                }
+                float ldist = length(srpos);
+                if (ldist > falloff || ldist <= 0.0) continue;
+                vec3 ldir = srpos / ldist;
+                float d = ldist / falloff;
+                float lamt = clamp((1.0 - d) / (1.0 + d * d * t1.w), 0.0, 1.0);
+                if (type == 2) {
+                    float ang = acos(clamp(-dot(ldir, t2.xyz), -1.0, 1.0));
+                    if (ang > t3.y) continue;
+                    lamt *= clamp(1.0 - (ang - t3.x) / max(t3.y - t3.x, 1e-4), 0.0, 1.0);
+                }
+                float pclit = max(dot(ldir, n), 0.0) * lamt;
+                if (pclit <= 0.0) continue;
+                float specp = max(exp(clamp(dot(refl, ldir), 0.0, 1.0) * 10.0) - 1.0, 0.0);
+                sum += t1.rgb * albedo * pclit + t1.rgb * (0.00006 * specp * specMask * lamt);
+            }
+            return sum * uLightScale;
+        }
+
         void main() {
             vec4 base = uHasTex == 1 ? (uUseArray == 1 ? texture(uTexArray, vec3(vUv, vUv1.x)) : texture(uTex, vUv)) : vec4(0.62, 0.64, 0.68, 1.0);
             if (uLayers > 0) {
@@ -793,8 +870,10 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             }
             vec3 h = normalize(key + v);
             float spec = pow(max(dot(n, h), 0.0), 48.0) * 0.22 * step(0.0, dKey);
+            float specMask = 0.0;
             if (uVertexAo > 0.5) {
                 float sx = uHasSpec == 1 ? texture(uSpecTex, vUv).x : 0.1;
+                specMask = sx * sx * uSpecIntensity;
                 float specb = clamp(dot(reflect(-v, n), key), 0.0, 1.0);
                 spec = 0.00006 * max(exp(specb * 10.0) - 1.0, 0.0) * sx * sx * uSpecIntensity;
             }
@@ -803,6 +882,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             vec3 color = albedo * (ambient + uLightColor.rgb * dKey + vec3(0.55, 0.65, 0.8) * dFill)
                 + uLightColor.rgb * spec * shade + ambient * rim;
             color += albedo * uEmissive;
+            color += lodLights(vWorld, n, v, albedo, specMask);
             color = applyFog(color, uFog, length(uEye.xyz - vWorld));
             fragColor = vec4(finish(color), uBlend == 1 || uCoverage == 1 ? base.a : 1.0);
         }
@@ -1028,6 +1108,11 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _uBumpiness = gl.GetUniformLocationString(_program, "uBumpiness");
             _uCoverage = gl.GetUniformLocationString(_program, "uCoverage");
             _uBillboard = gl.GetUniformLocationString(_program, "uBillboard");
+            _uLightData = gl.GetUniformLocationString(_program, "uLightData");
+            _uLightCells = gl.GetUniformLocationString(_program, "uLightCells");
+            _uLightIndex = gl.GetUniformLocationString(_program, "uLightIndex");
+            _uLightGrid = gl.GetUniformLocationString(_program, "uLightGrid");
+            _uLightScale = gl.GetUniformLocationString(_program, "uLightScale");
             _uLodVis = gl.GetUniformLocationString(_program, "uLodVis");
             _uLodOn = gl.GetUniformLocationString(_program, "uLodOn");
             _uSpecTex = gl.GetUniformLocationString(_program, "uSpecTex");
@@ -1986,6 +2071,12 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             SetVec(_uDirAmbient, atmosphere.DirectionalAmbient * exposure, 0);
             SetVec(_uArtificialUp, atmosphere.ArtificialUp * exposure, 0);
             SetVec(_uArtificialDown, atmosphere.ArtificialDown * exposure, 0);
+            bool lights = UpdateLightGrid(gl, eye, (int)Math.Floor(TimeOfDay) % 24);
+            gl.Uniform1i(_uLightData, LightDataUnit);
+            gl.Uniform1i(_uLightCells, LightCellUnit);
+            gl.Uniform1i(_uLightIndex, LightIndexUnit);
+            _uniform4f?.Invoke(_uLightGrid, _lightOrigin.X, _lightOrigin.Y, LightCellSize, LightCells);
+            gl.Uniform1f(_uLightScale, lights ? atmosphere.HdrScale * exposure : 0f);
             SetVec(_uFog, atmosphere.Horizon, FogDensity(atmosphere));
         }
         else
@@ -2458,6 +2549,99 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                 gl.Disable(GL_BLEND);
             }
         }
+    }
+
+    private unsafe bool UpdateLightGrid(GlInterface gl, Vector3 eye, int hour)
+    {
+        if (_lodLights is not { Count: > 0 } all) return false;
+        int cx = (int)MathF.Floor(eye.X / (LightCellSize * 8)), cz = (int)MathF.Floor(eye.Z / (LightCellSize * 8));
+        var key = (cx, cz, hour);
+        if (!_lodLightsDirty && _lightGridKey == key && _lightDataTex != 0) { BindLightTextures(gl); return true; }
+        _lodLightsDirty = false;
+        _lightGridKey = key;
+        float half = LightCells * LightCellSize * 0.5f;
+        _lightOrigin = new Vector2(MathF.Floor((eye.X - half) / LightCellSize) * LightCellSize, MathF.Floor((eye.Z - half) / LightCellSize) * LightCellSize);
+        var data = new List<float>();
+        var cells = new List<int>[LightCells * LightCells];
+        int count = 0;
+        foreach (var l in all)
+        {
+            if (!l.Info.IsOnAt(hour) || l.Info.Falloff <= 0f) continue;
+            var p = ToYUp(l.Position);
+            float falloff = l.Info.Falloff;
+            int type = l.Info.Type;
+            var dir = ToYUp(l.Info.Direction);
+            float inner = l.Info.ConeInnerAngle * 0.012319971f, outer = l.Info.ConeOuterAngleOrCapExt * 0.012319971f;
+            if (type == 4) outer = l.Info.ConeOuterAngleOrCapExt * 0.25f;
+            float reach = falloff + (type == 4 ? outer : 0f);
+            int x0 = (int)MathF.Floor((p.X - reach - _lightOrigin.X) / LightCellSize), x1 = (int)MathF.Floor((p.X + reach - _lightOrigin.X) / LightCellSize);
+            int z0 = (int)MathF.Floor((p.Z - reach - _lightOrigin.Y) / LightCellSize), z1 = (int)MathF.Floor((p.Z + reach - _lightOrigin.Y) / LightCellSize);
+            if (x1 < 0 || z1 < 0 || x0 >= LightCells || z0 >= LightCells) continue;
+            uint v = l.Rgbi;
+            float intensity = (v >> 24) / 255f * 96f;
+            var colour = new Vector3((v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF) / 255f * intensity;
+            data.AddRange([p.X, p.Y, p.Z, falloff, colour.X, colour.Y, colour.Z, l.Info.FalloffExponent, dir.X, dir.Y, dir.Z, type, inner, outer, 0f, 0f]);
+            for (int x = Math.Max(x0, 0); x <= Math.Min(x1, LightCells - 1); x++)
+                for (int z = Math.Max(z0, 0); z <= Math.Min(z1, LightCells - 1); z++)
+                    (cells[z * LightCells + x] ??= []).Add(count);
+            count++;
+        }
+        var table = new float[LightCells * LightCells * 2];
+        var indices = new List<float>();
+        for (int c = 0; c < cells.Length; c++)
+        {
+            table[c * 2] = indices.Count;
+            if (cells[c] is not { } list) continue;
+            int n = Math.Min(list.Count, MaxLightsPerCell);
+            table[c * 2 + 1] = n;
+            for (int i = 0; i < n; i++)
+                indices.Add(list[i]);
+        }
+        if (_lightDataTex == 0)
+        {
+            _lightDataTex = gl.GenTexture();
+            _lightCellTex = gl.GenTexture();
+            _lightIndexTex = gl.GenTexture();
+        }
+        Upload(_lightDataTex, LightDataUnit, GL_RGBA32F, GL_RGBA, 4, data);
+        Upload(_lightIndexTex, LightIndexUnit, GL_R32F, GL_RED, 1, indices);
+        gl.ActiveTexture(GL_TEXTURE0 + LightCellUnit);
+        gl.BindTexture(GL_TEXTURE_2D, _lightCellTex);
+        Nearest();
+        fixed (float* pt = table)
+            gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RG32F, LightCells, LightCells, 0, GL_RG, GL_FLOAT, (IntPtr)pt);
+        gl.ActiveTexture(GL_TEXTURE0);
+        return count > 0;
+
+        void Nearest()
+        {
+            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        }
+
+        void Upload(int texture, int unit, int internalFormat, int format, int channels, List<float> values)
+        {
+            int texels = Math.Max(1, values.Count / channels);
+            int rows = (texels + LightTextureWidth - 1) / LightTextureWidth;
+            var padded = new float[rows * LightTextureWidth * channels];
+            values.CopyTo(padded);
+            gl.ActiveTexture(GL_TEXTURE0 + unit);
+            gl.BindTexture(GL_TEXTURE_2D, texture);
+            Nearest();
+            fixed (float* pt = padded)
+                gl.TexImage2D(GL_TEXTURE_2D, 0, internalFormat, LightTextureWidth, rows, 0, format, GL_FLOAT, (IntPtr)pt);
+        }
+    }
+
+    private void BindLightTextures(GlInterface gl)
+    {
+        gl.ActiveTexture(GL_TEXTURE0 + LightDataUnit);
+        gl.BindTexture(GL_TEXTURE_2D, _lightDataTex);
+        gl.ActiveTexture(GL_TEXTURE0 + LightCellUnit);
+        gl.BindTexture(GL_TEXTURE_2D, _lightCellTex);
+        gl.ActiveTexture(GL_TEXTURE0 + LightIndexUnit);
+        gl.BindTexture(GL_TEXTURE_2D, _lightIndexTex);
+        gl.ActiveTexture(GL_TEXTURE0);
     }
 
     private unsafe bool UpdateLodVisibility(GlInterface gl)

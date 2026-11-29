@@ -13,7 +13,8 @@ public static class Gta5Atmosphere
     private const float SkyScale = 0.17f;
     private const float FogReference = 5f;
     private const float AdaptedKey = 1.1f;
-    private const float MaxAdaptation = 3f;
+    private const float MaxAdaptation = 20f;
+    private const float MaxSkyAdaptation = 3f;
 
     private static readonly (string R, string G, string B) ZenithCol = Names("sky_zenith_col");
     private static readonly (string R, string G, string B) EastCol = Names("sky_azimuth_east_col");
@@ -50,7 +51,7 @@ public static class Gta5Atmosphere
         dirAmb *= exposure;
         artUp *= exposure;
         artDown *= exposure;
-        float boost = Math.Clamp(exposure * NoonKey / AdaptedKey, 1f, MaxAdaptation);
+        float boost = Math.Clamp(exposure * NoonKey / AdaptedKey, 1f, MaxSkyAdaptation);
         zenith *= MathF.Sqrt(boost);
         horizon *= MathF.Sqrt(boost);
         float fog = cycle.Has("fog_density") ? Math.Clamp(cycle.Value("fog_density", hours) / FogReference, 0.3f, 8f) : 1f;
@@ -65,6 +66,7 @@ public static class Gta5Atmosphere
             DirectionalAmbient = dirAmb,
             ArtificialUp = artUp,
             ArtificialDown = artDown,
+            HdrScale = exposure,
         };
     }
 

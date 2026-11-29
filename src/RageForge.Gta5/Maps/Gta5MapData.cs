@@ -67,6 +67,14 @@ public readonly record struct Gta5GrassInstance(ushort X, ushort Y, ushort Z, by
 
 public readonly record struct Gta5DistantLight(Vector3 Position, uint Rgbi);
 
+public readonly record struct Gta5LodLightInfo(Vector3 Direction, float Falloff, float FalloffExponent, uint TimeAndStateFlags, uint Hash,
+    byte ConeInnerAngle, byte ConeOuterAngleOrCapExt, byte CoronaIntensity)
+{
+    public int Type => (int)((TimeAndStateFlags >> 26) & 7);
+
+    public bool IsOnAt(int hour) => (TimeAndStateFlags & 0xFFFFFF) == 0 || (TimeAndStateFlags & (1u << (hour % 24))) != 0;
+}
+
 public sealed record Gta5GrassBatch(uint Archetype, Vector3 Min, Vector3 Max, Vector3 ScaleRange, float LodDistance, float OrientToTerrain, Gta5GrassInstance[] Instances)
 {
     public Vector3 Center => (Min + Max) * 0.5f;
@@ -117,6 +125,7 @@ public sealed record Gta5MapData
     public required IReadOnlyList<Gta5MapEntity> Entities { get; init; }
     public IReadOnlyList<Gta5GrassBatch> Grass { get; init; } = [];
     public IReadOnlyList<Gta5DistantLight> DistantLights { get; init; } = [];
+    public IReadOnlyList<Gta5LodLightInfo> LodLights { get; init; } = [];
 
     public static Gta5MapData Read(Rsc7Resource r)
     {
@@ -155,6 +164,7 @@ public sealed record Gta5MapData
             Entities = entities,
             Grass = meta.Blocks[root.Block].Data.Length - root.Offset >= RootSize ? ReadGrass(meta, meta.Span(root, RootSize)) : [],
             DistantLights = meta.Blocks[root.Block].Data.Length - root.Offset >= RootSize ? ReadDistantLights(meta, meta.Span(root, RootSize)) : [],
+            LodLights = meta.Blocks[root.Block].Data.Length - root.Offset >= RootSize ? ReadLodLights(meta, meta.Span(root, RootSize)) : [],
         };
     }
 
@@ -176,6 +186,24 @@ public sealed record Gta5MapData
             batches.Add(new Gta5GrassBatch(U32(b, 0x30), Vec3(b, 0x00), Vec3(b, 0x10), Vec3(b, 0x20), U32(b, 0x34), F32(b, 0x40), instances));
         }
         return batches;
+    }
+
+    private static List<Gta5LodLightInfo> ReadLodLights(Gta5Meta meta, ReadOnlySpan<byte> root)
+    {
+        var directions = meta.Items(root[0x108..], 12);
+        var falloff = meta.Items(root[0x118..], 4);
+        var exponent = meta.Items(root[0x128..], 4);
+        var flags = meta.Items(root[0x138..], 4);
+        var hashes = meta.Items(root[0x148..], 4);
+        var inner = meta.Items(root[0x158..], 1);
+        var outer = meta.Items(root[0x168..], 1);
+        var corona = meta.Items(root[0x178..], 1);
+        int n = new[] { directions.Count, falloff.Count, exponent.Count, flags.Count, hashes.Count, inner.Count, outer.Count, corona.Count }.Min();
+        var lights = new List<Gta5LodLightInfo>(n);
+        for (int i = 0; i < n; i++)
+            lights.Add(new Gta5LodLightInfo(Vec3(meta.Span(directions[i], 12), 0), F32(meta.Span(falloff[i], 4), 0), F32(meta.Span(exponent[i], 4), 0),
+                U32(meta.Span(flags[i], 4), 0), U32(meta.Span(hashes[i], 4), 0), meta.Span(inner[i], 1)[0], meta.Span(outer[i], 1)[0], meta.Span(corona[i], 1)[0]));
+        return lights;
     }
 
     private static List<Gta5DistantLight> ReadDistantLights(Gta5Meta meta, ReadOnlySpan<byte> root)

@@ -128,7 +128,10 @@ public partial class App : Application
                 vm.OpenByName(open);
             int t = Array.IndexOf(args, "--time");
             if (t >= 0 && t + 1 < args.Length && double.TryParse(args[t + 1], System.Globalization.CultureInfo.InvariantCulture, out var hours))
+            {
                 vm.World.TimeOfDay = Math.Clamp(hours, 0, 23.99);
+                vm.GameWorld.TimeOfDay = Math.Clamp(hours, 0, 23.99);
+            }
             int w = Array.IndexOf(args, "--world");
             if (w >= 0 && w + 1 < args.Length)
                 vm.OpenWorldByName(args[w + 1]);
