@@ -40,6 +40,9 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     public static readonly StyledProperty<double> ExposureProperty =
         AvaloniaProperty.Register<ModelViewport, double>(nameof(Exposure), 1.0);
 
+    public static readonly StyledProperty<bool> AutoExposureProperty =
+        AvaloniaProperty.Register<ModelViewport, bool>(nameof(AutoExposure));
+
     public static readonly StyledProperty<double> AlphaReferenceProperty =
         AvaloniaProperty.Register<ModelViewport, double>(nameof(AlphaReference), 0.5);
 
@@ -159,6 +162,12 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate void CullFaceFn(int mode);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void Uniform1fvFn(int location, int count, IntPtr values);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void Uniform2iFn(int location, int x, int y);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate void CompressedTexImage2DFn(int target, int level, int internalFormat, int width, int height, int border, int imageSize, IntPtr data);
@@ -300,6 +309,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private const int ArrayUnit = 8;
     private const int LodUnit = 10;
     private const int GL_RGBA16F = 0x881A;
+    private const int GL_R32F = 0x822E;
+    private const int GL_CLAMP_TO_EDGE = 0x812F;
     private const int GL_HALF_FLOAT = 0x140B;
     private const int GL_COLOR_ATTACHMENT1 = 0x8CE1;
     private const int GL_COLOR_ATTACHMENT2 = 0x8CE2;
@@ -317,6 +328,15 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private readonly int[] _resolveTex = new int[GBufferCount];
     private int _deferredProgram, _dVp, _dInvVp, _dEye, _dScale, _dShape;
     private int _toneProgram;
+    private int _lumSampleProgram, _lumReduceProgram, _lumAdaptProgram, _bloomBrightProgram, _bloomBlurProgram, _finalProgram;
+    private int _aBlend, _bStep, _uGammaSpace, _dGammaSpace;
+    private Uniform2iFn? _uniform2i;
+    private static readonly int[] LumSizes = [81, 27, 9, 3, 1];
+    private readonly int[] _lumFbo = new int[5], _lumTex = new int[5], _adaptFbo = new int[2], _adaptTex = new int[2], _bloomFbo = new int[2], _bloomTex = new int[2];
+    private int _adaptCurrent, _bloomW, _bloomH;
+    private bool _adaptValid;
+    private double _adaptUntil;
+    private const float LumBlendSpeed = 2f;
     private int _sphereVao, _sphereCount, _coneVao, _coneCount;
     private readonly int[] _volumeInstanceVbo = new int[2];
     private readonly int[] _lightInstances = new int[2];
@@ -476,6 +496,12 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         set => SetValue(ExposureProperty, value);
     }
 
+    public bool AutoExposure
+    {
+        get => GetValue(AutoExposureProperty);
+        set => SetValue(AutoExposureProperty, value);
+    }
+
     public double AlphaReference
     {
         get => GetValue(AlphaReferenceProperty);
@@ -523,6 +549,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         }
         else if (change.Property == TimeOfDayProperty || change.Property == ShowWaterProperty || change.Property == ExposureProperty || change.Property == ShadowsProperty)
         {
+            _adaptUntil = _clock.Elapsed.TotalSeconds + 3;
             RequestNextFrameRendering();
         }
         else if (change.Property == MeshesProperty)
@@ -720,6 +747,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         uniform sampler2D uNormalTex;
         uniform sampler2D uSpecTex;
         uniform int uHasSpec;
+        uniform int uGammaSpace;
         uniform float uSpecIntensity;
         uniform sampler2D uMask;
         uniform sampler2D uLayer0;
@@ -836,7 +864,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                 if (base.a <= 0.0) discard;
                 base.a *= vAlpha;
             }
-            vec3 albedo = pow(base.rgb, vec3(2.2));
+            vec3 albedo = uGammaSpace == 1 ? base.rgb : pow(base.rgb, vec3(2.2));
 
             vec3 v = normalize(uEye.xyz - vWorld);
             vec3 n = normalize(vNormal);
@@ -928,6 +956,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         uniform mat4 uInvVp;
         uniform vec3 uEye;
         uniform float uScale;
+        uniform int uGammaSpace;
         out vec4 fragColor;
         void main() {
             ivec2 px = ivec2(gl_FragCoord.xy);
@@ -937,7 +966,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             vec4 wp = uInvVp * vec4(ndc, depth, 1.0);
             vec3 p = wp.xyz / wp.w;
             vec3 norm = normalize(texelFetch(uNormal, px, 0).xyz * 2.0 - 1.0);
-            vec3 diffuse = pow(texelFetch(uAlbedo, px, 0).rgb, vec3(2.2));
+            vec3 diffuse = texelFetch(uAlbedo, px, 0).rgb;
+            if (uGammaSpace == 0) diffuse = pow(diffuse, vec3(2.2));
             float specular = texelFetch(uSpecular, px, 0).r;
             vec3 srpos = vPosFalloff.xyz - p;
             float falloff = vPosFalloff.w;
@@ -975,6 +1005,91 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         out vec4 fragColor;
         void main() {
             fragColor = vec4(tonemap(texelFetch(uHdrScene, ivec2(gl_FragCoord.xy), 0).rgb), 1.0);
+        }
+        """;
+
+    private const string LumSampleShader = """
+        uniform highp sampler2D uSrc;
+        out vec4 fragColor;
+        void main() {
+            vec2 size = vec2(textureSize(uSrc, 0));
+            vec2 at = floor(gl_FragCoord.xy) / 81.0 * size;
+            vec3 c = texelFetch(uSrc, ivec2(at), 0).rgb;
+            fragColor = vec4(dot(c, vec3(0.299, 0.587, 0.114)), 0.0, 0.0, 1.0);
+        }
+        """;
+
+    private const string LumReduceShader = """
+        uniform highp sampler2D uSrc;
+        out vec4 fragColor;
+        void main() {
+            ivec2 at = ivec2(gl_FragCoord.xy) * 3;
+            float sum = 0.0;
+            for (int x = 0; x < 3; x++)
+                for (int y = 0; y < 3; y++)
+                    sum += texelFetch(uSrc, at + ivec2(x, y), 0).r;
+            fragColor = vec4(sum / 9.0, 0.0, 0.0, 1.0);
+        }
+        """;
+
+    private const string LumAdaptShader = """
+        uniform highp sampler2D uSrc;
+        uniform highp sampler2D uPrevious;
+        uniform float uBlend;
+        out vec4 fragColor;
+        void main() {
+            float t = max(texelFetch(uSrc, ivec2(0), 0).r, 0.0);
+            float c = max(texelFetch(uPrevious, ivec2(0), 0).r, 0.0);
+            fragColor = vec4(c + (t - c) * uBlend, 0.0, 0.0, 1.0);
+        }
+        """;
+
+    private const string BloomBrightShader = """
+        uniform highp sampler2D uSrc;
+        uniform highp sampler2D uLum;
+        out vec4 fragColor;
+        void main() {
+            ivec2 size = textureSize(uSrc, 0);
+            ivec2 at = clamp(ivec2(gl_FragCoord.xy) * 8 + ivec2(4, 3), ivec2(0), size - 1);
+            vec3 c = texelFetch(uSrc, at, 0).rgb;
+            float lum = max(texelFetch(uLum, ivec2(0), 0).r, 0.75);
+            c = max(vec3(0.0), c - 50.0);
+            c *= 0.72 / (lum + 0.001);
+            c *= (1.0 + c / 1.5);
+            c /= (1.0 + c);
+            fragColor = vec4(c, 1.0);
+        }
+        """;
+
+    private const string BloomBlurShader = """
+        uniform highp sampler2D uSrc;
+        uniform ivec2 uStep;
+        uniform float uWeights[15];
+        out vec4 fragColor;
+        void main() {
+            ivec2 size = textureSize(uSrc, 0);
+            ivec2 at = ivec2(gl_FragCoord.xy);
+            vec3 sum = vec3(0.0);
+            for (int i = 0; i < 15; i++)
+                sum += texelFetch(uSrc, clamp(at + uStep * (i - 7), ivec2(0), size - 1), 0).rgb * uWeights[i];
+            fragColor = vec4(sum, 1.0);
+        }
+        """;
+
+    private const string FinalPassShader = """
+        uniform highp sampler2D uSrc;
+        uniform highp sampler2D uLum;
+        uniform highp sampler2D uBloom;
+        out vec4 fragColor;
+        void main() {
+            vec3 c = texelFetch(uSrc, ivec2(gl_FragCoord.xy), 0).rgb;
+            float lum = min(max(texelFetch(uLum, ivec2(0), 0).r, 0.2), 10.0);
+            vec3 bloom = texture(uBloom, gl_FragCoord.xy / vec2(textureSize(uSrc, 0))).rgb;
+            c *= 0.72 / (lum + 0.001);
+            c *= (1.0 + c / 1.5);
+            c /= (1.0 + c);
+            c += 0.6 * bloom;
+            fragColor = vec4(c, 1.0);
         }
         """;
 
@@ -1229,6 +1344,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _uArtificialUp = gl.GetUniformLocationString(_program, "uArtificialUp");
             _uArtificialDown = gl.GetUniformLocationString(_program, "uArtificialDown");
             _uFog = gl.GetUniformLocationString(_program, "uFog");
+            _uGammaSpace = gl.GetUniformLocationString(_program, "uGammaSpace");
 
             _skyProgram = Link(gl, header + SkyVertexShader, header + Finish + SkyFragmentShader);
             _sInvVp = gl.GetUniformLocationString(_skyProgram, "uInvVp");
@@ -1304,6 +1420,23 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                 _toneProgram = Link(gl, header + SkyVertexShader, header + Finish + ToneFragmentShader);
                 gl.UseProgram(_toneProgram);
                 gl.Uniform1i(gl.GetUniformLocationString(_toneProgram, "uHdrScene"), GBufferUnit);
+                _uniform2i = Proc<Uniform2iFn>(gl, "glUniform2i");
+                _dGammaSpace = gl.GetUniformLocationString(_deferredProgram, "uGammaSpace");
+                _lumSampleProgram = PostProgram(gl, header, LumSampleShader);
+                _lumReduceProgram = PostProgram(gl, header, LumReduceShader);
+                _lumAdaptProgram = PostProgram(gl, header, LumAdaptShader);
+                _aBlend = gl.GetUniformLocationString(_lumAdaptProgram, "uBlend");
+                _bloomBrightProgram = PostProgram(gl, header, BloomBrightShader);
+                _bloomBlurProgram = PostProgram(gl, header, BloomBlurShader);
+                _bStep = gl.GetUniformLocationString(_bloomBlurProgram, "uStep");
+                var weights = BloomWeights(3f, 1.25f);
+                if (Proc<Uniform1fvFn>(gl, "glUniform1fv") is { } uniform1fv)
+                    unsafe
+                    {
+                        fixed (float* w = weights)
+                            uniform1fv(gl.GetUniformLocationString(_bloomBlurProgram, "uWeights"), weights.Length, (IntPtr)w);
+                    }
+                _finalProgram = PostProgram(gl, header, FinalPassShader);
                 (_sphereVao, _sphereCount) = BuildVolume(gl, 0, LightSphere(3));
                 (_coneVao, _coneCount) = BuildVolume(gl, 1, LightCone(24));
                 gl.UseProgram(0);
@@ -2177,6 +2310,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         gl.Uniform1i(_uMask, 2);
         gl.Uniform1i(_uShadowMap, ShadowUnit);
         gl.Uniform1i(_uClipZeroToOne, reversed ? 1 : 0);
+        bool cameraSpace = AutoExposure && ms && _hdr;
+        gl.Uniform1i(_uGammaSpace, cameraSpace ? 1 : 0);
         gl.Uniform1i(_uTexArray, ArrayUnit);
         gl.Uniform1i(_uUseArray, 0);
         for (int k = 0; k < _uLayer.Length; k++)
@@ -2213,7 +2348,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             SetVec(_uDirAmbient, atmosphere.DirectionalAmbient * exposure, 0);
             SetVec(_uArtificialUp, atmosphere.ArtificialUp * exposure, 0);
             SetVec(_uArtificialDown, atmosphere.ArtificialDown * exposure, 0);
-            lightScale = atmosphere.HdrScale * exposure;
+            lightScale = cameraSpace ? 1f : atmosphere.HdrScale * exposure;
             SetVec(_uFog, atmosphere.Horizon, FogDensity(atmosphere));
         }
         else
@@ -2254,7 +2389,14 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         gl.ActiveTexture(GL_TEXTURE0);
 
         if (_gbuffer && EnsureResolve(gl, w, h))
-            ComposeDeferred(gl, fb, w, h, vp, eye, lightScale);
+        {
+            ComposeDeferred(gl, fb, w, h, vp, eye, lightScale, cameraSpace, dt);
+            if (cameraSpace)
+            {
+                if (moving || morePending || _detailDirty) _adaptUntil = now + 3;
+                if (now < _adaptUntil) RequestNextFrameRendering();
+            }
+        }
         else if (ms)
         {
             gl.BindFramebuffer(GL_READ_FRAMEBUFFER, _msFbo);
@@ -2876,7 +3018,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         _resolveFbo = _lightFbo = _resolveDepth = _resolveW = _resolveH = 0;
     }
 
-    private unsafe void ComposeDeferred(GlInterface gl, int fb, int w, int h, Matrix4x4 vp, Vector3 eye, float lightScale)
+    private unsafe void ComposeDeferred(GlInterface gl, int fb, int w, int h, Matrix4x4 vp, Vector3 eye, float lightScale, bool autoExposure, float dt)
     {
         int* targets = stackalloc int[GBufferCount];
         gl.BindFramebuffer(GL_READ_FRAMEBUFFER, _msFbo);
@@ -2909,6 +3051,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             gl.UniformMatrix4fv(_dInvVp, 1, false, &inverse);
             _uniform3f?.Invoke(_dEye, eye.X, eye.Y, eye.Z);
             gl.Uniform1f(_dScale, lightScale);
+            gl.Uniform1i(_dGammaSpace, autoExposure ? 1 : 0);
             int[] inputs = [_resolveDepth, _resolveTex[1], _resolveTex[2], _resolveTex[3]];
             for (int i = 0; i < inputs.Length; i++)
             {
@@ -2928,16 +3071,154 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             gl.Disable(GL_BLEND);
         }
 
-        gl.BindFramebuffer(GL_FRAMEBUFFER, fb);
-        gl.Viewport(0, 0, w, h);
-        gl.UseProgram(_toneProgram);
-        gl.ActiveTexture(GL_TEXTURE0 + GBufferUnit);
-        gl.BindTexture(GL_TEXTURE_2D, _resolveTex[0]);
         gl.BindVertexArray(_skyVao);
-        gl.DrawArrays(GL_TRIANGLES, 0, (IntPtr)3);
+        if (autoExposure && EnsurePost(gl, w, h))
+            PostProcess(gl, fb, w, h, dt);
+        else
+        {
+            gl.BindFramebuffer(GL_FRAMEBUFFER, fb);
+            gl.Viewport(0, 0, w, h);
+            gl.UseProgram(_toneProgram);
+            Input(gl, 0, _resolveTex[0]);
+            gl.DrawArrays(GL_TRIANGLES, 0, (IntPtr)3);
+        }
         gl.BindVertexArray(0);
         gl.ActiveTexture(GL_TEXTURE0);
         gl.Enable(GL_DEPTH_TEST);
+    }
+
+    private static int PostProgram(GlInterface gl, string header, string fragment)
+    {
+        int program = Link(gl, header + SkyVertexShader, header + fragment);
+        gl.UseProgram(program);
+        gl.Uniform1i(gl.GetUniformLocationString(program, "uSrc"), GBufferUnit);
+        gl.Uniform1i(gl.GetUniformLocationString(program, "uLum"), GBufferUnit + 1);
+        gl.Uniform1i(gl.GetUniformLocationString(program, "uPrevious"), GBufferUnit + 1);
+        gl.Uniform1i(gl.GetUniformLocationString(program, "uBloom"), GBufferUnit + 2);
+        return program;
+    }
+
+    private static float[] BloomWeights(float deviation, float multiplier)
+    {
+        static float Gaussian(float x, float rho) => 1f / MathF.Sqrt(2f * 3.14159265f * rho * rho) * MathF.Exp(-(x * x) / (2f * rho * rho));
+        var weights = new float[15];
+        weights[7] = Gaussian(0f, deviation);
+        for (int i = 1; i < 8; i++)
+            weights[7 - i] = weights[7 + i] = multiplier * Gaussian(i, deviation);
+        return weights;
+    }
+
+    private static void Input(GlInterface gl, int slot, int texture)
+    {
+        gl.ActiveTexture(GL_TEXTURE0 + GBufferUnit + slot);
+        gl.BindTexture(GL_TEXTURE_2D, texture);
+    }
+
+    private static (int Fbo, int Texture) PostTarget(GlInterface gl, int w, int h, int internalFormat, int format, int type, bool linear)
+    {
+        int texture = gl.GenTexture();
+        gl.BindTexture(GL_TEXTURE_2D, texture);
+        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, linear ? GL_LINEAR : GL_NEAREST);
+        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, linear ? GL_LINEAR : GL_NEAREST);
+        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        gl.TexImage2D(GL_TEXTURE_2D, 0, internalFormat, w, h, 0, format, type, IntPtr.Zero);
+        int fbo = gl.GenFramebuffer();
+        gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
+        gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+        return (fbo, texture);
+    }
+
+    private bool EnsurePost(GlInterface gl, int w, int h)
+    {
+        int bw = Math.Max(1, w / 8), bh = Math.Max(1, h / 8);
+        if (_lumFbo[0] != 0 && bw == _bloomW && bh == _bloomH) return true;
+        bool fresh = _lumFbo[0] == 0;
+        if (fresh)
+        {
+            for (int i = 0; i < LumSizes.Length; i++)
+                (_lumFbo[i], _lumTex[i]) = PostTarget(gl, LumSizes[i], LumSizes[i], GL_R32F, GL_RED, GL_FLOAT, false);
+            for (int i = 0; i < 2; i++)
+                (_adaptFbo[i], _adaptTex[i]) = PostTarget(gl, 1, 1, GL_R32F, GL_RED, GL_FLOAT, false);
+            _adaptValid = false;
+        }
+        for (int i = 0; i < 2; i++)
+        {
+            if (_bloomFbo[i] != 0) gl.DeleteFramebuffer(_bloomFbo[i]);
+            if (_bloomTex[i] != 0) gl.DeleteTexture(_bloomTex[i]);
+            (_bloomFbo[i], _bloomTex[i]) = PostTarget(gl, bw, bh, GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT, true);
+        }
+        bool complete = gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        gl.BindTexture(GL_TEXTURE_2D, 0);
+        _bloomW = bw;
+        _bloomH = bh;
+        if (!complete) FreePost(gl);
+        return complete;
+    }
+
+    private void FreePost(GlInterface gl)
+    {
+        foreach (var fbo in _lumFbo.Concat(_adaptFbo).Concat(_bloomFbo))
+            if (fbo != 0) gl.DeleteFramebuffer(fbo);
+        foreach (var texture in _lumTex.Concat(_adaptTex).Concat(_bloomTex))
+            if (texture != 0) gl.DeleteTexture(texture);
+        Array.Clear(_lumFbo);
+        Array.Clear(_lumTex);
+        Array.Clear(_adaptFbo);
+        Array.Clear(_adaptTex);
+        Array.Clear(_bloomFbo);
+        Array.Clear(_bloomTex);
+        _bloomW = _bloomH = 0;
+        _adaptValid = false;
+    }
+
+    private void PostProcess(GlInterface gl, int fb, int w, int h, float dt)
+    {
+        void Pass(int fbo, int width, int height, int program)
+        {
+            gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
+            gl.Viewport(0, 0, width, height);
+            gl.UseProgram(program);
+        }
+
+        Pass(_lumFbo[0], LumSizes[0], LumSizes[0], _lumSampleProgram);
+        Input(gl, 0, _resolveTex[0]);
+        gl.DrawArrays(GL_TRIANGLES, 0, (IntPtr)3);
+        for (int i = 1; i < LumSizes.Length; i++)
+        {
+            Pass(_lumFbo[i], LumSizes[i], LumSizes[i], _lumReduceProgram);
+            Input(gl, 0, _lumTex[i - 1]);
+            gl.DrawArrays(GL_TRIANGLES, 0, (IntPtr)3);
+        }
+
+        int next = 1 - _adaptCurrent;
+        Pass(_adaptFbo[next], 1, 1, _lumAdaptProgram);
+        Input(gl, 0, _lumTex[^1]);
+        Input(gl, 1, _adaptTex[_adaptCurrent]);
+        gl.Uniform1f(_aBlend, _adaptValid ? MathF.Min(dt * LumBlendSpeed, 1f) : 1f);
+        gl.DrawArrays(GL_TRIANGLES, 0, (IntPtr)3);
+        _adaptCurrent = next;
+        _adaptValid = true;
+        int lum = _adaptTex[_adaptCurrent];
+
+        Pass(_bloomFbo[0], _bloomW, _bloomH, _bloomBrightProgram);
+        Input(gl, 0, _resolveTex[0]);
+        Input(gl, 1, lum);
+        gl.DrawArrays(GL_TRIANGLES, 0, (IntPtr)3);
+        Pass(_bloomFbo[1], _bloomW, _bloomH, _bloomBlurProgram);
+        Input(gl, 0, _bloomTex[0]);
+        _uniform2i?.Invoke(_bStep, 1, 0);
+        gl.DrawArrays(GL_TRIANGLES, 0, (IntPtr)3);
+        Pass(_bloomFbo[0], _bloomW, _bloomH, _bloomBlurProgram);
+        Input(gl, 0, _bloomTex[1]);
+        _uniform2i?.Invoke(_bStep, 0, 1);
+        gl.DrawArrays(GL_TRIANGLES, 0, (IntPtr)3);
+
+        Pass(fb, w, h, _finalProgram);
+        Input(gl, 0, _resolveTex[0]);
+        Input(gl, 1, lum);
+        Input(gl, 2, _bloomTex[0]);
+        gl.DrawArrays(GL_TRIANGLES, 0, (IntPtr)3);
     }
 
     private unsafe bool UpdateLodVisibility(GlInterface gl)
@@ -3155,6 +3436,10 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         while (_pending.TryDequeue(out _)) { }
         FreeMultisample(gl);
         FreeResolve(gl);
+        FreePost(gl);
+        foreach (var program in new[] { _lumSampleProgram, _lumReduceProgram, _lumAdaptProgram, _bloomBrightProgram, _bloomBlurProgram, _finalProgram })
+            if (program != 0) gl.DeleteProgram(program);
+        _lumSampleProgram = _lumReduceProgram = _lumAdaptProgram = _bloomBrightProgram = _bloomBlurProgram = _finalProgram = 0;
         foreach (var vao in new[] { _sphereVao, _coneVao })
             if (vao != 0) gl.DeleteVertexArray(vao);
         foreach (var buffer in _volumeVbo.Concat(_volumeIbo).Concat(_volumeInstanceVbo))
