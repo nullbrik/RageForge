@@ -20,7 +20,6 @@ public sealed class Gta5MapStreamer
     private const int MaxInflight = 3;
     private const int MaxUploadBacklog = 2;
     private const double RetireGrace = 4;
-    private const int MaxGrassPerChunk = 150_000;
     private const uint FullResolution = uint.MaxValue;
 
     private readonly Gta5World _world;
@@ -283,24 +282,6 @@ public sealed class Gta5MapStreamer
         }
     }
 
-    private static List<Gta5GrassBatch> Thin(List<Gta5GrassBatch> batches)
-    {
-        long total = batches.Sum(b => (long)b.Instances.Length);
-        if (total <= MaxGrassPerChunk) return batches;
-        uint keep = (uint)(uint.MaxValue * ((double)MaxGrassPerChunk / total));
-        return batches.ConvertAll(b => b with { Instances = [.. b.Instances.Where(i => Spread(i) <= keep)] });
-    }
-
-    private static uint Spread(Gta5GrassInstance i)
-    {
-        uint h = (uint)i.X * 73856093u ^ (uint)i.Y * 19349663u ^ (uint)i.Z * 83492791u;
-        h ^= h >> 16;
-        h *= 0x7feb352du;
-        h ^= h >> 15;
-        h *= 0x846ca68bu;
-        return h ^ (h >> 16);
-    }
-
     private (Scene? Scene, long Bytes, bool Timed, List<Gta5LodNode> Nodes) Build(Gta5Chunk chunk, int hour, CancellationToken ct)
     {
         var placements = Index.Placements(chunk.Map);
@@ -310,7 +291,7 @@ public sealed class Gta5MapStreamer
         var lodIds = new Dictionary<Gta5MapEntity, int>(placements.Count, ReferenceEqualityComparer.Instance);
         foreach (var (entity, id) in placements)
             lodIds[entity] = id;
-        var grass = Thin([.. Index.Grass(chunk.Map)]);
+        var grass = Index.Grass(chunk.Map);
         if (entities.Count == 0 && grass.Count == 0) return (null, 0, false, nodes);
         var placed = _world.Expand(entities);
         var (scene, stats, _) = _loader.Build(placed, Gta5MapIndex.SizeOf(chunk.Level), ct, null, FullResolution, grass, hour, lodIds);
