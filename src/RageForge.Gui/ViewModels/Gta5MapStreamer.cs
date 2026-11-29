@@ -12,38 +12,18 @@ using RageForge.Gui.Sources;
 
 namespace RageForge.Gui.ViewModels;
 
-public enum Gta5StreamTier
-{
-    Far,
-    Mid,
-    Near,
-    Detail,
-}
-
-public readonly record struct Gta5Chunk(Gta5MapCell Cell, Gta5StreamTier Tier)
-{
-    public int Level => Cell.Level;
-}
+public readonly record struct Gta5Chunk(int Map, int Level);
 
 public sealed class Gta5MapStreamer
 {
     public const float ViewRadius = 16000f;
     private const int MaxInflight = 3;
     private const int MaxUploadBacklog = 2;
-    private const long GeometryBudget = 2048L << 20;
-    private const float Hysteresis = 120f;
     private const double RetireGrace = 4;
-    private const float DetailRadius = 120f;
-    private const float NearRadius = 250f;
-    private const float DetailLod = 60f;
-    private const float NearLod = 150f;
     private const int MaxGrassPerChunk = 150_000;
     private const uint TextureSize = 128;
-    private const uint FarBlockSize = 256;
     private const uint LodBlockSize = 256;
     private const uint DistantBlockSize = 128;
-
-    private static readonly float[] Splits = [0f, 300f, 900f, 1800f, 3600f];
 
     private readonly Gta5World _world;
     private readonly Gta5WorldLoader _loader;
@@ -195,132 +175,56 @@ public sealed class Gta5MapStreamer
 
     public static Vector3 Downtown { get; } = new(200f, -900f, 30f);
 
-    private static float SizeOf(int level) => Gta5MapIndex.SizeOf(level);
-
-    private float NearOf(Gta5MapCell cell)
-    {
-        float size = SizeOf(cell.Level), x0 = cell.X * size, y0 = cell.Y * size;
-        float dx = MathF.Max(MathF.Max(x0 - _camera.X, 0), _camera.X - (x0 + size));
-        float dy = MathF.Max(MathF.Max(y0 - _camera.Y, 0), _camera.Y - (y0 + size));
-        return MathF.Sqrt(dx * dx + dy * dy + _height * _height);
-    }
-
-    private static Gta5MapCell ParentOf(Gta5MapCell cell) => new(cell.Level + 1, cell.X >> 1, cell.Y >> 1);
-
-    private bool Rendered(Gta5Chunk chunk, float slack)
-    {
-        var cell = chunk.Cell;
-        float near = NearOf(cell);
-        if (near > ViewRadius + slack) return false;
-        if (cell.Level < Gta5MapIndex.MaxLevel && NearOf(ParentOf(cell)) > Splits[cell.Level + 1] + slack) return false;
-        return chunk.Tier switch
-        {
-            Gta5StreamTier.Detail => near <= DetailRadius + slack,
-            Gta5StreamTier.Near => near <= NearRadius + slack,
-            Gta5StreamTier.Mid => near > NearRadius - slack,
-            _ => true,
-        };
-    }
-
-    private float ReachOf(int level) =>
-        level >= Gta5MapIndex.MaxLevel ? ViewRadius : MathF.Min(ViewRadius, Splits[level + 1] + SizeOf(level + 1) * 1.5f);
+    private HashSet<Gta5Chunk> _wanted = [];
 
     private List<Gta5Chunk> Wanted()
     {
-        var wanted = new List<(Gta5Chunk Chunk, float Priority)>();
-        for (int level = 0; level <= Gta5MapIndex.MaxLevel; level++)
-            foreach (var cell in Index.CellsWithin(level, _camera, ReachOf(level)))
-            {
-                float d = NearOf(cell);
-                IEnumerable<Gta5StreamTier> tiers = level == 0 ? [Gta5StreamTier.Far, Gta5StreamTier.Mid, Gta5StreamTier.Near, Gta5StreamTier.Detail] : [Gta5StreamTier.Far];
-                foreach (var tier in tiers)
-                {
-                    var chunk = new Gta5Chunk(cell, tier);
-                    if (!Rendered(chunk, 0)) continue;
-                    float priority = level > 0 ? 40f + d * 0.2f : d + (int)tier * SizeOf(0) * 0.4f;
-                    wanted.Add((chunk, priority));
-                }
-            }
-        wanted.Sort((a, b) => a.Priority.CompareTo(b.Priority));
-        return wanted.ConvertAll(w => w.Chunk);
+        var chunks = Index.MapsAt(_camera).ConvertAll(m => new Gta5Chunk(m, Index.LevelOfMap(m)));
+        chunks.Sort((a, b) => a.Level != b.Level ? b.Level.CompareTo(a.Level) : Vector2.DistanceSquared(Index.CenterOfMap(a.Map), _camera).CompareTo(Vector2.DistanceSquared(Index.CenterOfMap(b.Map), _camera)));
+        _wanted = [.. chunks];
+        return chunks;
     }
 
     private void Evict()
     {
-        foreach (var (chunk, cts) in _loading.Where(kv => !Rendered(kv.Key, Hysteresis)).ToList())
+        Wanted();
+        foreach (var (chunk, cts) in _loading.Where(kv => !_wanted.Contains(kv.Key)).ToList())
         {
             cts.Cancel();
             _loading.Remove(chunk);
         }
     }
 
-    private static (float X0, float Y0, float X1, float Y1) AreaOf(Gta5Chunk chunk)
-    {
-        float size = SizeOf(chunk.Level);
-        return (chunk.Cell.X * size, chunk.Cell.Y * size, (chunk.Cell.X + 1) * size, (chunk.Cell.Y + 1) * size);
-    }
-
-    private static bool Overlaps(Gta5Chunk a, Gta5Chunk b)
-    {
-        var (ax0, ay0, ax1, ay1) = AreaOf(a);
-        var (bx0, by0, bx1, by1) = AreaOf(b);
-        return ax0 < bx1 && bx0 < ax1 && ay0 < by1 && by0 < ay1;
-    }
-
     private void Retire(List<Gta5Chunk> wanted)
     {
-        List<Gta5Chunk>? missing = null;
         double now = _clock.Elapsed.TotalSeconds;
-        foreach (var chunk in _loaded.Keys.Where(c => !Rendered(c, Hysteresis)).ToList())
+        bool complete = wanted.TrueForAll(_loaded.ContainsKey);
+        foreach (var chunk in _loaded.Keys.Where(c => !_wanted.Contains(c)).ToList())
         {
             if (!_retiring.TryGetValue(chunk, out double since))
                 _retiring[chunk] = since = now;
-            bool gone = now - since > RetireGrace || NearOf(chunk.Cell) > ViewRadius + Hysteresis * 2;
-            if (!gone)
-            {
-                missing ??= wanted.FindAll(w => !_loaded.ContainsKey(w));
-                if (missing.Exists(w => Overlaps(w, chunk))) continue;
-            }
+            if (!complete && now - since <= RetireGrace) continue;
             _retiring.Remove(chunk);
             _loaded.Remove(chunk);
             Drop(chunk);
         }
-        foreach (var chunk in _retiring.Keys.Where(c => !_loaded.ContainsKey(c) || Rendered(c, Hysteresis)).ToList())
+        foreach (var chunk in _retiring.Keys.Where(c => !_loaded.ContainsKey(c) || _wanted.Contains(c)).ToList())
             _retiring.Remove(chunk);
-        foreach (var chunk in _stale.Keys.Where(c => !Rendered(c, Hysteresis)).ToList())
+        foreach (var chunk in _stale.Keys.Where(c => !_wanted.Contains(c)).ToList())
         {
             _stale.Remove(chunk);
             if (!_loaded.ContainsKey(chunk)) Drop(chunk);
         }
     }
 
-    private static bool IsOptional(Gta5Chunk chunk) => chunk.Tier == Gta5StreamTier.Detail;
-
     private void Pump()
     {
         if (!_streaming) return;
         var wanted = Wanted();
-        long total = _loaded.Values.Sum() + _stale.Values.Sum();
-        List<Gta5Chunk>? evictable = null;
         foreach (var chunk in wanted)
         {
             if (_loading.Count >= MaxInflight || UploadBacklog() > MaxUploadBacklog) break;
             if (_loaded.ContainsKey(chunk) || _loading.ContainsKey(chunk)) continue;
-            if (total >= GeometryBudget && IsOptional(chunk))
-            {
-                float d = NearOf(chunk.Cell);
-                evictable ??= [.. _loaded.Keys.Where(c => IsOptional(c) || !Rendered(c, Hysteresis)).OrderBy(c => NearOf(c.Cell))];
-                while (total >= GeometryBudget && evictable.Count > 0 && NearOf(evictable[^1].Cell) > d)
-                {
-                    var farthest = evictable[^1];
-                    evictable.RemoveAt(evictable.Count - 1);
-                    total -= _loaded[farthest];
-                    _loaded.Remove(farthest);
-                    _retiring.Remove(farthest);
-                    Drop(farthest);
-                }
-                if (total >= GeometryBudget) continue;
-            }
             _ = LoadAsync(chunk, _generation);
         }
         Retire(wanted);
@@ -385,37 +289,25 @@ public sealed class Gta5MapStreamer
         return h ^ (h >> 16);
     }
 
-    private Gta5StreamTier TierOf(Gta5MapEntity e)
-    {
-        if (e.IsInterior) return Gta5StreamTier.Far;
-        float lod = e.LodDistance > 0 ? e.LodDistance : _world.Archetype(e.Archetype)?.LodDistance ?? 0;
-        if (lod <= 0 || lod > NearLod) return Gta5StreamTier.Far;
-        return lod <= DetailLod && e.ParentIndex < 0 ? Gta5StreamTier.Detail : Gta5StreamTier.Near;
-    }
-
     private (Scene? Scene, long Bytes, bool Timed, List<Gta5LodNode> Nodes) Build(Gta5Chunk chunk, int hour, CancellationToken ct)
     {
-        var placements = Index.Placements(chunk.Cell, ct);
-        if (chunk.Level == 0)
-        {
-            var tier = chunk.Tier == Gta5StreamTier.Mid ? Gta5StreamTier.Near : chunk.Tier;
-            placements = placements.FindAll(p => TierOf(p.Entity) == tier);
-        }
+        var placements = Index.Placements(chunk.Map);
+        ct.ThrowIfCancellationRequested();
         var entities = placements.ConvertAll(p => p.Entity);
         var nodes = placements.ConvertAll(p => Gta5LodNode.From(p.Id, Index.ParentOf(p.Id), p.Entity, _world.Archetype(p.Entity.Archetype)?.LodDistance ?? 0f));
         var lodIds = new Dictionary<Gta5MapEntity, int>(placements.Count, ReferenceEqualityComparer.Instance);
         foreach (var (entity, id) in placements)
             lodIds[entity] = id;
-        var grass = chunk.Level == 0 && chunk.Tier == Gta5StreamTier.Detail ? Thin(Index.Grass(chunk.Cell, ct)) : [];
+        var grass = Thin([.. Index.Grass(chunk.Map)]);
         if (entities.Count == 0 && grass.Count == 0) return (null, 0, false, nodes);
         var placed = _world.Expand(entities);
         uint blocks = chunk.Level switch
         {
-            0 => chunk.Tier is Gta5StreamTier.Far or Gta5StreamTier.Mid ? FarBlockSize : Gta5WorldLoader.HdBlockSize,
+            0 => Gta5WorldLoader.HdBlockSize,
             1 => LodBlockSize,
             _ => DistantBlockSize,
         };
-        var (scene, stats, _) = _loader.Build(placed, SizeOf(chunk.Level), ct, null, blocks, grass, hour, lodIds);
+        var (scene, stats, _) = _loader.Build(placed, Gta5MapIndex.SizeOf(chunk.Level), ct, null, blocks, grass, hour, lodIds);
         if (scene.Instances.Count == 0) return (null, 0, stats.Timed > 0, nodes);
         long bytes = scene.Batches.Concat(scene.ModelBatches.Values.SelectMany(l => l))
             .Sum(b => (long)b.Vertices.Length * sizeof(float) + (long)b.Indices.Length * (b.Vertices.Length / SceneBatcher.Stride <= ushort.MaxValue + 1 ? sizeof(ushort) : sizeof(uint)));
@@ -428,10 +320,9 @@ public sealed class Gta5MapStreamer
         if (!_streaming) return;
         long total = _loaded.Values.Sum();
         int hd = _loaded.Keys.Count(c => c.Level == 0), lod = _loaded.Count - hd;
-        string info = $"GTA V map streaming    {_camera.X:F0}, {_camera.Y:F0}    {hd:N0} detail + {lod:N0} LOD chunks"
+        string info = $"GTA V map streaming    {_camera.X:F0}, {_camera.Y:F0}    {hd:N0} detail + {lod:N0} LOD ymaps"
             + (_loading.Count > 0 ? $", {_loading.Count} loading" : string.Empty)
             + $"    {total >> 20:N0} MB geometry"
-            + (total >= GeometryBudget ? " (memory budget reached)" : string.Empty)
             + (_failed > 0 ? $"    {_failed} failed" : string.Empty);
         InfoChanged?.Invoke(info, _loading.Count > 0);
     }

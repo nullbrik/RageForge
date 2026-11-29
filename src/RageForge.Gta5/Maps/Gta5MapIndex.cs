@@ -38,6 +38,10 @@ public sealed class Gta5MapIndex
         public Gta5DistantLight[] Lights { get; } = [.. data.DistantLights];
         public Gta5LodLightInfo[] LodLights { get; } = [.. data.LodLights];
         public int GrassInstances { get; } = data.Grass.Sum(g => g.Instances.Length);
+        public Vector2 StreamMin { get; } = new(data.StreamingMin.X, data.StreamingMin.Y);
+        public Vector2 StreamMax { get; } = new(data.StreamingMax.X, data.StreamingMax.Y);
+        public int Level { get; } = data.Entities.Count == 0 ? 0 : data.Entities.Max(e => LevelOf(e.LodLevel));
+        public int ParentMap { get; set; } = -1;
     }
 
     private static Gta5MapCell CellOf(int level, Vector3 p)
@@ -63,6 +67,12 @@ public sealed class Gta5MapIndex
         var byName = new Dictionary<uint, Map>();
         foreach (var m in maps)
             byName.TryAdd(m.Name, m);
+        var slot = new Dictionary<Map, int>(maps.Length, ReferenceEqualityComparer.Instance);
+        for (int i = 0; i < maps.Length; i++)
+            slot[maps[i]] = i;
+        foreach (var m in maps)
+            if (m.Parent != 0 && byName.TryGetValue(m.Parent, out var owner) && owner != m)
+                m.ParentMap = slot[owner];
         var lodLights = new List<Gta5LodLight>();
         foreach (var m in maps)
         {
@@ -214,6 +224,38 @@ public sealed class Gta5MapIndex
         owner = map.InParent[e] ? parent : map;
         return owner is not null && at < owner.Count && owner.Levels[at] > map.Levels[e];
     }
+
+    public List<int> MapsAt(Vector2 p)
+    {
+        var result = new List<int>();
+        var seen = new HashSet<int>();
+        for (int i = 0; i < _maps.Length; i++)
+        {
+            var m = _maps[i];
+            if (p.X < m.StreamMin.X || p.X > m.StreamMax.X || p.Y < m.StreamMin.Y || p.Y > m.StreamMax.Y) continue;
+            for (int at = i; at >= 0 && seen.Add(at); at = _maps[at].ParentMap)
+                result.Add(at);
+        }
+        return result;
+    }
+
+    public int LevelOfMap(int map) => _maps[map].Level;
+
+    public Vector2 CenterOfMap(int map) => (_maps[map].StreamMin + _maps[map].StreamMax) * 0.5f;
+
+    public string NameOfMap(int map) => Path.GetFileNameWithoutExtension(_maps[map].File.Entry.Name);
+
+    public List<(Gta5MapEntity Entity, int Id)> Placements(int map)
+    {
+        var list = new List<(Gta5MapEntity, int)>();
+        if (map < 0 || map >= _maps.Length || Data(map) is not { } data) return list;
+        int b = _maps[map].Base;
+        for (int e = 0; e < data.Entities.Count && e < _maps[map].Count; e++)
+            list.Add((data.Entities[e], b + e));
+        return list;
+    }
+
+    public IReadOnlyList<Gta5GrassBatch> Grass(int map) => map >= 0 && map < _maps.Length && Data(map) is { } data ? data.Grass : [];
 
     public IEnumerable<Gta5MapCell> CellsWithin(int level, Vector2 p, float radius)
     {
