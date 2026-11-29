@@ -24,6 +24,7 @@ public sealed record Gta5Shader(uint NameHash, Gta5RenderBucket Bucket, string? 
 {
     public IReadOnlyList<string?> Layers { get; init; } = [];
     public string? Lookup { get; init; }
+    public float Bumpiness { get; init; } = 1f;
 
     private static readonly HashSet<uint> EmissiveAlways =
     [
@@ -93,6 +94,7 @@ public static class Gta5Drawables
     private static readonly uint DiffuseSampler = Joaat.Hash("diffusesampler");
     private static readonly uint BumpSampler = Joaat.Hash("bumpsampler");
     private static readonly uint OrderNumber = Joaat.Hash("ordernumber");
+    private static readonly uint BumpinessParam = Joaat.Hash("bumpiness");
     private static readonly uint LookupSampler = Joaat.Hash("lookupsampler");
     private static readonly uint[] LayerSamplers =
     [
@@ -210,14 +212,18 @@ public static class Gta5Drawables
 
         string? diffuse = null, normal = null, fallback = null, lookup = null;
         var layers = new string?[LayerSamplers.Length];
-        float order = 0;
+        float order = 0, bumpiness = 1f;
         for (int i = 0; i < count; i++)
         {
             ulong param = parameters + (ulong)i * 16;
             if (r.U8(param) != 0)
             {
-                if (r.U32(hashes + (ulong)i * 4) == OrderNumber && r.U64(param + 8) is var vector and not 0)
-                    order = BitConverter.ToSingle(r.Span(vector, 4));
+                uint vectorHash = r.U32(hashes + (ulong)i * 4);
+                if (r.U64(param + 8) is var vector and not 0)
+                {
+                    if (vectorHash == OrderNumber) order = BitConverter.ToSingle(r.Span(vector, 4));
+                    else if (vectorHash == BumpinessParam) bumpiness = BitConverter.ToSingle(r.Span(vector, 4));
+                }
                 continue;
             }
             ulong texture = r.U64(param + 8);
@@ -233,6 +239,7 @@ public static class Gta5Drawables
         {
             Layers = layers.Any(l => l is not null) ? layers : [],
             Lookup = lookup,
+            Bumpiness = float.IsFinite(bumpiness) ? bumpiness : 1f,
         };
     }
 

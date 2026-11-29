@@ -89,6 +89,7 @@ public sealed class Gta5ModelLoader
             Indices = [.. m.Indices],
             Texture = texture,
             NormalMap = normal,
+            Bumpiness = shader?.Bumpiness ?? 1f,
             TextureName = shader?.Diffuse,
             TextureCutout = pass == MaterialPass.Cutout,
             Pass = pass,

@@ -198,7 +198,8 @@ public sealed class Gta5WorldLoader
                 }
                 else Interlocked.Increment(ref counters.Textured);
             }
-            var mesh = Gta5ModelLoader.Convert(m, shader, texture, null);
+            var normal = texture is not null && counters.Blocks >= HdBlockSize && shader?.Normal is { } bump ? Texture(bump, drawable, archetype, source, counters) : null;
+            var mesh = Gta5ModelLoader.Convert(m, shader, texture, normal);
             if (texture is null && shader is { IsTerrain: true } && m.Uv is not null)
                 Terrain(mesh, m, shader, drawable, archetype, source, counters);
             else if (shader is not { IsGrass: true } && m.Colors is { } colours && colours.Length == m.Positions.Length * 4)

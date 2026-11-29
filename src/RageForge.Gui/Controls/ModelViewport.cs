@@ -192,6 +192,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     {
         public bool IsArray { get; init; }
         public byte Emissive { get; init; }
+        public float Bumpiness { get; init; } = 1f;
         public GpuTexture? Mask { get; init; }
         public GpuTexture[] Layers { get; init; } = [];
         public int IndexType { get; init; } = GL_UNSIGNED_INT;
@@ -266,7 +267,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private DrawArraysInstancedFn? _drawArraysInstanced;
     private VertexAttribDivisorFn? _attribDivisor;
     private int _program, _gridProgram, _gridVao, _gridVbo, _gridCount;
-    private int _uMvp, _uModel, _uInstanced, _uTex, _uNormalTex, _uHasTex, _uHasNormal, _uCutout, _uBlend, _uLight, _uEye, _gMvp, _uEmissive;
+    private int _uMvp, _uModel, _uInstanced, _uTex, _uNormalTex, _uHasTex, _uHasNormal, _uCutout, _uBlend, _uLight, _uEye, _gMvp, _uEmissive, _uBumpiness;
     private float _emissiveAlways, _emissiveNight;
     private int _uVertexAo;
     private int _uLightColor, _uFill, _uSkyAmbient, _uGroundAmbient, _uFog;
@@ -599,6 +600,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         uniform int uLayers;
         uniform int uHasTex;
         uniform int uHasNormal;
+        uniform float uBumpiness;
         uniform int uCutout;
         uniform float uEmissive;
         uniform float uVertexAo;
@@ -615,7 +617,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         vec3 perturb(vec3 n, vec3 p, vec2 uv) {
             vec2 xy = texture(uNormalTex, uv).xy * 2.0 - 1.0;
             xy.y = -xy.y;
-            vec3 m = vec3(xy, sqrt(max(0.0, 1.0 - dot(xy, xy))));
+            vec3 m = vec3(xy * max(uBumpiness, 0.001), sqrt(abs(1.0 - dot(xy, xy))));
             vec3 dp1 = dFdx(p);
             vec3 dp2 = dFdy(p);
             vec2 duv1 = dFdx(uv);
@@ -873,6 +875,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _uHasNormal = gl.GetUniformLocationString(_program, "uHasNormal");
             _uCutout = gl.GetUniformLocationString(_program, "uCutout");
             _uEmissive = gl.GetUniformLocationString(_program, "uEmissive");
+            _uBumpiness = gl.GetUniformLocationString(_program, "uBumpiness");
             _uVertexAo = gl.GetUniformLocationString(_program, "uVertexAo");
             _uBlend = gl.GetUniformLocationString(_program, "uBlend");
             _uLight = gl.GetUniformLocationString(_program, "uLight");
@@ -1533,7 +1536,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
 
     private unsafe GpuMesh UploadGeometry(GlInterface gl, Chunk chunk, float[] vertices, uint[] indices,
         DecodedTexture? texture, DecodedTexture? normal, bool cutout, bool blend, DecodedTexture? mask = null, DecodedTexture?[]? layers = null, byte emissive = 0,
-        IReadOnlyList<DecodedTexture>? array = null)
+        IReadOnlyList<DecodedTexture>? array = null, float bumpiness = 1f)
     {
         int vao = gl.GenVertexArray();
         gl.BindVertexArray(vao);
@@ -1564,7 +1567,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         GpuTexture[] layerNames = maskName is null || layers is null
             ? []
             : [.. layers.Where(l => l is not null).Take(4).Select(l => AcquireTexture(gl, chunk, l!.Value))];
-        return new GpuMesh(vao, vbo, ibo, indices.Length, tex, nrm, cutout, blend) { Mask = maskName, Layers = layerNames, IndexType = shortIndices ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT, Emissive = tex is null ? (byte)0 : emissive, IsArray = tex is not null && array is { Count: > 0 } };
+        return new GpuMesh(vao, vbo, ibo, indices.Length, tex, nrm, cutout, blend) { Mask = maskName, Layers = layerNames, IndexType = shortIndices ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT, Emissive = tex is null ? (byte)0 : emissive, IsArray = tex is not null && array is { Count: > 0 }, Bumpiness = bumpiness };
     }
 
     private static void BindVertexLayout(GlInterface gl)
@@ -1582,7 +1585,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     }
 
     private GpuMesh UploadBatch(GlInterface gl, Chunk chunk, SceneBatch b) =>
-        UploadGeometry(gl, chunk, b.Vertices, b.Indices, b.Texture, b.Normal, b.Cutout, b.Blend, b.Mask, b.Layers, b.Emissive, b.TextureArray);
+        UploadGeometry(gl, chunk, b.Vertices, b.Indices, b.Texture, b.Normal, b.Cutout, b.Blend, b.Mask, b.Layers, b.Emissive, b.TextureArray, b.Bumpiness);
 
     private IEnumerable<bool> UploadScene(GlInterface gl, Scene scene, Chunk chunk)
     {
@@ -1682,7 +1685,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             var tex = uv is not null && terrain is null ? m.Texture : null;
             var nrm = uv is not null ? m.NormalMap : null;
             bool blend = tex is not null && !m.TextureCutout && m.Pass is MaterialPass.Alpha or MaterialPass.Decal;
-            var mesh = UploadGeometry(gl, chunk, verts, [.. m.Indices], tex, nrm, m.TextureCutout, blend, terrain?.Mask, terrain?.Layers, m.Emissive);
+            var mesh = UploadGeometry(gl, chunk, verts, [.. m.Indices], tex, nrm, m.TextureCutout, blend, terrain?.Mask, terrain?.Layers, m.Emissive, null, m.Bumpiness);
             chunk.Batches.Add(new GpuBatch(mesh, Vector3.Zero, float.PositiveInfinity, false, m.Indices.Count / 3));
         }
         return chunk;
@@ -1883,7 +1886,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private struct DrawState
     {
         public int Texture, Normal, HasTexture, HasNormal, Cutout, Mask, Layers, UseArray, Array;
-        public float Emissive;
+        public float Emissive, Bumpiness;
         public int Layer0, Layer1, Layer2, Layer3;
     }
 
@@ -2178,7 +2181,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             gl.Uniform1i(_uBlend, blended ? 1 : 0);
             var state = new DrawState
             {
-                Texture = -1, Normal = -1, HasTexture = -1, HasNormal = -1, Cutout = -1, Mask = -1, Layers = -1, Emissive = -1, UseArray = -1, Array = -1,
+                Texture = -1, Normal = -1, HasTexture = -1, HasNormal = -1, Cutout = -1, Mask = -1, Layers = -1, Emissive = -1, Bumpiness = -1, UseArray = -1, Array = -1,
                 Layer0 = -1, Layer1 = -1, Layer2 = -1, Layer3 = -1,
             };
 
@@ -2263,6 +2266,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         }
         if (ht != s.HasTexture) { gl.Uniform1i(_uHasTex, ht); s.HasTexture = ht; }
         if (hn != s.HasNormal) { gl.Uniform1i(_uHasNormal, hn); s.HasNormal = hn; }
+        if (hn == 1 && m.Bumpiness != s.Bumpiness) { gl.Uniform1f(_uBumpiness, m.Bumpiness); s.Bumpiness = m.Bumpiness; }
         if (ct != s.Cutout) { gl.Uniform1i(_uCutout, ct); s.Cutout = ct; }
         float em = m.Emissive switch { 1 => _emissiveAlways, 2 => _emissiveNight, _ => 0f };
         if (em != s.Emissive) { gl.Uniform1f(_uEmissive, em); s.Emissive = em; }

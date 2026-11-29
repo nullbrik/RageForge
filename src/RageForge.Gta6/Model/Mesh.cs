@@ -76,6 +76,7 @@ public sealed class DecodedMesh
     public byte Emissive { get; set; }
     public string? TextureName { get; set; }
     public RageForge.Gta6.Ttpf.DecodedTexture? NormalMap { get; set; }
+    public float Bumpiness { get; set; } = 1f;
     public TerrainMaterial? TerrainMaterial { get; set; }
     public uint Shader { get; set; }
     public bool TextureFallback { get; set; }
