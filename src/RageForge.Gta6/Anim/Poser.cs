@@ -77,6 +77,9 @@ public sealed class Poser
         return new Target(m, [.. m.Positions], m.Normals is { } n && n.Count == vc ? [.. n] : null, outJoints, outWeights);
     }
 
+    public static (ushort[] Joints, float[] Weights)? Skin(DecodedMesh m, Skeleton rig) =>
+        Bind(m, rig) is { } t ? ([.. t.Joints.Select(j => (ushort)j)], t.Weights) : null;
+
     public void Play(Clip clip)
     {
         int n = _rig.Bones.Count;
