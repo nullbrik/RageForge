@@ -10,6 +10,9 @@ using RageForge.Gta6.Model;
 if (OperatingSystem.IsWindows() && args is [GameExecutable.HostArgument, var cipherExe])
     return GameCipherHost.Run(cipherExe);
 
+if (args is ["cutscene", var cutRoot, var cutScene, var cutOut])
+    return WorldDataCommands.Cutscene(cutRoot, cutScene, cutOut);
+
 if (args is ["anim", var animRoot, var animDictionary, var animOut])
     return WorldDataCommands.Animations(animRoot, animDictionary, animOut);
 

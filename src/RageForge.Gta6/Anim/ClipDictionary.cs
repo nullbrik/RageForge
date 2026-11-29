@@ -19,7 +19,9 @@ public sealed record Animation(uint Hash, string Name, int FrameCount, float Dur
 
 public sealed record ClipBinding(Animation Animation, float Start, float End, float Rate, float Offset);
 
-public sealed record Clip(uint Hash, string Name, float Duration, IReadOnlyList<ClipBinding> Bindings);
+public sealed record PendingWindow(uint Animation, float Start, float End, float Rate, float Offset);
+
+public sealed record Clip(uint Hash, string Name, float Duration, IReadOnlyList<ClipBinding> Bindings, IReadOnlyList<PendingWindow> Pending);
 
 public sealed class ClipDictionary
 {
@@ -34,7 +36,33 @@ public sealed class ClipDictionary
         r.Sys.Length > 0x88 && r.SysOff(r.U64(0x08)) is not null && r.SysOff(r.U64(0x48)) is not null && Text(r, 0x38) is { Length: > 0 and < 256 }
         && Zero(r, 0x10, 0x38);
 
+    public ClipDictionary Join(IEnumerable<ClipDictionary> parts)
+    {
+        var byHash = new Dictionary<uint, Animation>();
+        foreach (var a in Animations.Concat(parts.SelectMany(p => p.Animations)))
+            byHash.TryAdd(a.Hash, a);
+        var clips = Clips.Select(c =>
+        {
+            var bindings = c.Bindings.ToList();
+            var left = new List<PendingWindow>();
+            foreach (var w in c.Pending)
+                if (byHash.TryGetValue(w.Animation, out var a)) bindings.Add(new ClipBinding(a, w.Start, w.End, w.Rate, w.Offset));
+                else left.Add(w);
+            return c with { Bindings = [.. bindings.OrderBy(b => b.Offset)], Pending = left };
+        }).ToList();
+        return new ClipDictionary { Name = Name, Animations = [.. byHash.Values], Clips = clips };
+    }
+
     public static string? NameOf(RageResource r) => Probe(r) ? Text(r, 0x38) : null;
+
+    public static List<uint> AnimationKeys(RageResource r)
+    {
+        var keys = new List<uint>();
+        if (Probe(r) && r.SysOff(r.U64(0x48)) is { } buckets)
+            foreach (var (key, at) in Map(r, buckets, r.U16(0x50)))
+                if (Text(r, at + 0x30) is { } n && n.EndsWith(".anim", StringComparison.OrdinalIgnoreCase)) keys.Add(key);
+        return keys;
+    }
 
     private static bool Zero(RageResource r, int from, int to)
     {
@@ -95,6 +123,7 @@ public sealed class ClipDictionary
                 }
                 if (r.U32(at + 0x10) != 1) continue;
                 var bindings = new List<ClipBinding>();
+                var pending = new List<PendingWindow>();
                 float duration = r.F32(at + 0x78);
                 Animation? Resolve(int target)
                 {
@@ -125,15 +154,18 @@ public sealed class ClipDictionary
                             for (int k = 0; k < r.U16(section + 8); k++)
                             {
                                 int window = windows + 0x38 * k;
+                                float start = r.F32(window + 0x28), end = r.F32(window + 0x2c), rate = Rate(r.F32(window + 0x30));
                                 if (r.SysOff(r.U64(window)) is { } target && Resolve(target) is { } animation)
-                                    bindings.Add(new ClipBinding(animation, r.F32(window + 0x28), r.F32(window + 0x2c), Rate(r.F32(window + 0x30)), offset));
+                                    bindings.Add(new ClipBinding(animation, start, end, rate, offset));
+                                else if (r.U32(window + 8) is var animationKey and not 0)
+                                    pending.Add(new PendingWindow(animationKey, start, end, rate, offset));
                             }
                             offset += r.F32(section + 0x10);
                         }
                     }
                 }
                 string name = Text(r, at + 0x28) is { } n ? Path.GetFileNameWithoutExtension(n.Replace("pack:/", "")) : $"clip_{key:x8}";
-                clips.Add(new Clip(key, name, duration, bindings));
+                clips.Add(new Clip(key, name, duration, bindings, pending));
             }
         return new ClipDictionary { Name = Text(r, 0x38) ?? "", Animations = animations, Clips = clips };
     }

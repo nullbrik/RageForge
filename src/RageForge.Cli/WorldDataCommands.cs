@@ -97,6 +97,36 @@ static class WorldDataCommands
             Console.Error.WriteLine($"No clip dictionary named '{dictionary}' in anim.rpf.");
             return 1;
         }
+        int written = WriteClips(root, index, clips, output);
+        Console.WriteLine($"{written} of {clips.Clips.Count} clips of {clips.Name} -> {output}");
+        RageForge.Gta6.Rpf9.TocCipher.Shutdown();
+        return 0;
+    }
+
+    public static int Cutscene(string root, string scene, string output)
+    {
+        RageForge.Gta6.Rpf9.TocCipher.Use(root);
+        var index = GameIndexer.LoadCached(root, GameIndexer.DefaultIndexDir);
+        var catalog = RageForge.Gta6.Anim.Cutscenes.Load(root, index, GameIndexer.DefaultIndexDir);
+        var names = catalog.Scenes.Where(n => n.Contains(scene, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (names.Count != 1 && !names.Contains(scene, StringComparer.OrdinalIgnoreCase))
+        {
+            Console.WriteLine($"{names.Count} scenes match '{scene}' ({catalog.Scenes.Count()} in all):");
+            foreach (var n in names.Take(40)) Console.WriteLine("  " + n);
+            RageForge.Gta6.Rpf9.TocCipher.Shutdown();
+            return names.Count == 0 ? 1 : 0;
+        }
+        string name = names.FirstOrDefault(n => n.Equals(scene, StringComparison.OrdinalIgnoreCase)) ?? names[0];
+        var clips = catalog.Open(name)!;
+        int unresolved = clips.Clips.Sum(c => c.Pending.Count);
+        int written = WriteClips(root, index, clips, Path.Combine(output, RageForge.Gta5.Writers.GltfWriter.SafeName(name)));
+        Console.WriteLine($"{name}: {written} of {clips.Clips.Count} clips written, {unresolved} windows without animation");
+        RageForge.Gta6.Rpf9.TocCipher.Shutdown();
+        return 0;
+    }
+
+    private static int WriteClips(string root, IReadOnlyList<IndexEntry> index, RageForge.Gta6.Anim.ClipDictionary clips, string output)
+    {
         var skeletons = new List<(string Name, RageForge.Gta6.Model.Skeleton Skeleton)>();
         foreach (var name in new[] { "ambient_malebody", "ambient_femalebody" })
             if (index.Where(e => e.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).MaxBy(e => e.Size) is { } body
@@ -106,20 +136,32 @@ static class WorldDataCommands
         int written = 0;
         foreach (var clip in clips.Clips)
         {
-            if (skeletons.Count == 0) break;
-            var (skeletonName, best) = skeletons.MaxBy(s => RageForge.Gta6.Anim.ClipSampler.Coverage(clip, s.Skeleton));
-            var channels = RageForge.Gta6.Anim.ClipSampler.Sample(clip, best);
+            List<RageForge.Gta5.Writers.GltfBone> bones;
+            List<RageForge.Gta6.Anim.SampledChannel> channels;
+            string on;
+            bool actor = skeletons.Count > 0 && skeletons.Max(s => RageForge.Gta6.Anim.ClipSampler.Coverage(clip, s.Skeleton)) >= 8;
+            if (!actor && RageForge.Gta6.Anim.ClipSampler.IsCamera(clip))
+            {
+                bones = [new RageForge.Gta5.Writers.GltfBone(clip.Name, -1, System.Numerics.Matrix4x4.Identity)];
+                channels = RageForge.Gta6.Anim.ClipSampler.SampleCamera(clip);
+                on = "camera";
+            }
+            else
+            {
+                if (!actor) continue;
+                var (skeletonName, best) = skeletons.MaxBy(s => RageForge.Gta6.Anim.ClipSampler.Coverage(clip, s.Skeleton));
+                bones = [.. best.Bones.Select(b => new RageForge.Gta5.Writers.GltfBone(b.Name, b.Parent, b.Bind))];
+                channels = RageForge.Gta6.Anim.ClipSampler.Sample(clip, best);
+                on = skeletonName;
+            }
             if (channels.Count == 0) continue;
-            var bones = best.Bones.Select(b => new RageForge.Gta5.Writers.GltfBone(b.Name, b.Parent, b.Bind)).ToList();
             var animation = new RageForge.Gta5.Writers.GltfAnimation(clip.Name, [.. channels.Select(c => new RageForge.Gta5.Writers.GltfChannel(c.Bone,
                 c.Rotation ? RageForge.Gta5.Writers.GltfPath.Rotation : RageForge.Gta5.Writers.GltfPath.Translation, c.Times, c.Values))]);
             File.WriteAllBytes(Path.Combine(output, RageForge.Gta5.Writers.GltfWriter.SafeName(clip.Name) + ".glb"),
                 RageForge.Gta5.Writers.GltfWriter.WriteGlb([], [], bones: bones, animations: [animation]));
             written++;
-            Console.WriteLine($"{clip.Name}: {clip.Duration:F2} s, {channels.Count} channels on {skeletonName}");
+            Console.WriteLine($"{clip.Name}: {clip.Duration:F2} s, {channels.Count} channels on {on}, {channels.Max(c => c.Times[^1]):F2} s sampled");
         }
-        Console.WriteLine($"{written} of {clips.Clips.Count} clips of {clips.Name} -> {output}");
-        RageForge.Gta6.Rpf9.TocCipher.Shutdown();
-        return 0;
+        return written;
     }
 }
