@@ -152,9 +152,9 @@
                 BorderBrush="{DynamicResource RfBorder}" BorderThickness="0,1,0,0" Padding="8,3">
             <Grid ColumnDefinitions="*,Auto,Auto">
                 <TextBlock Text="{Binding Status}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                <ProgressBar Grid.Column="1" IsIndeterminate="True" IsVisible="{Binding IsBusy}"
-                             Width="120" Height="4" MinHeight="4" Margin="12,0" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="2" Text="{Binding ItemsText}" Foreground="{DynamicResource RfSubtle}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="{Binding ItemsText}" Foreground="{DynamicResource RfSubtle}" VerticalAlignment="Center" />
+                <ProgressBar Grid.Column="2" IsIndeterminate="True" IsVisible="{Binding IsAnyLoading}"
+                             Width="120" Height="4" MinHeight="4" Margin="12,0,0,0" VerticalAlignment="Center" />
             </Grid>
         </Border>
 
@@ -208,8 +208,6 @@
                             <TextBlock Text="Left drag: look · Right drag: pan · Wheel: zoom · WASD/ZQSD: move · E/Space: up · C: down · Shift: faster · Ctrl: slower"
                                        Foreground="#B0FFFFFF" FontSize="11" />
                         </StackPanel>
-                        <ProgressBar Grid.Column="1" IsIndeterminate="True" IsVisible="{Binding IsLoading}"
-                                     Width="120" Height="4" MinHeight="4" Margin="12,0,0,0" VerticalAlignment="Center" />
                     </Grid>
                 </Border>
             </Panel>
@@ -262,8 +260,6 @@
                             <TextBlock Text="Left drag: look · Right drag: pan · Wheel: zoom · WASD/ZQSD: move · E/Space: up · C: down · Shift: faster · Ctrl: slower"
                                        Foreground="#B0FFFFFF" FontSize="11" IsVisible="{Binding HasScene}" />
                         </StackPanel>
-                        <ProgressBar Grid.Column="1" IsIndeterminate="True" IsVisible="{Binding IsLoading}"
-                                     Width="120" Height="4" MinHeight="4" Margin="12,0,0,0" VerticalAlignment="Center" />
                     </Grid>
                 </Border>
             </Panel>
@@ -304,8 +300,6 @@
                             <TextBlock Text="Left drag: rotate · Right drag: pan · Wheel: zoom · Double-click: reset"
                                        Foreground="#B0FFFFFF" FontSize="11" />
                         </StackPanel>
-                        <ProgressBar Grid.Column="1" IsIndeterminate="True" IsVisible="{Binding IsLoading}"
-                                     Width="120" Height="4" MinHeight="4" Margin="12,0,0,0" VerticalAlignment="Center" />
                     </Grid>
                 </Border>
             </Panel>

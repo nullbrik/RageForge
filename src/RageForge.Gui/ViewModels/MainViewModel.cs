@@ -54,6 +54,9 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
             Gta5Source.CenterOf);
         if (source is Gta5Source gta5Source)
             GameWorld.HourChanged += hour => gta5Source.Hour = hour;
+        World.PropertyChanged += OnLoadingChanged;
+        Peds.PropertyChanged += OnLoadingChanged;
+        GameWorld.PropertyChanged += OnLoadingChanged;
         try
         {
             _isDark = File.Exists(ThemePath) && File.ReadAllText(ThemePath).Trim() == "dark";
@@ -76,6 +79,14 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
     public PedsViewModel Peds { get; }
 
     public GameListViewModel GameWorld { get; }
+
+    public bool IsAnyLoading => IsBusy || World.IsLoading || Peds.IsLoading || GameWorld.IsLoading;
+
+    private void OnLoadingChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(WorldViewModel.IsLoading))
+            OnPropertyChanged(nameof(IsAnyLoading));
+    }
 
 
     public bool IsNativeWorld => Gta6 is not null;
@@ -240,7 +251,9 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
 
     [ObservableProperty] private string _status = "Ready.";
     [ObservableProperty] private string _itemsText = string.Empty;
-    [ObservableProperty] private bool _isBusy;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsAnyLoading))]
+    private bool _isBusy;
     [ObservableProperty] private TreeNode? _currentNode;
     [ObservableProperty] private TreeNode? _selectedTreeNode;
     [ObservableProperty] private ObservableCollection<RowItem> _rows = [];
