@@ -11,6 +11,12 @@ public static class ClipSampler
 {
     public const uint CameraTranslation = 0x6ddef121;
     public const uint CameraRotation = 0xd9ad1a74;
+    public const uint MoverTranslation = 0x7e58c0a0;
+    public const uint MoverRotation = 0x103ca38a;
+
+    public static List<SampledChannel> SampleMover(Clip clip, int bone) =>
+        Sample(clip, t => t.Kind == MoverRotation && t.Value == TrackValue.Quaternion ? (bone, true)
+            : t.Kind == MoverTranslation && t.Value == TrackValue.Vector3 ? (bone, false) : (null, false));
 
     public static int Coverage(Clip clip, Skeleton skeleton) =>
         clip.Bindings.SelectMany(b => b.Animation.Tracks).Select(t => t.Bone).Distinct().Count(b => skeleton.IndexOf(b) is not null);

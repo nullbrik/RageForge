@@ -54,10 +54,19 @@ public sealed class Poser
         return best;
     }
 
-    private static Target? Bind(DecodedMesh m, Skeleton rig)
+    private static Target? Bind(DecodedMesh m, Skeleton rig, bool ownSkeleton = false)
     {
-        if (m.Joints is not { } joints || m.Weights is not { } weights || m.BonePalette is not { } palette) return null;
         int vc = m.Positions.Count;
+        if (ownSkeleton && (m.Joints is null || m.Weights is null))
+        {
+            var rigidJoints = new int[4 * vc];
+            var rigidWeights = new float[4 * vc];
+            for (int v = 0; v < vc; v++) rigidWeights[4 * v] = 1;
+            return new Target(m, [.. m.Positions], m.Normals is { } rn && rn.Count == vc ? [.. rn] : null, rigidJoints, rigidWeights);
+        }
+        if (m.Joints is not { } joints || m.Weights is not { } weights) return null;
+        var palette = m.BonePalette;
+        if (palette is null && !ownSkeleton) return null;
         if (joints.Length < 4 * vc || weights.Length < 4 * vc) return null;
         var outJoints = new int[4 * vc];
         var outWeights = new float[4 * vc];
@@ -69,16 +78,24 @@ public sealed class Poser
             {
                 int i = 4 * v + k;
                 if (weights[i] == 0 || sum == 0) continue;
-                if (joints[i] >= palette.Length || rig.IndexOf(palette[joints[i]]) is not { } bone) return null;
-                outJoints[i] = bone;
+                if (palette is null)
+                {
+                    if (joints[i] >= rig.Bones.Count) return null;
+                    outJoints[i] = joints[i];
+                }
+                else
+                {
+                    if (joints[i] >= palette.Length || rig.IndexOf(palette[joints[i]]) is not { } bone) return null;
+                    outJoints[i] = bone;
+                }
                 outWeights[i] = weights[i] / (float)sum;
             }
         }
         return new Target(m, [.. m.Positions], m.Normals is { } n && n.Count == vc ? [.. n] : null, outJoints, outWeights);
     }
 
-    public static (ushort[] Joints, float[] Weights)? Skin(DecodedMesh m, Skeleton rig) =>
-        Bind(m, rig) is { } t ? ([.. t.Joints.Select(j => (ushort)j)], t.Weights) : null;
+    public static (ushort[] Joints, float[] Weights)? Skin(DecodedMesh m, Skeleton rig, bool ownSkeleton = false) =>
+        Bind(m, rig, ownSkeleton) is { } t ? ([.. t.Joints.Select(j => (ushort)j)], t.Weights) : null;
 
     public void Play(Clip clip)
     {

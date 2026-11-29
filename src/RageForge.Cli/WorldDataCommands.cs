@@ -132,69 +132,84 @@ static class WorldDataCommands
         IReadOnlyList<RageForge.Gta6.Anim.SceneObject>? objects = null, IReadOnlyList<RageForge.Gta6.Peds.PedCharacter>? library = null)
     {
         RageForge.Gta6.Model.TextureCatalog? textures = null;
+        RageForge.Gta6.Model.TextureCatalog Textures() => textures ??= RageForge.Gta6.Model.TextureCatalog.Build(root, 1024);
         var skeletons = new List<(string Name, RageForge.Gta6.Model.Skeleton Skeleton)>();
         foreach (var name in new[] { "ambient_malebody", "ambient_femalebody" })
             if (index.Where(e => e.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).MaxBy(e => e.Size) is { } body
                 && RageForge.Gta6.Model.Skeleton.Find(body.Load(Path.Combine(root, body.Archive), withGfx: false)) is { } skeleton)
                 skeletons.Add((name, skeleton));
+        var models = index.Where(e => e.Tag is "dr" or "ft").GroupBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.MaxBy(e => e.Size)!, StringComparer.OrdinalIgnoreCase);
         Directory.CreateDirectory(output);
         int written = 0;
         foreach (var clip in clips.Clips)
         {
-            List<RageForge.Gta5.Writers.GltfBone> bones;
-            List<RageForge.Gta6.Anim.SampledChannel> channels;
-            string on;
+            if (clip.Name.EndsWith("_face", StringComparison.OrdinalIgnoreCase)) continue;
+            string handle = RageForge.Gta6.Anim.SceneCast.HandleOf(clip.Name);
+            string path = Path.Combine(output, RageForge.Gta5.Writers.GltfWriter.SafeName(clip.Name) + ".glb");
             bool actor = skeletons.Count > 0 && skeletons.Max(s => RageForge.Gta6.Anim.ClipSampler.Coverage(clip, s.Skeleton)) >= 8;
             if (!actor && RageForge.Gta6.Anim.ClipSampler.IsCamera(clip))
             {
-                bones = [new RageForge.Gta5.Writers.GltfBone(clip.Name, -1, System.Numerics.Matrix4x4.Identity)];
-                channels = RageForge.Gta6.Anim.ClipSampler.SampleCamera(clip);
-                on = "camera";
+                var camera = new RageForge.Gta6.Model.Skeleton { Bones = [new RageForge.Gta6.Model.Bone(0, clip.Name, -1, 0, System.Numerics.Quaternion.Identity, default, System.Numerics.Vector3.One, System.Numerics.Matrix4x4.Identity)] };
+                var channels = RageForge.Gta6.Anim.ClipSampler.SampleCamera(clip);
+                if (channels.Count == 0) continue;
+                File.WriteAllBytes(path, AnimatedGlb(clip.Name, [], camera, false, channels, null));
+                written++;
+                Console.WriteLine($"{clip.Name}: {clip.Duration:F2} s, camera");
+                continue;
             }
-            else if (actor && objects is not null && library is not null && !clip.Name.EndsWith("_face", StringComparison.OrdinalIgnoreCase)
-                && RageForge.Gta6.Anim.SceneCast.Resolve(RageForge.Gta6.Anim.SceneCast.HandleOf(clip.Name), objects, library) is { Character: { } character } member)
+            if (actor)
             {
-                textures ??= RageForge.Gta6.Model.TextureCatalog.Build(root, 1024);
-                var ped = RageForge.Gta6.Peds.PedAssembler.Assemble(root, character, textures, RageForge.Gta6.Peds.FacePresets.Empty);
-                var rig = skeletons.Select(s => RageForge.Gta6.Model.Skeleton.Compose(ped.Skeletons ?? [], s.Skeleton))
-                    .MaxBy(r => ped.Meshes.Count(m => RageForge.Gta6.Anim.Poser.Skin(m, r) is not null))!;
-                var face = clips.Clips.FirstOrDefault(c => c.Name.Equals(RageForge.Gta6.Anim.SceneCast.HandleOf(clip.Name) + "_face", StringComparison.OrdinalIgnoreCase));
+                var face = clips.Clips.FirstOrDefault(c => c.Name.Equals(handle + "_face", StringComparison.OrdinalIgnoreCase));
+                RageForge.Gta6.Anim.CastMember? member = objects is not null && library is not null ? RageForge.Gta6.Anim.SceneCast.Resolve(handle, objects, library) : null;
+                IReadOnlyList<RageForge.Gta6.Model.DecodedMesh> meshes = [];
+                RageForge.Gta6.Model.Skeleton rig;
+                string on;
+                if (member is { Character: { } character })
+                {
+                    var ped = RageForge.Gta6.Peds.PedAssembler.Assemble(root, character, Textures(), RageForge.Gta6.Peds.FacePresets.Empty);
+                    rig = skeletons.Select(s => RageForge.Gta6.Model.Skeleton.Compose(ped.Skeletons ?? [], s.Skeleton))
+                        .MaxBy(r => ped.Meshes.Count(m => RageForge.Gta6.Anim.Poser.Skin(m, r) is not null))!;
+                    meshes = ped.Meshes;
+                    on = $"{character.Name} ({(member.Match == RageForge.Gta6.Anim.CastMatch.Model ? "scene model" : "named by handle")})";
+                }
+                else
+                {
+                    var best = skeletons.MaxBy(s => RageForge.Gta6.Anim.ClipSampler.Coverage(clip, s.Skeleton));
+                    rig = best.Skeleton;
+                    on = $"{best.Name} skeleton, model unknown";
+                }
                 var sampled = RageForge.Gta6.Anim.ClipSampler.Sample(clip, rig);
                 if (face is not null)
                     sampled.AddRange(RageForge.Gta6.Anim.ClipSampler.Sample(face, rig).Where(f => !sampled.Exists(c => c.Bone == f.Bone && c.Rotation == f.Rotation)));
                 if (sampled.Count == 0) continue;
-                File.WriteAllBytes(Path.Combine(output, RageForge.Gta5.Writers.GltfWriter.SafeName(clip.Name) + ".glb"), ActorGlb(clip.Name, ped.Meshes, rig, sampled));
+                File.WriteAllBytes(path, AnimatedGlb(clip.Name, meshes, rig, false, sampled, clip));
                 written++;
-                Console.WriteLine($"{clip.Name}: {clip.Duration:F2} s, {sampled.Count} channels on {character.Name} ({(member.Match == RageForge.Gta6.Anim.CastMatch.Model ? "scene model" : "named by handle")}){(face is null ? "" : ", with face")}");
+                Console.WriteLine($"{clip.Name}: {clip.Duration:F2} s, {sampled.Count} channels on {on}{(face is null ? "" : ", with face")}");
                 continue;
             }
-            else
+            if (models.TryGetValue(handle, out var model))
             {
-                if (!actor) continue;
-                var (skeletonName, best) = skeletons.MaxBy(s => RageForge.Gta6.Anim.ClipSampler.Coverage(clip, s.Skeleton));
-                bones = [.. best.Bones.Select(b => new RageForge.Gta5.Writers.GltfBone(b.Name, b.Parent, b.Bind))];
-                channels = RageForge.Gta6.Anim.ClipSampler.Sample(clip, best);
-                on = skeletonName;
+                var resource = model.Load(Path.Combine(root, model.Archive), withGfx: true);
+                if (RageForge.Gta6.Model.Skeleton.Find(resource) is not { } own || RageForge.Gta6.Anim.ClipSampler.Coverage(clip, own) == 0) continue;
+                var meshes = RageForge.Gta6.Model.Drawable.ExtractMeshes(resource, Textures());
+                var sampled = RageForge.Gta6.Anim.ClipSampler.Sample(clip, own);
+                File.WriteAllBytes(path, AnimatedGlb(clip.Name, meshes, own, true, sampled, clip));
+                written++;
+                Console.WriteLine($"{clip.Name}: {clip.Duration:F2} s, {sampled.Count} channels on prop {model.Name}");
             }
-            if (channels.Count == 0) continue;
-            var animation = new RageForge.Gta5.Writers.GltfAnimation(clip.Name, [.. channels.Select(c => new RageForge.Gta5.Writers.GltfChannel(c.Bone,
-                c.Rotation ? RageForge.Gta5.Writers.GltfPath.Rotation : RageForge.Gta5.Writers.GltfPath.Translation, c.Times, c.Values))]);
-            File.WriteAllBytes(Path.Combine(output, RageForge.Gta5.Writers.GltfWriter.SafeName(clip.Name) + ".glb"),
-                RageForge.Gta5.Writers.GltfWriter.WriteGlb([], [], bones: bones, animations: [animation]));
-            written++;
-            Console.WriteLine($"{clip.Name}: {clip.Duration:F2} s, {channels.Count} channels on {on}, {channels.Max(c => c.Times[^1]):F2} s sampled");
         }
         return written;
     }
 
-    private static byte[] ActorGlb(string name, IReadOnlyList<RageForge.Gta6.Model.DecodedMesh> source, RageForge.Gta6.Model.Skeleton rig, List<RageForge.Gta6.Anim.SampledChannel> channels)
+    private static byte[] AnimatedGlb(string name, IReadOnlyList<RageForge.Gta6.Model.DecodedMesh> source, RageForge.Gta6.Model.Skeleton rig, bool ownSkeleton,
+        List<RageForge.Gta6.Anim.SampledChannel> channels, RageForge.Gta6.Anim.Clip? moverOf)
     {
         var meshes = new List<RageForge.Gta5.Writers.GltfMesh>();
         var materials = new List<RageForge.Gta5.Writers.GltfMaterial>();
         var byTexture = new Dictionary<(object?, object?, RageForge.Gta5.Writers.GltfAlpha), int>();
         foreach (var m in source)
         {
-            if (m.Positions.Count == 0 || m.Indices.Count < 3 || RageForge.Gta6.Anim.Poser.Skin(m, rig) is not { } skin) continue;
+            if (m.Positions.Count == 0 || m.Indices.Count < 3 || RageForge.Gta6.Anim.Poser.Skin(m, rig, ownSkeleton) is not { } skin) continue;
             var uv = m.Uvs.Count > 0 && m.Uvs[0].Uv.Count == m.Positions.Count ? m.Uvs[0].Uv : null;
             var alpha = m.TextureCutout ? RageForge.Gta5.Writers.GltfAlpha.Mask : m.IsTranslucent ? RageForge.Gta5.Writers.GltfAlpha.Blend : RageForge.Gta5.Writers.GltfAlpha.Opaque;
             var texture = uv is null ? null : m.Texture;
@@ -214,7 +229,15 @@ static class WorldDataCommands
                 [.. m.Indices], material, skin.Joints, skin.Weights));
         }
         var bones = rig.Bones.Select(b => new RageForge.Gta5.Writers.GltfBone(b.Name, b.Parent, b.Bind)).ToList();
-        var animation = new RageForge.Gta5.Writers.GltfAnimation(name, [.. channels.Select(c => new RageForge.Gta5.Writers.GltfChannel(c.Bone,
+        var all = new List<RageForge.Gta6.Anim.SampledChannel>(channels);
+        if (moverOf is not null && RageForge.Gta6.Anim.ClipSampler.SampleMover(moverOf, bones.Count) is { Count: > 0 } mover)
+        {
+            int at = bones.Count;
+            bones = [.. bones.Select(b => b.Parent < 0 ? b with { Parent = at } : b)];
+            bones.Add(new RageForge.Gta5.Writers.GltfBone("mover", -1, System.Numerics.Matrix4x4.Identity));
+            all.AddRange(mover);
+        }
+        var animation = new RageForge.Gta5.Writers.GltfAnimation(name, [.. all.Select(c => new RageForge.Gta5.Writers.GltfChannel(c.Bone,
             c.Rotation ? RageForge.Gta5.Writers.GltfPath.Rotation : RageForge.Gta5.Writers.GltfPath.Translation, c.Times, c.Values))]);
         return RageForge.Gta5.Writers.GltfWriter.WriteGlb(meshes, materials, bones: bones, animations: [animation]);
     }
