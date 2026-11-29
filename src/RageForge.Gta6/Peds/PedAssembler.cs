@@ -6,7 +6,7 @@ using RageForge.Gta6.Ttpf;
 
 namespace RageForge.Gta6.Peds;
 
-public sealed record AssembledPed(PedCharacter Character, IReadOnlyList<IReadOnlyList<DecodedMesh>> Pieces, string? FaceSource)
+public sealed record AssembledPed(PedCharacter Character, IReadOnlyList<IReadOnlyList<DecodedMesh>> Pieces, string? FaceSource, IReadOnlyList<Skeleton>? Skeletons = null)
 {
     public IReadOnlyList<DecodedMesh> Meshes { get; } = [.. Pieces.SelectMany(p => p)];
 
@@ -27,13 +27,17 @@ public static class PedAssembler
     public static AssembledPed Assemble(string gameRoot, PedCharacter character, TextureCatalog catalog, FacePresets faces, Wardrobe? wardrobe = null)
     {
         var pieces = new IReadOnlyList<DecodedMesh>[character.Pieces.Count];
+        var skeletons = new List<Skeleton>[character.Pieces.Count];
         Parallel.For(0, pieces.Length, i =>
         {
             var e = character.Pieces[i].Entry;
+            skeletons[i] = [];
             try
             {
-                var meshes = Drawable.ExtractMeshes(e.Load(Path.Combine(gameRoot, e.Archive), withGfx: true), catalog);
+                var resource = e.Load(Path.Combine(gameRoot, e.Archive), withGfx: true);
+                var meshes = Drawable.ExtractMeshes(resource, catalog);
                 pieces[i] = character.Pieces[i].Slot == PedSlot.Clothing && AtRoot(meshes) ? [] : meshes;
+                skeletons[i] = Skeleton.FindAll(resource);
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException)
             {
@@ -72,7 +76,7 @@ public static class PedAssembler
                 }
             }
         }
-        return new AssembledPed(character, pieces, source);
+        return new AssembledPed(character, pieces, source, [.. skeletons.SelectMany(s => s)]);
     }
 
     private static bool AtRoot(List<DecodedMesh> meshes)

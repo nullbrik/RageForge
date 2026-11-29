@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
+using RageForge.Gta6.Anim;
 using RageForge.Gta6.Index;
 using RageForge.Gta6.Model;
 using RageForge.Gta6.Peds;
@@ -50,6 +51,153 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
     [ObservableProperty] private bool _isLoading;
     [ObservableProperty] private string _info = "Pick a character to assemble it.";
     [ObservableProperty] private string _listInfo = string.Empty;
+    [ObservableProperty] private string _animationSearch = string.Empty;
+    [ObservableProperty] private ObservableCollection<string> _animationDictionaries = [];
+    [ObservableProperty] private string? _selectedDictionary;
+    [ObservableProperty] private ObservableCollection<string> _clips = [];
+    [ObservableProperty] private string? _selectedClip;
+    [ObservableProperty] private string _animationInfo = "Type part of a dictionary name (e.g. idle, walk, fast_rope).";
+
+    public event Action? PoseChanged;
+
+    private Task<AnimationCatalog>? _animations;
+    private IReadOnlyList<IndexEntry>? _animationsFrom;
+    private Task<List<Skeleton>>? _bodies;
+    private CancellationTokenSource? _animationCts;
+    private ClipDictionary? _clipDictionary;
+    private Poser? _poser;
+    private Avalonia.Threading.DispatcherTimer? _timer;
+    private readonly System.Diagnostics.Stopwatch _playClock = new();
+
+    partial void OnAnimationSearchChanged(string value) => _ = SearchAnimationsAsync();
+
+    partial void OnSelectedDictionaryChanged(string? value) => _ = OpenDictionaryAsync(value);
+
+    partial void OnSelectedClipChanged(string? value) => PlayClip(value);
+
+    private Task<AnimationCatalog> Animations()
+    {
+        var index = _index();
+        var root = _gameRoot();
+        if (_animations is null || !ReferenceEquals(_animationsFrom, index))
+        {
+            _animationsFrom = index;
+            _animations = Task.Run(() => AnimationCatalog.Load(root, index, GameIndexer.DefaultIndexDir));
+        }
+        return _animations;
+    }
+
+    private Task<List<Skeleton>> Bodies()
+    {
+        var index = _index();
+        var root = _gameRoot();
+        return _bodies ??= Task.Run(() => new[] { "ambient_malebody", "ambient_femalebody" }
+            .Select(n => index.Where(e => e.Name.Equals(n, StringComparison.OrdinalIgnoreCase)).MaxBy(e => e.Size))
+            .OfType<IndexEntry>()
+            .Select(e => Skeleton.Find(e.Load(Path.Combine(root, e.Archive), withGfx: false)))
+            .OfType<Skeleton>().ToList());
+    }
+
+    private async Task SearchAnimationsAsync()
+    {
+        _animationCts?.Cancel();
+        _animationCts?.Dispose();
+        var cts = _animationCts = new CancellationTokenSource();
+        var search = AnimationSearch.Trim();
+        try
+        {
+            await Task.Delay(200, cts.Token);
+            if (search.Length < 2)
+            {
+                AnimationDictionaries = [];
+                return;
+            }
+            if (_animations is null || !_animations.IsCompleted) AnimationInfo = "Listing animation dictionaries (first time only)...";
+            var catalog = await Animations();
+            if (cts.IsCancellationRequested) return;
+            var matches = await Task.Run(() => catalog.Dictionaries.Select(d => d.Name)
+                .Where(n => n.Contains(search, StringComparison.OrdinalIgnoreCase)).Take(500).ToList(), cts.Token);
+            AnimationDictionaries = new ObservableCollection<string>(matches);
+            AnimationInfo = $"{matches.Count:N0}{(matches.Count == 500 ? "+" : "")} dictionaries match ({catalog.Dictionaries.Count:N0} in all)";
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            AnimationInfo = ex.Message;
+        }
+    }
+
+    private async Task OpenDictionaryAsync(string? name)
+    {
+        StopAnimation();
+        Clips = [];
+        _clipDictionary = null;
+        if (name is null) return;
+        try
+        {
+            var catalog = await Animations();
+            var entry = catalog.Dictionaries.FirstOrDefault(d => d.Name == name);
+            if (entry is null) return;
+            var dictionary = await Task.Run(() => catalog.Open(entry));
+            if (SelectedDictionary != name) return;
+            _clipDictionary = dictionary;
+            Clips = new ObservableCollection<string>(dictionary?.Clips.Where(c => c.Bindings.Count > 0).Select(c => c.Name).Order() ?? Enumerable.Empty<string>());
+            AnimationInfo = dictionary is null ? $"{name}: not a readable clip dictionary" : $"{Clips.Count} clips in {name}";
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException)
+        {
+            AnimationInfo = $"{name}: {ex.Message}";
+        }
+    }
+
+    private void PlayClip(string? name)
+    {
+        StopAnimation();
+        if (name is null || _poser is null || _clipDictionary?.Clips.FirstOrDefault(c => c.Name == name) is not { } clip) return;
+        _poser.Play(clip);
+        if (_poser.Duration <= 0)
+        {
+            AnimationInfo = $"{name}: no track drives this skeleton";
+            return;
+        }
+        AnimationInfo = $"{name}: {_poser.Duration:F2} s on {_poser.SkinnedMeshes} meshes";
+        _playClock.Restart();
+        _timer = new Avalonia.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(33), Avalonia.Threading.DispatcherPriority.Render, (_, _) =>
+        {
+            if (_poser is not { Duration: > 0 } poser) return;
+            poser.Apply((float)(_playClock.Elapsed.TotalSeconds % poser.Duration));
+            PoseChanged?.Invoke();
+        });
+        _timer.Start();
+    }
+
+    public async Task ShowByNameAsync(string ped, string? animation)
+    {
+        Search = ped;
+        for (int k = 0; k < 600 && !Peds.Any(p => p.Name.Equals(ped, StringComparison.OrdinalIgnoreCase)); k++) await Task.Delay(100);
+        SelectedPed = Peds.FirstOrDefault(p => p.Name.Equals(ped, StringComparison.OrdinalIgnoreCase));
+        if (animation?.Split(':') is not [var dictionary, var clip]) return;
+        AnimationSearch = dictionary;
+        for (int k = 0; k < 1200 && !AnimationDictionaries.Contains(dictionary); k++) await Task.Delay(100);
+        SelectedDictionary = dictionary;
+        for (int k = 0; k < 600 && !Clips.Contains(clip); k++) await Task.Delay(100);
+        for (int k = 0; k < 600 && (IsLoading || _poser is null); k++) await Task.Delay(100);
+        SelectedClip = clip;
+    }
+
+    [CommunityToolkit.Mvvm.Input.RelayCommand]
+    private void StopAnimation()
+    {
+        _timer?.Stop();
+        _timer = null;
+        if (_poser is not null)
+        {
+            _poser.Rest();
+            PoseChanged?.Invoke();
+        }
+    }
 
     partial void OnSearchChanged(string value) => _ = RefreshAsync(debounce: true);
 
@@ -167,7 +315,13 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
             var catalog = await _catalog();
             var assembled = await AssembleAsync(ped, catalog, cts.Token);
             if (cts.IsCancellationRequested) return;
+            _timer?.Stop();
+            _timer = null;
+            var bodies = await Bodies();
+            _poser = await Task.Run(() => Poser.Create(assembled.Meshes, [.. bodies.Select(b => Skeleton.Compose(assembled.Skeletons ?? [], b))]));
+            if (cts.IsCancellationRequested) return;
             Meshes = assembled.Meshes;
+            if (SelectedClip is { } clip) PlayClip(clip);
             long verts = assembled.Meshes.Sum(m => (long)m.Positions.Count);
             Info = $"{ped.Name}    {ped.KindLabel}    {ped.Pieces.Count} pieces    {assembled.Meshes.Count} meshes ({assembled.Textured} textured)    {verts:N0} vertices"
                 + (assembled.FaceSource is { } f && f != ped.Head?.Name ? $"    face borrowed from {f}" : string.Empty);
@@ -188,6 +342,9 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
 
     public void Dispose()
     {
+        _timer?.Stop();
+        _animationCts?.Cancel();
+        _animationCts?.Dispose();
         _filterCts?.Cancel();
         _filterCts?.Dispose();
         _loadCts?.Cancel();

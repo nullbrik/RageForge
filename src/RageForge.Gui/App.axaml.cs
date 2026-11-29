@@ -46,7 +46,7 @@ public partial class App : Application
     }
 
     private static bool HasDirectOpen(string[] args) =>
-        Array.IndexOf(args, "--open") >= 0 || Array.IndexOf(args, "--world") >= 0 || Array.IndexOf(args, "--time") >= 0
+        Array.IndexOf(args, "--open") >= 0 || Array.IndexOf(args, "--world") >= 0 || Array.IndexOf(args, "--ped") >= 0 || Array.IndexOf(args, "--time") >= 0
         || Array.IndexOf(args, "--gta5-stream") >= 0;
 
     private static async Task StartAsync(IClassicDesktopStyleApplicationLifetime desktop, SplashWindow splash)
@@ -146,6 +146,11 @@ public partial class App : Application
             }
             if (Option(args, "--weather") is { } weather)
                 vm.World.Weather = weather;
+            if (Option(args, "--ped") is { } ped)
+            {
+                vm.IsPedsMode = true;
+                await vm.Peds.ShowByNameAsync(ped, Option(args, "--anim"));
+            }
             int w = Array.IndexOf(args, "--world");
             if (w >= 0 && w + 1 < args.Length)
                 vm.OpenWorldByName(args[w + 1]);

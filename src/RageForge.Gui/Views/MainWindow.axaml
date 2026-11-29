@@ -304,6 +304,20 @@
             <GridSplitter Grid.Column="1" Width="1" Background="{DynamicResource RfBorder}" ResizeDirection="Columns" />
             <Panel Grid.Column="2" Background="{DynamicResource RfViewport}">
                 <c:ModelViewport Name="PedViewport" Meshes="{Binding Meshes}" />
+                <Border HorizontalAlignment="Right" VerticalAlignment="Top" Width="300" Margin="8" Padding="8" CornerRadius="4"
+                        Background="#CC1E1E22">
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="Animation" FontWeight="SemiBold" Foreground="White" />
+                        <TextBox Text="{Binding AnimationSearch}" PlaceholderText="Dictionary (idle, walk, fast_rope...)" />
+                        <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding AnimationDictionaries}" SelectedItem="{Binding SelectedDictionary}"
+                                  PlaceholderText="Dictionary" MaxDropDownHeight="400" />
+                        <ListBox ItemsSource="{Binding Clips}" SelectedItem="{Binding SelectedClip}" MaxHeight="220" Background="Transparent" />
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="{Binding AnimationInfo}" Foreground="#B0FFFFFF" FontSize="11" TextWrapping="Wrap" VerticalAlignment="Center" />
+                            <Button Grid.Column="1" Content="Stop" Command="{Binding StopAnimationCommand}" Margin="6,0,0,0" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
                 <Border VerticalAlignment="Bottom" HorizontalAlignment="Stretch" Background="#99000000" Padding="10,5" IsHitTestVisible="False">
                     <Grid ColumnDefinitions="*,Auto">
                         <StackPanel>

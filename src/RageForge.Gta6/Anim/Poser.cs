@@ -1,0 +1,184 @@
+/* RAGEFORGE - Poser */
+
+using System.Numerics;
+using RageForge.Gta6.Model;
+
+namespace RageForge.Gta6.Anim;
+
+public sealed class Poser
+{
+    private sealed record Target(DecodedMesh Mesh, Vec3[] Positions, Vec3[]? Normals, int[] Joints, float[] Weights);
+
+    private readonly Skeleton _rig;
+    private readonly Matrix4x4[] _inverseBind;
+    private readonly Matrix4x4[] _rest;
+    private readonly List<Target> _targets;
+    private readonly Matrix4x4[] _world;
+    private readonly Matrix4x4[] _skin;
+    private SampledChannel?[] _rotation = [];
+    private SampledChannel?[] _translation = [];
+
+    public int SkinnedMeshes => _targets.Count;
+    public float Duration { get; private set; }
+
+    private Poser(Skeleton rig, List<Target> targets)
+    {
+        _rig = rig;
+        _targets = targets;
+        int n = rig.Bones.Count;
+        _inverseBind = new Matrix4x4[n];
+        _rest = new Matrix4x4[n];
+        _world = new Matrix4x4[n];
+        _skin = new Matrix4x4[n];
+        for (int i = 0; i < n; i++)
+        {
+            var b = rig.Bones[i];
+            _inverseBind[i] = Matrix4x4.Invert(b.Bind, out var inv) ? inv : Matrix4x4.Identity;
+            _rest[i] = Local(b, b.Rotation, b.Translation);
+        }
+    }
+
+    private static Matrix4x4 Local(Bone b, Quaternion rotation, Vector3 translation) =>
+        Matrix4x4.CreateScale(b.Scale) * Matrix4x4.CreateFromQuaternion(rotation) * Matrix4x4.CreateTranslation(translation);
+
+    public static Poser? Create(IReadOnlyList<DecodedMesh> meshes, IReadOnlyList<Skeleton> rigs)
+    {
+        Poser? best = null;
+        foreach (var rig in rigs)
+        {
+            var targets = new List<Target>();
+            foreach (var m in meshes)
+                if (Bind(m, rig) is { } t) targets.Add(t);
+            if (targets.Count > (best?._targets.Count ?? 0)) best = new Poser(rig, targets);
+        }
+        return best;
+    }
+
+    private static Target? Bind(DecodedMesh m, Skeleton rig)
+    {
+        if (m.Joints is not { } joints || m.Weights is not { } weights || m.BonePalette is not { } palette) return null;
+        int vc = m.Positions.Count;
+        if (joints.Length < 4 * vc || weights.Length < 4 * vc) return null;
+        var outJoints = new int[4 * vc];
+        var outWeights = new float[4 * vc];
+        for (int v = 0; v < vc; v++)
+        {
+            int sum = 0;
+            for (int k = 0; k < 4; k++) sum += weights[4 * v + k];
+            for (int k = 0; k < 4; k++)
+            {
+                int i = 4 * v + k;
+                if (weights[i] == 0 || sum == 0) continue;
+                if (joints[i] >= palette.Length || rig.IndexOf(palette[joints[i]]) is not { } bone) return null;
+                outJoints[i] = bone;
+                outWeights[i] = weights[i] / (float)sum;
+            }
+        }
+        return new Target(m, [.. m.Positions], m.Normals is { } n && n.Count == vc ? [.. n] : null, outJoints, outWeights);
+    }
+
+    public void Play(Clip clip)
+    {
+        int n = _rig.Bones.Count;
+        _rotation = new SampledChannel?[n];
+        _translation = new SampledChannel?[n];
+        Duration = 0;
+        foreach (var c in ClipSampler.Sample(clip, _rig))
+        {
+            (c.Rotation ? _rotation : _translation)[c.Bone] = c;
+            Duration = MathF.Max(Duration, c.Times[^1]);
+        }
+    }
+
+    public void Rest()
+    {
+        _rotation = [];
+        _translation = [];
+        Apply(-1);
+    }
+
+    private static (int A, int B, float T) Find(float[] times, float t)
+    {
+        if (t <= times[0]) return (0, 0, 0);
+        if (t >= times[^1]) return (times.Length - 1, times.Length - 1, 0);
+        int hi = Array.BinarySearch(times, t);
+        if (hi >= 0) return (hi, hi, 0);
+        hi = ~hi;
+        int lo = hi - 1;
+        return (lo, hi, (t - times[lo]) / MathF.Max(times[hi] - times[lo], 1e-6f));
+    }
+
+    private Matrix4x4 Animated(int i, float t)
+    {
+        var b = _rig.Bones[i];
+        if (t < 0 || (_rotation.Length == 0 || _rotation[i] is null) && (_translation.Length == 0 || _translation[i] is null)) return _rest[i];
+        var rotation = b.Rotation;
+        var translation = b.Translation;
+        if (_rotation[i] is { } r)
+        {
+            var (a, c, k) = Find(r.Times, t);
+            var qa = new Quaternion(r.Values[a].X, r.Values[a].Y, r.Values[a].Z, r.Values[a].W);
+            var qc = new Quaternion(r.Values[c].X, r.Values[c].Y, r.Values[c].Z, r.Values[c].W);
+            rotation = Quaternion.Normalize(Quaternion.Slerp(qa, qc, k));
+        }
+        if (_translation[i] is { } tr)
+        {
+            var (a, c, k) = Find(tr.Times, t);
+            translation = Vector3.Lerp(new Vector3(tr.Values[a].X, tr.Values[a].Y, tr.Values[a].Z), new Vector3(tr.Values[c].X, tr.Values[c].Y, tr.Values[c].Z), k);
+        }
+        return Local(b, rotation, translation);
+    }
+
+    public void Apply(float time)
+    {
+        int n = _rig.Bones.Count;
+        var done = new bool[n];
+        for (int i = 0; i < n; i++) World(i, time, done);
+        for (int i = 0; i < n; i++) _skin[i] = _inverseBind[i] * _world[i];
+        Parallel.ForEach(_targets, target =>
+        {
+            var positions = target.Mesh.Positions;
+            var normals = target.Normals is not null ? target.Mesh.Normals : null;
+            for (int v = 0; v < target.Positions.Length; v++)
+            {
+                var p = new Vector3(target.Positions[v].X, target.Positions[v].Y, target.Positions[v].Z);
+                var nrm = target.Normals is { } tn ? new Vector3(tn[v].X, tn[v].Y, tn[v].Z) : Vector3.Zero;
+                Vector3 sp = Vector3.Zero, sn = Vector3.Zero;
+                float total = 0;
+                for (int k = 0; k < 4; k++)
+                {
+                    float w = target.Weights[4 * v + k];
+                    if (w == 0) continue;
+                    var m = _skin[target.Joints[4 * v + k]];
+                    sp += w * Vector3.Transform(p, m);
+                    sn += w * Vector3.TransformNormal(nrm, m);
+                    total += w;
+                }
+                if (total == 0) continue;
+                positions[v] = new Vec3(sp.X, sp.Y, sp.Z);
+                if (normals is not null && sn.LengthSquared() > 1e-12f)
+                {
+                    sn = Vector3.Normalize(sn);
+                    normals[v] = new Vec3(sn.X, sn.Y, sn.Z);
+                }
+            }
+        });
+    }
+
+    private void World(int i, float time, bool[] done)
+    {
+        if (done[i]) return;
+        int parent = _rig.Bones[i].Parent;
+        var local = Animated(i, time);
+        if (parent >= 0 && parent < done.Length && parent != i)
+        {
+            World(parent, time, done);
+            _world[i] = local * _world[parent];
+        }
+        else
+        {
+            _world[i] = local;
+        }
+        done[i] = true;
+    }
+}

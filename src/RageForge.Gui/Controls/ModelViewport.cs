@@ -279,6 +279,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         public readonly List<GpuMesh> OwnedMeshes = [];
         public readonly List<object> Textures = [];
         public readonly List<(uint Archetype, int Tint)> Shared = [];
+        public readonly List<(DecodedMesh Mesh, List<Vec2>? Uv, int Vbo)> Posable = [];
         public int Level;
     }
 
@@ -418,6 +419,13 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private readonly string? _benchLog = Environment.GetEnvironmentVariable("RAGEFORGE_BENCH");
     private readonly bool _benchFly = Environment.GetEnvironmentVariable("RAGEFORGE_BENCH_STILL") is null;
     private static readonly object SingleKey = new();
+    private static readonly object PoseKey = new();
+
+    public void RefreshPose()
+    {
+        _pending.Enqueue((PoseKey, null, 0));
+        RequestNextFrameRendering();
+    }
 
     private GenerateMipmapFn? _generateMipmap;
     private Uniform4fFn? _uniform4f;
@@ -1726,7 +1734,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         _msFbo = _msColor = _msDepth = _msW = _msH = 0;
     }
 
-    private bool ProcessPending(GlInterface gl)
+    private unsafe bool ProcessPending(GlInterface gl)
     {
         bool dequeued = false;
         while (_pending.TryDequeue(out var op))
@@ -1741,6 +1749,19 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _chunkVersion++;
             if (_chunks.Remove(op.Key, out var old))
                 FreeChunk(gl, old);
+            if (ReferenceEquals(op.Key, PoseKey))
+            {
+                if (_chunks.TryGetValue(SingleKey, out var posed))
+                    foreach (var (pm, puv, vbo) in posed.Posable)
+                    {
+                        var data = Vertices(pm, puv, null);
+                        gl.BindBuffer(GL_ARRAY_BUFFER, vbo);
+                        fixed (float* pd = data)
+                            gl.BufferData(GL_ARRAY_BUFFER, (IntPtr)((long)data.Length * sizeof(float)), (IntPtr)pd, GL_STATIC_DRAW);
+                    }
+                gl.BindBuffer(GL_ARRAY_BUFFER, 0);
+                continue;
+            }
             if (ReferenceEquals(op.Key, SingleKey))
             {
                 if (Meshes is { } meshes)
@@ -2289,6 +2310,38 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         return new GpuGroup(vaos, instanceVbo, group.Transforms.Length, ToYUp(group.Center), group.Radius, group.Small) { MaxDistance = group.MaxDistance, LodIds = group.LodIds };
     }
 
+    private static float[] Vertices(DecodedMesh m, List<Vec2>? uv, List<Vec2>? layerUv)
+    {
+        int vc = m.Positions.Count;
+        m.KeepVertexAlpha();
+        m.KeepVertexTint();
+        var alpha = m.VertexAlpha is { } va && va.Length == vc ? va : null;
+        var tints = m.VertexTint is { } vt && vt.Length == 4 * vc ? vt : null;
+        var normals = MeshNormals.Compute(m);
+        var verts = new float[vc * SceneBatcher.Stride];
+        for (int i = 0; i < vc; i++)
+        {
+            int o = i * SceneBatcher.Stride;
+            verts[o] = m.Positions[i].X;
+            verts[o + 1] = m.Positions[i].Y;
+            verts[o + 2] = m.Positions[i].Z;
+            verts[o + 3] = SceneBatcher.PackNormal(normals[i], alpha is null ? (byte)255 : alpha[i]);
+            if (uv is not null)
+            {
+                verts[o + 4] = uv[i].U;
+                verts[o + 5] = uv[i].V;
+            }
+            if (layerUv is not null)
+            {
+                verts[o + 6] = layerUv[i].U;
+                verts[o + 7] = layerUv[i].V;
+            }
+            verts[o + 8] = tints is null ? SceneBatcher.White : BitConverter.UInt32BitsToSingle(BitConverter.ToUInt32(tints, 4 * i));
+            verts[o + 9] = -1f;
+        }
+        return verts;
+    }
+
     private Chunk UploadMeshes(GlInterface gl, IReadOnlyList<DecodedMesh> meshes)
     {
         var chunk = new Chunk();
@@ -2300,36 +2353,12 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             var terrain = uv is not null && m.Terrain is { LayerUv: { } lu } t && lu.Count == vc ? t : null;
             var layerUv = terrain?.LayerUv;
             if (m.Pass == MaterialPass.Decal && m.Texture is null && terrain is null) continue;
-            m.KeepVertexAlpha();
-            m.KeepVertexTint();
-            var alpha = m.VertexAlpha is { } va && va.Length == vc ? va : null;
-            var tints = m.VertexTint is { } vt && vt.Length == 4 * vc ? vt : null;
-            var normals = MeshNormals.Compute(m);
-            var verts = new float[vc * SceneBatcher.Stride];
-            for (int i = 0; i < vc; i++)
-            {
-                int o = i * SceneBatcher.Stride;
-                verts[o] = m.Positions[i].X;
-                verts[o + 1] = m.Positions[i].Y;
-                verts[o + 2] = m.Positions[i].Z;
-                verts[o + 3] = SceneBatcher.PackNormal(normals[i], alpha is null ? (byte)255 : alpha[i]);
-                if (uv is not null)
-                {
-                    verts[o + 4] = uv[i].U;
-                    verts[o + 5] = uv[i].V;
-                }
-                if (layerUv is not null)
-                {
-                    verts[o + 6] = layerUv[i].U;
-                    verts[o + 7] = layerUv[i].V;
-                }
-                verts[o + 8] = tints is null ? SceneBatcher.White : BitConverter.UInt32BitsToSingle(BitConverter.ToUInt32(tints, 4 * i));
-                verts[o + 9] = -1f;
-            }
+            var verts = Vertices(m, uv, layerUv);
             var tex = uv is not null && terrain is null ? m.Texture : null;
             var nrm = uv is not null ? m.NormalMap : null;
             bool blend = tex is not null && !m.TextureCutout && m.Pass is MaterialPass.Alpha or MaterialPass.Decal;
             var mesh = UploadGeometry(gl, chunk, verts, [.. m.Indices], tex, nrm, m.TextureCutout, blend, terrain?.Mask, terrain?.Layers, m.Emissive, null, m.Bumpiness, m.Coverage, decal: m.Pass == MaterialPass.Decal);
+            if (terrain is null) chunk.Posable.Add((m, uv, mesh.Vbo));
             chunk.Batches.Add(new GpuBatch(mesh, Vector3.Zero, float.PositiveInfinity, false, m.Indices.Count / 3));
         }
         return chunk;
