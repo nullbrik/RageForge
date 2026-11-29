@@ -56,6 +56,7 @@ public sealed partial class GameListViewModel : ViewModelBase
     public event Action<Vector3, float, float>? StreamStarted;
     public event Action<float[], IReadOnlyList<Vector4>>? WaterReady;
     public event Action<float[]>? LightsReady;
+    public event Action<IReadOnlyList<Gta5LodLight>>? LodLightsChanged;
 
     public Func<int> UploadBacklog { get; set; } = () => 0;
 
@@ -206,8 +207,6 @@ public sealed partial class GameListViewModel : ViewModelBase
 
     public RageForge.Gta5.Maps.Gta5LodTree? LodTree => _streamer?.Tree;
 
-    public IReadOnlyList<RageForge.Gta5.Maps.Gta5LodLight>? LodLights => _streamer?.Index.LodLights;
-
     private void Attach(Gta5MapStreamer streamer)
     {
         if (ReferenceEquals(streamer, _streamer)) return;
@@ -218,6 +217,7 @@ public sealed partial class GameListViewModel : ViewModelBase
         streamer.NativeFormats = f => NativeFormats(f);
         streamer.ChunkReady += (chunk, scene) => ChunkReady?.Invoke(chunk, scene);
         streamer.ChunkDropped += chunk => ChunkDropped?.Invoke(chunk);
+        streamer.LodLightsChanged += lights => LodLightsChanged?.Invoke(lights);
         streamer.InfoChanged += (info, loading) =>
         {
             if (!IsStreaming) return;

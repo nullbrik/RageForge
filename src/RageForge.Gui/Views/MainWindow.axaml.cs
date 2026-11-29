@@ -89,14 +89,15 @@ public partial class MainWindow : Window
             vm.GameWorld.StreamStarted += (target, radius, camera) =>
             {
                 GameWorldViewport.LodTree = vm.GameWorld.LodTree;
-                GameWorldViewport.SetLodLights(vm.GameWorld.LodLights);
+                GameWorldViewport.SetLodLights(null);
                 GameWorldViewport.BeginStreaming(target, radius, camera);
             };
             vm.GameWorld.StreamSwapped += () =>
             {
                 GameWorldViewport.LodTree = vm.GameWorld.LodTree;
-                GameWorldViewport.SetLodLights(vm.GameWorld.LodLights);
+                GameWorldViewport.SetLodLights(null);
             };
+            vm.GameWorld.LodLightsChanged += lights => Avalonia.Threading.Dispatcher.UIThread.Post(() => GameWorldViewport.SetLodLights(lights));
             vm.GameWorld.WaterReady += (triangles, holes) => GameWorldViewport.SetWater(triangles, holes);
             vm.GameWorld.LightsReady += lights => GameWorldViewport.SetLights(lights);
             vm.GameWorld.WeatherChanged += cycle => GameWorldViewport.AtmosphereSource = cycle is null ? null : hours => RageForge.Gui.Sources.Gta5Atmosphere.From(cycle, hours);

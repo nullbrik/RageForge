@@ -63,6 +63,18 @@ public sealed class Gta5MapStreamer
     public event Action<Gta5Chunk, Scene>? ChunkReady;
     public event Action<Gta5Chunk>? ChunkDropped;
     public event Action<string, bool>? InfoChanged;
+    public event Action<IReadOnlyList<Gta5LodLight>>? LodLightsChanged;
+
+    private string _lightMaps = string.Empty;
+
+    private void UpdateLodLights()
+    {
+        var maps = _loaded.Keys.Select(c => c.Map).Where(Index.HasLodLights).Order().ToList();
+        string key = string.Join(',', maps);
+        if (key == _lightMaps) return;
+        _lightMaps = key;
+        LodLightsChanged?.Invoke([.. maps.SelectMany(Index.LodLightsOf)]);
+    }
 
     public Func<int> UploadBacklog { get; set; } = () => 0;
 
@@ -169,6 +181,7 @@ public sealed class Gta5MapStreamer
         _timed.Clear();
         _retiring.Clear();
         _streaming = false;
+        _lightMaps = string.Empty;
     }
 
     public static Vector3 Downtown { get; } = new(200f, -900f, 30f);
@@ -226,6 +239,7 @@ public sealed class Gta5MapStreamer
             _ = LoadAsync(chunk, _generation);
         }
         Retire(wanted);
+        UpdateLodLights();
         Report();
     }
 

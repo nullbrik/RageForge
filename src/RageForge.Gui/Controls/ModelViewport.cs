@@ -152,6 +152,15 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private delegate void ClipControlFn(int origin, int depth);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void DrawBuffersFn(int count, IntPtr buffers);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void ReadBufferFn(int source);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void CullFaceFn(int mode);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate void CompressedTexImage2DFn(int target, int level, int internalFormat, int width, int height, int border, int imageSize, IntPtr data);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
@@ -290,23 +299,29 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private const int GL_TEXTURE_2D_ARRAY = 0x8C1A;
     private const int ArrayUnit = 8;
     private const int LodUnit = 10;
-    private const int LightDataUnit = 11;
-    private const int LightCellUnit = 12;
-    private const int LightIndexUnit = 13;
-    private const int LightCells = 96;
-    private const float LightCellSize = 16f;
-    private const int LightTextureWidth = 1024;
-    private const int MaxLightsPerCell = 48;
-    private const int GL_RGBA32F = 0x8814;
-    private const int GL_RG32F = 0x8230;
-    private const int GL_R32F = 0x822E;
-    private const int GL_RG = 0x8227;
+    private const int GL_RGBA16F = 0x881A;
+    private const int GL_HALF_FLOAT = 0x140B;
+    private const int GL_COLOR_ATTACHMENT1 = 0x8CE1;
+    private const int GL_COLOR_ATTACHMENT2 = 0x8CE2;
+    private const int GL_COLOR_ATTACHMENT3 = 0x8CE3;
+    private const int GL_CULL_FACE = 0x0B44;
+    private const int GL_FRONT = 0x0404;
+    private const int GL_ONE = 1;
+    private const int GBufferCount = 4;
+    private const int GBufferUnit = 11;
     private IReadOnlyList<RageForge.Gta5.Maps.Gta5LodLight>? _lodLights;
     private bool _lodLightsDirty;
-    private (int X, int Z, int Hour)? _lightGridKey;
-    private int _lightDataTex, _lightCellTex, _lightIndexTex;
-    private Vector2 _lightOrigin;
-    private int _uLightData, _uLightCells, _uLightIndex, _uLightGrid, _uLightScale;
+    private bool _hdr;
+    private int _msGBuffer1, _msGBuffer2, _msGBuffer3;
+    private int _resolveFbo, _lightFbo, _resolveW, _resolveH, _resolveDepth;
+    private readonly int[] _resolveTex = new int[GBufferCount];
+    private int _deferredProgram, _dVp, _dInvVp, _dEye, _dScale, _dShape;
+    private int _toneProgram;
+    private int _sphereVao, _sphereCount, _coneVao, _coneCount;
+    private readonly int[] _volumeInstanceVbo = new int[2];
+    private readonly int[] _lightInstances = new int[2];
+    private readonly int[] _volumeVbo = new int[2];
+    private readonly int[] _volumeIbo = new int[2];
 
     public void SetLodLights(IReadOnlyList<RageForge.Gta5.Maps.Gta5LodLight>? lights)
     {
@@ -343,6 +358,9 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private BlendFuncFn? _blendFunc;
     private PolygonOffsetFn? _polygonOffset;
     private ClipControlFn? _clipControl;
+    private DrawBuffersFn? _drawBuffers;
+    private ReadBufferFn? _readBuffer;
+    private CullFaceFn? _cullFace;
     private DrawElementsInstancedFn? _drawInstanced;
     private DrawArraysInstancedFn? _drawArraysInstanced;
     private VertexAttribDivisorFn? _attribDivisor;
@@ -671,9 +689,17 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         """;
 
     private const string Finish = """
-        vec3 finish(vec3 c) {
+        vec3 tonemap(vec3 c) {
             c = c / (c + vec3(1.0)) * 1.6;
             return pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2));
+        }
+
+        vec3 finish(vec3 c) {
+        #ifdef HDR
+            return c;
+        #else
+            return tonemap(c);
+        #endif
         }
 
         vec3 applyFog(vec3 c, vec4 fog, float dist) {
@@ -693,11 +719,6 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         uniform sampler2D uTex;
         uniform sampler2D uNormalTex;
         uniform sampler2D uSpecTex;
-        uniform highp sampler2D uLightData;
-        uniform highp sampler2D uLightCells;
-        uniform highp sampler2D uLightIndex;
-        uniform vec4 uLightGrid;
-        uniform float uLightScale;
         uniform int uHasSpec;
         uniform float uSpecIntensity;
         uniform sampler2D uMask;
@@ -766,7 +787,14 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         uniform vec4 uArtificialDown;
         uniform vec4 uFog;
         uniform vec4 uEye;
+        #ifdef HDR
+        layout(location = 0) out vec4 fragColor;
+        layout(location = 1) out vec4 gAlbedo;
+        layout(location = 2) out vec4 gNormal;
+        layout(location = 3) out vec4 gSpecular;
+        #else
         out vec4 fragColor;
+        #endif
 
         vec3 perturb(vec3 n, vec3 p, vec2 uv) {
             vec2 xy = texture(uNormalTex, uv).xy * 2.0 - 1.0;
@@ -784,54 +812,6 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             if (len < 1e-20) return n;
             float inv = inversesqrt(len);
             return normalize(mat3(t * inv, b * inv, n) * m);
-        }
-
-        vec4 lightTexel(int i) {
-            return texelFetch(uLightData, ivec2(i % 1024, i / 1024), 0);
-        }
-
-        vec3 lodLights(vec3 p, vec3 n, vec3 v, vec3 albedo, float specMask) {
-            if (uLightScale <= 0.0) return vec3(0.0);
-            vec2 g = floor((p.xz - uLightGrid.xy) / uLightGrid.z);
-            if (g.x < 0.0 || g.y < 0.0 || g.x >= uLightGrid.w || g.y >= uLightGrid.w) return vec3(0.0);
-            vec2 cell = texelFetch(uLightCells, ivec2(g), 0).rg;
-            int first = int(cell.x + 0.5);
-            int count = min(int(cell.y + 0.5), 48);
-            vec3 sum = vec3(0.0);
-            vec3 refl = reflect(-v, n);
-            for (int k = 0; k < count; k++) {
-                int e = first + k;
-                int id = int(texelFetch(uLightIndex, ivec2(e % 1024, e / 1024), 0).r + 0.5) * 4;
-                vec4 t0 = lightTexel(id);
-                vec4 t1 = lightTexel(id + 1);
-                vec4 t2 = lightTexel(id + 2);
-                vec4 t3 = lightTexel(id + 3);
-                vec3 srpos = t0.xyz - p;
-                float falloff = t0.w;
-                int type = int(t2.w + 0.5);
-                if (type == 4) {
-                    vec3 ext = t2.xyz * t3.y;
-                    vec3 ab = -2.0 * ext;
-                    vec3 av = srpos - ext;
-                    float h = clamp(dot(av, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
-                    srpos = av - ab * h;
-                }
-                float ldist = length(srpos);
-                if (ldist > falloff || ldist <= 0.0) continue;
-                vec3 ldir = srpos / ldist;
-                float d = ldist / falloff;
-                float lamt = clamp((1.0 - d) / (1.0 + d * d * t1.w), 0.0, 1.0);
-                if (type == 2) {
-                    float ang = acos(clamp(-dot(ldir, t2.xyz), -1.0, 1.0));
-                    if (ang > t3.y) continue;
-                    lamt *= clamp(1.0 - (ang - t3.x) / max(t3.y - t3.x, 1e-4), 0.0, 1.0);
-                }
-                float pclit = max(dot(ldir, n), 0.0) * lamt;
-                if (pclit <= 0.0) continue;
-                float specp = max(exp(clamp(dot(refl, ldir), 0.0, 1.0) * 10.0) - 1.0, 0.0);
-                sum += t1.rgb * albedo * pclit + t1.rgb * (0.00006 * specp * specMask * lamt);
-            }
-            return sum * uLightScale;
         }
 
         void main() {
@@ -888,9 +868,113 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             vec3 color = albedo * (ambient + uLightColor.rgb * dKey + vec3(0.55, 0.65, 0.8) * dFill)
                 + uLightColor.rgb * spec * shade + ambient * rim;
             color += albedo * uEmissive;
-            color += lodLights(vWorld, n, v, albedo, specMask);
             color = applyFog(color, uFog, length(uEye.xyz - vWorld));
-            fragColor = vec4(finish(color), uBlend == 1 || uCoverage == 1 ? base.a : 1.0);
+            float outAlpha = uBlend == 1 || uCoverage == 1 ? base.a : 1.0;
+            fragColor = vec4(finish(color), outAlpha);
+            #ifdef HDR
+            gAlbedo = vec4(base.rgb, outAlpha);
+            gNormal = vec4(n * 0.5 + 0.5, outAlpha);
+            gSpecular = vec4(clamp(specMask, 0.0, 1.0), 0.0, 0.0, outAlpha);
+            #endif
+        }
+        """;
+
+    private const string DeferredLightVertexShader = """
+        layout(location = 0) in vec3 aPos;
+        layout(location = 1) in vec4 iPosFalloff;
+        layout(location = 2) in vec4 iDirType;
+        layout(location = 3) in vec4 iColour;
+        layout(location = 4) in vec4 iParams;
+        uniform mat4 uVp;
+        uniform int uShape;
+        flat out vec4 vPosFalloff;
+        flat out vec4 vDirType;
+        flat out vec4 vColour;
+        flat out vec4 vParams;
+        vec3 perp(vec3 n) {
+            vec3 a = abs(n);
+            if (a.x < a.y && a.x < a.z) return cross(n, vec3(1.0, 0.0, 0.0));
+            if (a.y < a.z) return cross(n, vec3(0.0, 1.0, 0.0));
+            return cross(n, vec3(0.0, 0.0, 1.0));
+        }
+        void main() {
+            vec3 p;
+            if (uShape == 1) {
+                vec3 d = normalize(iDirType.xyz);
+                vec3 tx = normalize(perp(d));
+                vec3 ty = cross(d, tx);
+                float r = iPosFalloff.w * tan(iParams.z);
+                p = iPosFalloff.xyz + (tx * aPos.x + ty * aPos.y) * r + d * (aPos.z * iPosFalloff.w);
+            } else {
+                p = iPosFalloff.xyz + aPos * iParams.w;
+            }
+            vPosFalloff = iPosFalloff;
+            vDirType = iDirType;
+            vColour = iColour;
+            vParams = iParams;
+            gl_Position = uVp * vec4(p, 1.0);
+        }
+        """;
+
+    private const string DeferredLightFragmentShader = """
+        flat in vec4 vPosFalloff;
+        flat in vec4 vDirType;
+        flat in vec4 vColour;
+        flat in vec4 vParams;
+        uniform highp sampler2D uDepth;
+        uniform sampler2D uAlbedo;
+        uniform sampler2D uNormal;
+        uniform sampler2D uSpecular;
+        uniform mat4 uInvVp;
+        uniform vec3 uEye;
+        uniform float uScale;
+        out vec4 fragColor;
+        void main() {
+            ivec2 px = ivec2(gl_FragCoord.xy);
+            float depth = texelFetch(uDepth, px, 0).r;
+            if (depth <= 0.0) discard;
+            vec2 ndc = gl_FragCoord.xy / vec2(textureSize(uDepth, 0)) * 2.0 - 1.0;
+            vec4 wp = uInvVp * vec4(ndc, depth, 1.0);
+            vec3 p = wp.xyz / wp.w;
+            vec3 norm = normalize(texelFetch(uNormal, px, 0).xyz * 2.0 - 1.0);
+            vec3 diffuse = pow(texelFetch(uAlbedo, px, 0).rgb, vec3(2.2));
+            float specular = texelFetch(uSpecular, px, 0).r;
+            vec3 srpos = vPosFalloff.xyz - p;
+            float falloff = vPosFalloff.w;
+            int type = int(vDirType.w + 0.5);
+            if (type == 4) {
+                vec3 ext = vDirType.xyz * vParams.z;
+                vec3 ab = -2.0 * ext;
+                vec3 av = srpos - ext;
+                float h = clamp(dot(av, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+                srpos = av - ab * h;
+            }
+            float ldist = length(srpos);
+            if (ldist > falloff || ldist <= 0.0) discard;
+            vec3 ldir = srpos / ldist;
+            float pclit = clamp(dot(ldir, norm), 0.0, 1.0);
+            float d = ldist / falloff;
+            float lamt = clamp((1.0 - d) / (1.0 + d * d * vParams.x), 0.0, 1.0);
+            if (type == 2) {
+                float ang = acos(clamp(-dot(ldir, vDirType.xyz), -1.0, 1.0));
+                if (ang > vParams.z) discard;
+                lamt *= clamp(1.0 - (ang - vParams.y) / max(vParams.z - vParams.y, 1e-4), 0.0, 1.0);
+            }
+            pclit *= lamt;
+            if (pclit <= 0.0) discard;
+            vec3 refl = reflect(normalize(p - uEye), norm);
+            float specp = max(exp(clamp(dot(refl, ldir), 0.0, 1.0) * 10.0) - 1.0, 0.0);
+            vec3 lcol = vColour.rgb;
+            vec3 spec = lcol * (0.00006 * specp * specular * lamt);
+            fragColor = vec4((lcol * diffuse * pclit + spec) * uScale, 1.0);
+        }
+        """;
+
+    private const string ToneFragmentShader = """
+        uniform highp sampler2D uHdrScene;
+        out vec4 fragColor;
+        void main() {
+            fragColor = vec4(tonemap(texelFetch(uHdrScene, ivec2(gl_FragCoord.xy), 0).rgb), 1.0);
         }
         """;
 
@@ -1081,6 +1165,16 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         {
             bool es = GlVersion.Type == GlProfileType.OpenGLES;
             string header = es ? "#version 300 es\nprecision highp float;\n" : "#version 330 core\n";
+            _storageMs = Proc<RenderbufferStorageMultisampleFn>(gl, "glRenderbufferStorageMultisample");
+            _msFailed = _storageMs is null || !gl.IsBlitFramebufferAvailable;
+            _drawBuffers = Proc<DrawBuffersFn>(gl, "glDrawBuffers");
+            _readBuffer = Proc<ReadBufferFn>(gl, "glReadBuffer");
+            _cullFace = Proc<CullFaceFn>(gl, "glCullFace");
+            var extensions = Extensions(gl);
+            _clipControl = extensions.Contains("GL_EXT_clip_control") ? Proc<ClipControlFn>(gl, "glClipControlEXT") : Proc<ClipControlFn>(gl, "glClipControl");
+            _hdr = !_msFailed && _clipControl is not null && _drawBuffers is not null && _readBuffer is not null && _cullFace is not null
+                && (extensions.Contains("GL_EXT_color_buffer_half_float") || extensions.Contains("GL_EXT_color_buffer_float") || !es);
+            if (_hdr) header += "#define HDR\n";
 
             _program = Link(gl, header + VertexShader, header + Finish + FragmentShader);
             _gridProgram = Link(gl, header + """
@@ -1115,11 +1209,6 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _uBumpiness = gl.GetUniformLocationString(_program, "uBumpiness");
             _uCoverage = gl.GetUniformLocationString(_program, "uCoverage");
             _uBillboard = gl.GetUniformLocationString(_program, "uBillboard");
-            _uLightData = gl.GetUniformLocationString(_program, "uLightData");
-            _uLightCells = gl.GetUniformLocationString(_program, "uLightCells");
-            _uLightIndex = gl.GetUniformLocationString(_program, "uLightIndex");
-            _uLightGrid = gl.GetUniformLocationString(_program, "uLightGrid");
-            _uLightScale = gl.GetUniformLocationString(_program, "uLightScale");
             _uLodVis = gl.GetUniformLocationString(_program, "uLodVis");
             _uLodOn = gl.GetUniformLocationString(_program, "uLodOn");
             _uSpecTex = gl.GetUniformLocationString(_program, "uSpecTex");
@@ -1187,13 +1276,11 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _generateMipmap = Proc<GenerateMipmapFn>(gl, "glGenerateMipmap");
             _uniform4f = Proc<Uniform4fFn>(gl, "glUniform4f");
             _uniform3f = Proc<Uniform3fFn>(gl, "glUniform3f");
-            _storageMs = Proc<RenderbufferStorageMultisampleFn>(gl, "glRenderbufferStorageMultisample");
             _blendFunc = Proc<BlendFuncFn>(gl, "glBlendFunc");
             _drawInstanced = Proc<DrawElementsInstancedFn>(gl, "glDrawElementsInstanced");
             _drawArraysInstanced = Proc<DrawArraysInstancedFn>(gl, "glDrawArraysInstanced");
             _attribDivisor = Proc<VertexAttribDivisorFn>(gl, "glVertexAttribDivisor");
             _polygonOffset = Proc<PolygonOffsetFn>(gl, "glPolygonOffset");
-            _clipControl = Extensions(gl).Contains("GL_EXT_clip_control") ? Proc<ClipControlFn>(gl, "glClipControlEXT") : Proc<ClipControlFn>(gl, "glClipControl");
             _compressedTexImage = Proc<CompressedTexImage2DFn>(gl, "glCompressedTexImage2D");
             _texStorage = Proc<TexStorage2DFn>(gl, "glTexStorage2D");
             _texStorage3D = Proc<TexStorage3DFn>(gl, "glTexStorage3D");
@@ -1201,10 +1288,29 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _compressedTexSubImage = Proc<CompressedTexSubImage2DFn>(gl, "glCompressedTexSubImage2D");
             _texSubImage2D = Proc<TexSubImage2DFn>(gl, "glTexSubImage2D");
             Volatile.Write(ref _native, _compressedTexImage is null ? [] : NativeFormats(gl, es));
-            _msFailed = _storageMs is null || !gl.IsBlitFramebufferAvailable;
+            if (_hdr)
+            {
+                _deferredProgram = Link(gl, header + DeferredLightVertexShader, header + DeferredLightFragmentShader);
+                _dVp = gl.GetUniformLocationString(_deferredProgram, "uVp");
+                _dInvVp = gl.GetUniformLocationString(_deferredProgram, "uInvVp");
+                _dEye = gl.GetUniformLocationString(_deferredProgram, "uEye");
+                _dScale = gl.GetUniformLocationString(_deferredProgram, "uScale");
+                _dShape = gl.GetUniformLocationString(_deferredProgram, "uShape");
+                gl.UseProgram(_deferredProgram);
+                gl.Uniform1i(gl.GetUniformLocationString(_deferredProgram, "uDepth"), GBufferUnit);
+                gl.Uniform1i(gl.GetUniformLocationString(_deferredProgram, "uAlbedo"), GBufferUnit + 1);
+                gl.Uniform1i(gl.GetUniformLocationString(_deferredProgram, "uNormal"), GBufferUnit + 2);
+                gl.Uniform1i(gl.GetUniformLocationString(_deferredProgram, "uSpecular"), GBufferUnit + 3);
+                _toneProgram = Link(gl, header + SkyVertexShader, header + Finish + ToneFragmentShader);
+                gl.UseProgram(_toneProgram);
+                gl.Uniform1i(gl.GetUniformLocationString(_toneProgram, "uHdrScene"), GBufferUnit);
+                (_sphereVao, _sphereCount) = BuildVolume(gl, 0, LightSphere(3));
+                (_coneVao, _coneCount) = BuildVolume(gl, 1, LightCone(24));
+                gl.UseProgram(0);
+            }
             if (_benchLog is { } log)
             {
-                try { File.AppendAllText(log, $"GL {gl.GetString(GL_VERSION)} | {gl.GetString(GL_RENDERER)} | native {string.Join(' ', _native.Keys)} | {string.Join(' ', Extensions(gl).Where(e => e.Contains("clip_control") || e.Contains("depth")))}{Environment.NewLine}"); }
+                try { File.AppendAllText(log, $"GL {gl.GetString(GL_VERSION)} | {gl.GetString(GL_RENDERER)} | native {string.Join(' ', _native.Keys)} | {string.Join(' ', Extensions(gl).Where(e => e.Contains("clip_control") || e.Contains("depth") || e.Contains("color_buffer") || e.Contains("float")))}{Environment.NewLine}"); }
                 catch (IOException) { }
             }
 
@@ -1223,9 +1329,14 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                 _pending.Enqueue((SingleKey, null, 0));
             }
         }
-        catch
+        catch (Exception ex)
         {
             IsReady = false;
+            if (_benchLog is { } log)
+            {
+                try { File.AppendAllText(log, $"GL init failed: {ex.Message}{Environment.NewLine}"); }
+                catch (IOException) { }
+            }
             InitFailed?.Invoke();
         }
     }
@@ -1349,8 +1460,14 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         gl.BindFramebuffer(GL_FRAMEBUFFER, _msFbo);
         _msColor = gl.GenRenderbuffer();
         gl.BindRenderbuffer(GL_RENDERBUFFER, _msColor);
-        _storageMs(GL_RENDERBUFFER, Samples, GL_RGBA8, w, h);
+        _storageMs(GL_RENDERBUFFER, Samples, _hdr ? GL_RGBA16F : GL_RGBA8, w, h);
         gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, _msColor);
+        if (_hdr)
+        {
+            _msGBuffer1 = GBufferTarget(gl, GL_COLOR_ATTACHMENT1, w, h);
+            _msGBuffer2 = GBufferTarget(gl, GL_COLOR_ATTACHMENT2, w, h);
+            _msGBuffer3 = GBufferTarget(gl, GL_COLOR_ATTACHMENT3, w, h);
+        }
         _msDepth = gl.GenRenderbuffer();
         gl.BindRenderbuffer(GL_RENDERBUFFER, _msDepth);
         _storageMs(GL_RENDERBUFFER, Samples, _clipControl is null ? GL_DEPTH_COMPONENT24 : GL_DEPTH_COMPONENT32F, w, h);
@@ -1368,10 +1485,22 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         return true;
     }
 
+    private int GBufferTarget(GlInterface gl, int attachment, int w, int h)
+    {
+        int target = gl.GenRenderbuffer();
+        gl.BindRenderbuffer(GL_RENDERBUFFER, target);
+        _storageMs!(GL_RENDERBUFFER, Samples, GL_RGBA8, w, h);
+        gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, attachment, GL_RENDERBUFFER, target);
+        return target;
+    }
+
     private void FreeMultisample(GlInterface gl)
     {
         if (_msFbo != 0) gl.DeleteFramebuffer(_msFbo);
         if (_msColor != 0) gl.DeleteRenderbuffer(_msColor);
+        foreach (int target in new[] { _msGBuffer1, _msGBuffer2, _msGBuffer3 })
+            if (target != 0) gl.DeleteRenderbuffer(target);
+        _msGBuffer1 = _msGBuffer2 = _msGBuffer3 = 0;
         if (_msDepth != 0) gl.DeleteRenderbuffer(_msDepth);
         _msFbo = _msColor = _msDepth = _msW = _msH = 0;
     }
@@ -1989,7 +2118,9 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         _clipControl?.Invoke(GL_LOWER_LEFT, GL_ZERO_TO_ONE);
         bool reversed = _clipControl is not null;
         gl.ClearDepth(reversed ? 0f : 1f);
+        SetTargets(GBufferCount);
         gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        SetTargets(1);
         bool lodOn = UpdateLodVisibility(gl);
         gl.Enable(GL_DEPTH_TEST);
         gl.DepthFunc(reversed ? GL_GEQUAL : GL_LEQUAL);
@@ -2012,6 +2143,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         var mvp = model * vp;
 
         bool world = _streaming || Scene is not null;
+        float lightScale = 0f;
+        _gbuffer = ms && _hdr;
         var atmosphere = world ? AtmosphereSource?.Invoke(TimeOfDay) ?? Atmosphere.At(TimeOfDay) : default;
         bool shadowed = world && Shadows && atmosphere.Night < 0.5f && RenderShadows(gl, model, view, w / (float)h, near, atmosphere.Light, eye);
         if (shadowed)
@@ -2080,12 +2213,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             SetVec(_uDirAmbient, atmosphere.DirectionalAmbient * exposure, 0);
             SetVec(_uArtificialUp, atmosphere.ArtificialUp * exposure, 0);
             SetVec(_uArtificialDown, atmosphere.ArtificialDown * exposure, 0);
-            bool lights = UpdateLightGrid(gl, eye, (int)Math.Floor(TimeOfDay) % 24);
-            gl.Uniform1i(_uLightData, LightDataUnit);
-            gl.Uniform1i(_uLightCells, LightCellUnit);
-            gl.Uniform1i(_uLightIndex, LightIndexUnit);
-            _uniform4f?.Invoke(_uLightGrid, _lightOrigin.X, _lightOrigin.Y, LightCellSize, LightCells);
-            gl.Uniform1f(_uLightScale, lights ? atmosphere.HdrScale * exposure : 0f);
+            lightScale = atmosphere.HdrScale * exposure;
             SetVec(_uFog, atmosphere.Horizon, FogDensity(atmosphere));
         }
         else
@@ -2107,8 +2235,10 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
 
         UpdateDetail(eye, now, moving);
         var planes = FrustumPlanes(vp);
+        SetTargets(GBufferCount);
         DrawChunks(gl, planes, eye, DrawPass.Solid);
         DrawChunks(gl, planes, eye, DrawPass.Decal);
+        SetTargets(1);
         if (world && ShowWater && (_streaming || _aerial))
         {
             DrawWater(gl, vp, eye, far, atmosphere);
@@ -2123,7 +2253,9 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         gl.BindVertexArray(0);
         gl.ActiveTexture(GL_TEXTURE0);
 
-        if (ms)
+        if (_gbuffer && EnsureResolve(gl, w, h))
+            ComposeDeferred(gl, fb, w, h, vp, eye, lightScale);
+        else if (ms)
         {
             gl.BindFramebuffer(GL_READ_FRAMEBUFFER, _msFbo);
             gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, fb);
@@ -2558,97 +2690,254 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         }
     }
 
-    private unsafe bool UpdateLightGrid(GlInterface gl, Vector3 eye, int hour)
+    private bool _gbuffer;
+
+    private unsafe void SetTargets(int count)
     {
-        if (_lodLights is not { Count: > 0 } all) return false;
-        int cx = (int)MathF.Floor(eye.X / (LightCellSize * 8)), cz = (int)MathF.Floor(eye.Z / (LightCellSize * 8));
-        var key = (cx, cz, hour);
-        if (!_lodLightsDirty && _lightGridKey == key && _lightDataTex != 0) { BindLightTextures(gl); return true; }
-        _lodLightsDirty = false;
-        _lightGridKey = key;
-        float half = LightCells * LightCellSize * 0.5f;
-        _lightOrigin = new Vector2(MathF.Floor((eye.X - half) / LightCellSize) * LightCellSize, MathF.Floor((eye.Z - half) / LightCellSize) * LightCellSize);
-        var data = new List<float>();
-        var cells = new List<int>[LightCells * LightCells];
-        int count = 0;
-        foreach (var l in all)
+        if (!_gbuffer || _drawBuffers is not { } drawBuffers) return;
+        int* targets = stackalloc int[GBufferCount];
+        for (int i = 0; i < count; i++)
+            targets[i] = GL_COLOR_ATTACHMENT0 + i;
+        drawBuffers(count, (IntPtr)targets);
+    }
+
+    private static (float[] Vertices, ushort[] Indices) Oriented(List<Vector3> vertices, List<(int A, int B, int C)> triangles, Vector3 inside)
+    {
+        var indices = new List<ushort>(triangles.Count * 3);
+        foreach (var (a, b, c) in triangles)
         {
-            if (!l.Info.IsOnAt(hour) || l.Info.Falloff <= 0f) continue;
-            var p = ToYUp(l.Position);
+            var n = Vector3.Cross(vertices[b] - vertices[a], vertices[c] - vertices[a]);
+            var centre = (vertices[a] + vertices[b] + vertices[c]) / 3f;
+            bool outward = Vector3.Dot(n, centre - inside) > 0f;
+            indices.AddRange(outward ? [(ushort)a, (ushort)b, (ushort)c] : [(ushort)a, (ushort)c, (ushort)b]);
+        }
+        return ([.. vertices.SelectMany(v => new[] { v.X, v.Y, v.Z })], [.. indices]);
+    }
+
+    private static (float[] Vertices, ushort[] Indices) LightSphere(int detail)
+    {
+        var vertices = new List<Vector3> { -Vector3.UnitX, Vector3.UnitX, -Vector3.UnitY, Vector3.UnitY, -Vector3.UnitZ, Vector3.UnitZ };
+        var triangles = new List<(int, int, int)> { (0, 4, 2), (4, 1, 2), (1, 5, 2), (5, 0, 2), (4, 0, 3), (1, 4, 3), (5, 1, 3), (0, 5, 3) };
+        var lookup = new Dictionary<Vector3, int>();
+        for (int i = 0; i < vertices.Count; i++)
+            lookup[vertices[i]] = i;
+        int Mid(int a, int b)
+        {
+            var m = Vector3.Normalize(vertices[a] + vertices[b]);
+            if (!lookup.TryGetValue(m, out int i))
+            {
+                i = vertices.Count;
+                vertices.Add(m);
+                lookup[m] = i;
+            }
+            return i;
+        }
+        for (int d = 0; d < detail; d++)
+        {
+            var next = new List<(int, int, int)>(triangles.Count * 4);
+            foreach (var (a, b, c) in triangles)
+            {
+                int ab = Mid(a, b), bc = Mid(b, c), ca = Mid(c, a);
+                next.AddRange([(a, ab, ca), (b, bc, ab), (c, ca, bc), (ab, bc, ca)]);
+            }
+            triangles = next;
+        }
+        return Oriented(vertices, triangles, Vector3.Zero);
+    }
+
+    private static (float[] Vertices, ushort[] Indices) LightCone(int segments)
+    {
+        float k = 1f / MathF.Cos(MathF.PI / segments);
+        var vertices = new List<Vector3> { Vector3.Zero, Vector3.UnitZ };
+        var triangles = new List<(int, int, int)>();
+        for (int i = 0; i < segments; i++)
+        {
+            float a = i * MathF.Tau / segments;
+            vertices.Add(new Vector3(MathF.Cos(a) * k, MathF.Sin(a) * k, 1f));
+        }
+        for (int i = 0; i < segments; i++)
+        {
+            int r0 = 2 + i, r1 = 2 + (i + 1) % segments;
+            triangles.Add((0, r0, r1));
+            triangles.Add((1, r1, r0));
+        }
+        return Oriented(vertices, triangles, new Vector3(0f, 0f, 0.66f));
+    }
+
+    private unsafe (int Vao, int Count) BuildVolume(GlInterface gl, int slot, (float[] Vertices, ushort[] Indices) mesh)
+    {
+        int vao = gl.GenVertexArray();
+        gl.BindVertexArray(vao);
+        _volumeVbo[slot] = gl.GenBuffer();
+        gl.BindBuffer(GL_ARRAY_BUFFER, _volumeVbo[slot]);
+        fixed (float* p = mesh.Vertices)
+            gl.BufferData(GL_ARRAY_BUFFER, mesh.Vertices.Length * sizeof(float), (IntPtr)p, GL_STATIC_DRAW);
+        gl.EnableVertexAttribArray(0);
+        gl.VertexAttribPointer(0, 3, GL_FLOAT, 0, 12, IntPtr.Zero);
+        _volumeIbo[slot] = gl.GenBuffer();
+        gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER, _volumeIbo[slot]);
+        fixed (ushort* p = mesh.Indices)
+            gl.BufferData(GL_ELEMENT_ARRAY_BUFFER, mesh.Indices.Length * sizeof(ushort), (IntPtr)p, GL_STATIC_DRAW);
+        _volumeInstanceVbo[slot] = gl.GenBuffer();
+        gl.BindBuffer(GL_ARRAY_BUFFER, _volumeInstanceVbo[slot]);
+        for (int k = 0; k < 4; k++)
+        {
+            gl.EnableVertexAttribArray(1 + k);
+            gl.VertexAttribPointer(1 + k, 4, GL_FLOAT, 0, 64, (IntPtr)(k * 16));
+            _attribDivisor?.Invoke(1 + k, 1);
+        }
+        gl.BindVertexArray(0);
+        return (vao, mesh.Indices.Length);
+    }
+
+    private unsafe void UploadLodLights(GlInterface gl)
+    {
+        _lodLightsDirty = false;
+        var volumes = new[] { new List<float>(), new List<float>() };
+        foreach (var l in _lodLights ?? [])
+        {
             float falloff = l.Info.Falloff;
             int type = l.Info.Type;
+            if (falloff <= 0f || type is not (1 or 2 or 4)) continue;
+            var p = ToYUp(l.Position);
             var dir = ToYUp(l.Info.Direction);
             float inner = l.Info.ConeInnerAngle * 0.012319971f, outer = l.Info.ConeOuterAngleOrCapExt * 0.012319971f;
             if (type == 4) outer = l.Info.ConeOuterAngleOrCapExt * 0.25f;
-            float reach = falloff + (type == 4 ? outer : 0f);
-            int x0 = (int)MathF.Floor((p.X - reach - _lightOrigin.X) / LightCellSize), x1 = (int)MathF.Floor((p.X + reach - _lightOrigin.X) / LightCellSize);
-            int z0 = (int)MathF.Floor((p.Z - reach - _lightOrigin.Y) / LightCellSize), z1 = (int)MathF.Floor((p.Z + reach - _lightOrigin.Y) / LightCellSize);
-            if (x1 < 0 || z1 < 0 || x0 >= LightCells || z0 >= LightCells) continue;
             uint v = l.Rgbi;
             float intensity = (v >> 24) / 255f * 96f;
             var colour = new Vector3((v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF) / 255f * intensity;
-            data.AddRange([p.X, p.Y, p.Z, falloff, colour.X, colour.Y, colour.Z, l.Info.FalloffExponent, dir.X, dir.Y, dir.Z, type, inner, outer, 0f, 0f]);
-            for (int x = Math.Max(x0, 0); x <= Math.Min(x1, LightCells - 1); x++)
-                for (int z = Math.Max(z0, 0); z <= Math.Min(z1, LightCells - 1); z++)
-                    (cells[z * LightCells + x] ??= []).Add(count);
-            count++;
+            if (colour == Vector3.Zero) continue;
+            bool cone = type == 2 && outer < 1.4f;
+            float radius = (falloff + (type == 4 ? outer : 0f)) * 1.05f;
+            volumes[cone ? 1 : 0].AddRange([p.X, p.Y, p.Z, falloff, dir.X, dir.Y, dir.Z, type, colour.X, colour.Y, colour.Z, 0f, l.Info.FalloffExponent, inner, outer, radius]);
         }
-        var table = new float[LightCells * LightCells * 2];
-        var indices = new List<float>();
-        for (int c = 0; c < cells.Length; c++)
+        for (int slot = 0; slot < 2; slot++)
         {
-            table[c * 2] = indices.Count;
-            if (cells[c] is not { } list) continue;
-            int n = Math.Min(list.Count, MaxLightsPerCell);
-            table[c * 2 + 1] = n;
-            for (int i = 0; i < n; i++)
-                indices.Add(list[i]);
+            var data = volumes[slot].ToArray();
+            _lightInstances[slot] = data.Length / 16;
+            gl.BindBuffer(GL_ARRAY_BUFFER, _volumeInstanceVbo[slot]);
+            fixed (float* p = data)
+                gl.BufferData(GL_ARRAY_BUFFER, data.Length * sizeof(float), (IntPtr)p, GL_STATIC_DRAW);
         }
-        if (_lightDataTex == 0)
-        {
-            _lightDataTex = gl.GenTexture();
-            _lightCellTex = gl.GenTexture();
-            _lightIndexTex = gl.GenTexture();
-        }
-        Upload(_lightDataTex, LightDataUnit, GL_RGBA32F, GL_RGBA, 4, data);
-        Upload(_lightIndexTex, LightIndexUnit, GL_R32F, GL_RED, 1, indices);
-        gl.ActiveTexture(GL_TEXTURE0 + LightCellUnit);
-        gl.BindTexture(GL_TEXTURE_2D, _lightCellTex);
-        Nearest();
-        fixed (float* pt = table)
-            gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RG32F, LightCells, LightCells, 0, GL_RG, GL_FLOAT, (IntPtr)pt);
-        gl.ActiveTexture(GL_TEXTURE0);
-        return count > 0;
-
-        void Nearest()
-        {
-            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        }
-
-        void Upload(int texture, int unit, int internalFormat, int format, int channels, List<float> values)
-        {
-            int texels = Math.Max(1, values.Count / channels);
-            int rows = (texels + LightTextureWidth - 1) / LightTextureWidth;
-            var padded = new float[rows * LightTextureWidth * channels];
-            values.CopyTo(padded);
-            gl.ActiveTexture(GL_TEXTURE0 + unit);
-            gl.BindTexture(GL_TEXTURE_2D, texture);
-            Nearest();
-            fixed (float* pt = padded)
-                gl.TexImage2D(GL_TEXTURE_2D, 0, internalFormat, LightTextureWidth, rows, 0, format, GL_FLOAT, (IntPtr)pt);
-        }
+        gl.BindBuffer(GL_ARRAY_BUFFER, 0);
     }
 
-    private void BindLightTextures(GlInterface gl)
+    private unsafe bool EnsureResolve(GlInterface gl, int w, int h)
     {
-        gl.ActiveTexture(GL_TEXTURE0 + LightDataUnit);
-        gl.BindTexture(GL_TEXTURE_2D, _lightDataTex);
-        gl.ActiveTexture(GL_TEXTURE0 + LightCellUnit);
-        gl.BindTexture(GL_TEXTURE_2D, _lightCellTex);
-        gl.ActiveTexture(GL_TEXTURE0 + LightIndexUnit);
-        gl.BindTexture(GL_TEXTURE_2D, _lightIndexTex);
+        if (_resolveFbo != 0 && w == _resolveW && h == _resolveH) return true;
+        FreeResolve(gl);
+        _resolveFbo = gl.GenFramebuffer();
+        gl.BindFramebuffer(GL_FRAMEBUFFER, _resolveFbo);
+        for (int i = 0; i < GBufferCount; i++)
+        {
+            _resolveTex[i] = gl.GenTexture();
+            gl.BindTexture(GL_TEXTURE_2D, _resolveTex[i]);
+            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            if (i == 0)
+                gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, w, h, 0, GL_RGBA, GL_HALF_FLOAT, IntPtr.Zero);
+            else
+                gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, IntPtr.Zero);
+            gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + i, GL_TEXTURE_2D, _resolveTex[i], 0);
+        }
+        _resolveDepth = gl.GenTexture();
+        gl.BindTexture(GL_TEXTURE_2D, _resolveDepth);
+        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, w, h, 0, GL_DEPTH_COMPONENT, GL_FLOAT, IntPtr.Zero);
+        gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, _resolveDepth, 0);
+        bool complete = gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        _lightFbo = gl.GenFramebuffer();
+        gl.BindFramebuffer(GL_FRAMEBUFFER, _lightFbo);
+        gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, _resolveTex[0], 0);
+        complete &= gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        gl.BindTexture(GL_TEXTURE_2D, 0);
+        if (!complete)
+        {
+            FreeResolve(gl);
+            _hdr = false;
+            return false;
+        }
+        _resolveW = w;
+        _resolveH = h;
+        return true;
+    }
+
+    private void FreeResolve(GlInterface gl)
+    {
+        if (_resolveFbo != 0) gl.DeleteFramebuffer(_resolveFbo);
+        if (_lightFbo != 0) gl.DeleteFramebuffer(_lightFbo);
+        for (int i = 0; i < GBufferCount; i++)
+        {
+            if (_resolveTex[i] != 0) gl.DeleteTexture(_resolveTex[i]);
+            _resolveTex[i] = 0;
+        }
+        if (_resolveDepth != 0) gl.DeleteTexture(_resolveDepth);
+        _resolveFbo = _lightFbo = _resolveDepth = _resolveW = _resolveH = 0;
+    }
+
+    private unsafe void ComposeDeferred(GlInterface gl, int fb, int w, int h, Matrix4x4 vp, Vector3 eye, float lightScale)
+    {
+        int* targets = stackalloc int[GBufferCount];
+        gl.BindFramebuffer(GL_READ_FRAMEBUFFER, _msFbo);
+        gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, _resolveFbo);
+        for (int i = 0; i < GBufferCount; i++)
+        {
+            for (int k = 0; k < GBufferCount; k++)
+                targets[k] = k == i ? GL_COLOR_ATTACHMENT0 + i : 0;
+            _readBuffer!(GL_COLOR_ATTACHMENT0 + i);
+            _drawBuffers!(i + 1, (IntPtr)targets);
+            gl.BlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        }
+        gl.BlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+        _readBuffer!(GL_COLOR_ATTACHMENT0);
+
+        gl.Disable(GL_DEPTH_TEST);
+        if (_lodLightsDirty) UploadLodLights(gl);
+        if (lightScale > 0f && _lightInstances[0] + _lightInstances[1] > 0 && _blendFunc is { } blendFunc && _drawInstanced is { } drawInstanced
+            && Matrix4x4.Invert(vp, out var inverse))
+        {
+            gl.BindFramebuffer(GL_FRAMEBUFFER, _lightFbo);
+            gl.Viewport(0, 0, w, h);
+            gl.Enable(GL_BLEND);
+            blendFunc(GL_ONE, GL_ONE);
+            gl.DepthMask(0);
+            gl.Enable(GL_CULL_FACE);
+            _cullFace!(GL_FRONT);
+            gl.UseProgram(_deferredProgram);
+            gl.UniformMatrix4fv(_dVp, 1, false, &vp);
+            gl.UniformMatrix4fv(_dInvVp, 1, false, &inverse);
+            _uniform3f?.Invoke(_dEye, eye.X, eye.Y, eye.Z);
+            gl.Uniform1f(_dScale, lightScale);
+            int[] inputs = [_resolveDepth, _resolveTex[1], _resolveTex[2], _resolveTex[3]];
+            for (int i = 0; i < inputs.Length; i++)
+            {
+                gl.ActiveTexture(GL_TEXTURE0 + GBufferUnit + i);
+                gl.BindTexture(GL_TEXTURE_2D, inputs[i]);
+            }
+            (int Vao, int Count)[] shapes = [(_sphereVao, _sphereCount), (_coneVao, _coneCount)];
+            for (int slot = 0; slot < 2; slot++)
+            {
+                if (_lightInstances[slot] == 0) continue;
+                gl.Uniform1i(_dShape, slot);
+                gl.BindVertexArray(shapes[slot].Vao);
+                drawInstanced(GL_TRIANGLES, shapes[slot].Count, GL_UNSIGNED_SHORT, IntPtr.Zero, _lightInstances[slot]);
+            }
+            gl.Disable(GL_CULL_FACE);
+            gl.DepthMask(1);
+            gl.Disable(GL_BLEND);
+        }
+
+        gl.BindFramebuffer(GL_FRAMEBUFFER, fb);
+        gl.Viewport(0, 0, w, h);
+        gl.UseProgram(_toneProgram);
+        gl.ActiveTexture(GL_TEXTURE0 + GBufferUnit);
+        gl.BindTexture(GL_TEXTURE_2D, _resolveTex[0]);
+        gl.BindVertexArray(_skyVao);
+        gl.DrawArrays(GL_TRIANGLES, 0, (IntPtr)3);
+        gl.BindVertexArray(0);
         gl.ActiveTexture(GL_TEXTURE0);
+        gl.Enable(GL_DEPTH_TEST);
     }
 
     private unsafe bool UpdateLodVisibility(GlInterface gl)
@@ -2865,6 +3154,19 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         FreeAll(gl);
         while (_pending.TryDequeue(out _)) { }
         FreeMultisample(gl);
+        FreeResolve(gl);
+        foreach (var vao in new[] { _sphereVao, _coneVao })
+            if (vao != 0) gl.DeleteVertexArray(vao);
+        foreach (var buffer in _volumeVbo.Concat(_volumeIbo).Concat(_volumeInstanceVbo))
+            if (buffer != 0) gl.DeleteBuffer(buffer);
+        foreach (var program in new[] { _deferredProgram, _toneProgram })
+            if (program != 0) gl.DeleteProgram(program);
+        Array.Clear(_volumeVbo);
+        Array.Clear(_volumeIbo);
+        Array.Clear(_volumeInstanceVbo);
+        Array.Clear(_lightInstances);
+        _sphereVao = _coneVao = _deferredProgram = _toneProgram = 0;
+        _lodLightsDirty = true;
         if (_gridVao != 0) gl.DeleteVertexArray(_gridVao);
         if (_gridVbo != 0) gl.DeleteBuffer(_gridVbo);
         if (_program != 0) gl.DeleteProgram(_program);

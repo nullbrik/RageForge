@@ -74,11 +74,15 @@ public sealed class Gta5MapIndex
             if (m.Parent != 0 && byName.TryGetValue(m.Parent, out var owner) && owner != m)
                 m.ParentMap = slot[owner];
         var lodLights = new List<Gta5LodLight>();
-        foreach (var m in maps)
+        _lightRanges = new (int Start, int Count)[maps.Length];
+        for (int k = 0; k < maps.Length; k++)
         {
-            if (m.LodLights.Length == 0 || !byName.TryGetValue(m.Parent, out var parent)) continue;
-            for (int i = 0; i < m.LodLights.Length && i < parent.Lights.Length; i++)
-                lodLights.Add(new Gta5LodLight(parent.Lights[i].Position, parent.Lights[i].Rgbi, m.LodLights[i]));
+            var m = maps[k];
+            int start = lodLights.Count;
+            if (m.LodLights.Length > 0 && byName.TryGetValue(m.Parent, out var parent))
+                for (int i = 0; i < m.LodLights.Length && i < parent.Lights.Length; i++)
+                    lodLights.Add(new Gta5LodLight(parent.Lights[i].Position, parent.Lights[i].Rgbi, m.LodLights[i]));
+            _lightRanges[k] = (start, lodLights.Count - start);
         }
         LodLights = lodLights;
         UnreadableMaps = unreadable;
@@ -88,6 +92,16 @@ public sealed class Gta5MapIndex
     }
 
     private readonly int[] _parentIds;
+    private readonly (int Start, int Count)[] _lightRanges;
+
+    public bool HasLodLights(int map) => map >= 0 && map < _lightRanges.Length && _lightRanges[map].Count > 0;
+
+    public IEnumerable<Gta5LodLight> LodLightsOf(int map)
+    {
+        var (start, count) = _lightRanges[map];
+        for (int i = 0; i < count; i++)
+            yield return LodLights[start + i];
+    }
 
     public int MapCount => _maps.Length;
 
