@@ -48,8 +48,8 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
     private const int MaxEntities = 120_000;
     private const float MaxBlockRadius = 1500f;
     private const float CellSize = 200f;
-    private const int MaxInflight = 2;
-    private const long GeometryBudget = 2048L << 20;
+    private static readonly int MaxInflight = Math.Clamp(Environment.ProcessorCount / 4, 2, 6);
+    private static readonly long GeometryBudget = GpuMemory.Budget(0.45, 2048L << 20, 8192L << 20);
     private const int MaxLevel = 4;
     private const float Hysteresis = 120f;
     private const double RetireGrace = 4;
@@ -100,7 +100,7 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
 
     private bool IsNative(TtpfFormat format) => NativeFormats(format);
 
-    private const int MaxUploadBacklog = 2;
+    private static readonly int MaxUploadBacklog = MaxInflight;
 
     public void ResumeStreaming()
     {
@@ -357,6 +357,122 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
     private readonly ConcurrentDictionary<IndexEntry, MapEntity[]> _lodEntities = new(ReferenceEqualityComparer.Instance);
     private readonly ConcurrentDictionary<IndexEntry, MapEntity[]> _interiorEntities = new(ReferenceEqualityComparer.Instance);
     private Dictionary<uint, IndexEntry> _interiorFiles = [];
+    private readonly ConcurrentDictionary<uint, SceneModel> _modelInfo = new();
+    private readonly ConcurrentDictionary<StreamChunk, byte> _rebuildFull = new();
+
+    public Func<uint, int, bool>? IsResident { get; set; }
+
+    private const float PlacedLightScale = 0.1f;
+    private Dictionary<uint, ArchetypeLight[]> _archetypeLights = [];
+    private readonly ConcurrentDictionary<StreamChunk, MapEntity[]> _chunkEntities = new();
+    private readonly ConcurrentDictionary<StreamChunk, RageForge.Gta5.Maps.Gta5LodLight[]> _chunkLights = new();
+    private int _lightsVersion;
+
+    public event Action<IReadOnlyList<RageForge.Gta5.Maps.Gta5LodLight>>? LightsChanged;
+
+    private static Dictionary<uint, ArchetypeLight[]> LoadLights(IReadOnlyList<IndexEntry> index, string root)
+    {
+        var found = new ConcurrentDictionary<uint, ArchetypeLight[]>();
+        Parallel.ForEach(index.Where(e => e.Archetypes is { Length: > 0 }), e =>
+        {
+            try
+            {
+                foreach (var (name, lights) in ArchetypeLights.Parse(e.Load(Path.Combine(root, e.Archive), withGfx: false)))
+                    found.TryAdd(name, lights);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException)
+            {
+            }
+        });
+        return new Dictionary<uint, ArchetypeLight[]>(found);
+    }
+
+    private RageForge.Gta5.Maps.Gta5LodLight[] LightsOf(MapEntity[] entities)
+    {
+        var lights = _archetypeLights;
+        if (lights.Count == 0) return [];
+        var result = new List<RageForge.Gta5.Maps.Gta5LodLight>();
+        foreach (var e in entities)
+        {
+            if (!lights.TryGetValue(e.Archetype, out var list)) continue;
+            var t = Scene.EntityTransform(e);
+            float scale = MathF.Max(MathF.Abs(e.ScaleXY), MathF.Abs(e.ScaleZ));
+            foreach (var l in list)
+            {
+                var direction = Vector3.TransformNormal(l.Direction, t);
+                direction = direction.LengthSquared() > 1e-8f ? Vector3.Normalize(direction) : -Vector3.UnitZ;
+                uint intensity = (uint)Math.Clamp(l.Intensity * PlacedLightScale / 96f * 255f, 1f, 255f);
+                var info = new RageForge.Gta5.Maps.Gta5LodLightInfo(direction, l.Range * scale, l.FalloffExponent > 0 ? l.FalloffExponent : 8f,
+                    (l.Hours == 0xFFFFFF ? 0u : l.Hours) | (uint)l.Kind << 26, 0, 0, 0, 0);
+                result.Add(new RageForge.Gta5.Maps.Gta5LodLight(Vector3.Transform(l.Position, t), intensity << 24 | l.Colour, info));
+            }
+        }
+        return [.. result];
+    }
+
+    private void Dropped(StreamChunk chunk)
+    {
+        ChunkDropped?.Invoke(chunk);
+        _chunkEntities.TryRemove(chunk, out _);
+        if (_chunkLights.TryRemove(chunk, out var lights) && lights.Length > 0) PublishLights();
+    }
+
+    private void PublishLights()
+    {
+        int version = Interlocked.Increment(ref _lightsVersion);
+        var all = _chunkLights.Where(kv => _loaded.ContainsKey(kv.Key)).SelectMany(kv => kv.Value).ToList();
+        if (version == Volatile.Read(ref _lightsVersion)) LightsChanged?.Invoke(all);
+    }
+
+    private Timecycles? _timecycles;
+
+    [ObservableProperty] private string _weather = Timecycles.Reference;
+
+    [ObservableProperty] private IReadOnlyList<string> _weatherNames = [];
+
+    public event Action<RageForge.Core.Lighting.Timecycle?, RageForge.Core.Lighting.Timecycle?>? WeatherChanged;
+
+    [RelayCommand]
+    private void SetWeather(string name) => Weather = name;
+
+    partial void OnWeatherChanged(string value) => ApplyWeather();
+
+    private void ApplyWeather()
+    {
+        if (_timecycles is not { } t) return;
+        WeatherChanged?.Invoke(t.Cycles.GetValueOrDefault(Weather), t.Sunny);
+    }
+
+    public async Task LoadWeatherAsync()
+    {
+        if (_timecycles is not null) return;
+        string root = _gameRoot();
+        var index = _index();
+        var loaded = await Task.Run(() => Timecycles.Load(index, root));
+        if (loaded.Sunny is null) return;
+        _timecycles = loaded;
+        WeatherNames = [.. loaded.Cycles.Keys.Where(IsWeather).Order(StringComparer.OrdinalIgnoreCase)];
+        ApplyWeather();
+    }
+
+    private static bool IsWeather(string name) =>
+        !name.StartsWith("CLOUDSCAPE", StringComparison.OrdinalIgnoreCase) && !name.StartsWith("underwater", StringComparison.OrdinalIgnoreCase)
+        && !name.Equals("calibration", StringComparison.OrdinalIgnoreCase);
+
+    public void Rebuild(object key)
+    {
+        if (!_streaming || key is not StreamChunk chunk || _loading.ContainsKey(chunk)) return;
+        _rebuildFull[chunk] = 0;
+        if (_loaded.Remove(chunk)) Pump();
+    }
+
+    private SceneModel? Resident(uint archetype, IEnumerable<uint> tints)
+    {
+        if (IsResident is not { } isResident || !_modelInfo.TryGetValue(archetype, out var info)) return null;
+        foreach (uint tint in tints)
+            if (!isResident(archetype, info.RowOf(tint))) return null;
+        return info;
+    }
     private readonly ConcurrentDictionary<uint, float> _radii = [];
     private bool _streaming;
     private int _generation;
@@ -385,6 +501,7 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
             {
                 _lodEntities.Clear();
                 _radii.Clear();
+                _modelInfo.Clear();
             }
             _streamModels = lookup;
             if (!ReferenceEquals(index, _gridSource) || _grids[0] is null)
@@ -398,12 +515,25 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
                 });
                 SceneInfo = "Preparing map streaming: finding interiors...";
                 string root = _streamRoot;
+                _archetypeLights = [];
+                _ = Task.Run(() => LoadLights(index, root)).ContinueWith(t =>
+                {
+                    if (t.IsCompletedSuccessfully)
+                        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                        {
+                            _archetypeLights = t.Result;
+                            foreach (var (chunk, entities) in _chunkEntities)
+                                _chunkLights[chunk] = LightsOf(entities);
+                            PublishLights();
+                        });
+                }, TaskScheduler.Default);
                 _interiorFiles = await Task.Run(() => InteriorFiles(index, root));
                 _gridSource = index;
                 _placements.Clear();
                 _lodEntities.Clear();
                 _interiorEntities.Clear();
             }
+            _ = LoadWeatherAsync();
             _streamCatalog = (await _catalog()).Resized(128, 64L << 20, IsNative);
             _textureSource = _streamCatalog;
         }
@@ -445,7 +575,7 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
             cts.Cancel();
         _loading.Clear();
         foreach (var chunk in _loaded.Keys)
-            ChunkDropped?.Invoke(chunk);
+            Dropped(chunk);
         _loaded.Clear();
         _retiring.Clear();
         _streaming = false;
@@ -568,7 +698,7 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
             }
             _retiring.Remove(chunk);
             _loaded.Remove(chunk);
-            ChunkDropped?.Invoke(chunk);
+            Dropped(chunk);
         }
         foreach (var chunk in _retiring.Keys.Where(c => !_loaded.ContainsKey(c) || Rendered(c, Hysteresis)).ToList())
             _retiring.Remove(chunk);
@@ -595,7 +725,7 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
                     total -= _loaded[farthest];
                     _loaded.Remove(farthest);
                     _retiring.Remove(farthest);
-                    ChunkDropped?.Invoke(farthest);
+                    Dropped(farthest);
                 }
                 if (total >= GeometryBudget) continue;
             }
@@ -614,6 +744,7 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
             var (scene, bytes) = await Task.Run(() => BuildChunk(chunk, cts.Token), cts.Token);
             if (generation != _generation || cts.IsCancellationRequested) return;
             _loaded[chunk] = bytes;
+            if (_chunkLights.TryGetValue(chunk, out var lights) && lights.Length > 0) PublishLights();
             if (scene is not null) ChunkReady?.Invoke(chunk, scene);
         }
         catch (OperationCanceledException)
@@ -695,12 +826,21 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
             }
         }
         if (entities.Count == 0) return (null, 0);
+        if (!IsLodTier(chunk.Tier))
+        {
+            var placed = entities.ToArray();
+            _chunkEntities[chunk] = placed;
+            _chunkLights[chunk] = LightsOf(placed);
+        }
         Func<uint, float, bool>? keep = IsLodTier(chunk.Tier) ? null : (hash, radius) =>
         {
             _radii[hash] = radius;
             return HdTierOf(lookup.Radius(hash) ?? radius) == chunk.Tier;
         };
-        var scene = Scene.Build(entities, lookup.Models, _streamRoot, _streamCatalog, null, ct, keep, SizeOf(LevelOf(chunk.Tier)));
+        bool full = _rebuildFull.TryRemove(chunk, out _);
+        var scene = Scene.Build(entities, lookup.Models, _streamRoot, _streamCatalog, null, ct, keep, SizeOf(LevelOf(chunk.Tier)), full ? null : Resident, IsLodTier(chunk.Tier));
+        foreach (var model in scene.Models)
+            if (!model.Resident) _modelInfo[model.Archetype] = model with { Meshes = [] };
         if (scene.Instances.Count == 0) return (null, 0);
         long bytes = scene.Batches.Concat(scene.ModelBatches.Values.SelectMany(l => l))
             .Sum(b => (long)b.Vertices.Length * sizeof(float) + (long)b.Indices.Length * (b.Vertices.Length / SceneBatcher.Stride <= ushort.MaxValue + 1 ? sizeof(ushort) : sizeof(uint)));

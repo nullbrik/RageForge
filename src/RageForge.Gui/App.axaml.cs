@@ -144,6 +144,8 @@ public partial class App : Application
                 vm.World.TimeOfDay = Math.Clamp(hours, 0, 23.99);
                 vm.GameWorld.TimeOfDay = Math.Clamp(hours, 0, 23.99);
             }
+            if (Option(args, "--weather") is { } weather)
+                vm.World.Weather = weather;
             int w = Array.IndexOf(args, "--world");
             if (w >= 0 && w + 1 < args.Length)
                 vm.OpenWorldByName(args[w + 1]);

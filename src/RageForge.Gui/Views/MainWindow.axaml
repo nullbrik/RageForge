@@ -49,6 +49,15 @@
                     <MenuItem Header="_Night" ToggleType="Radio" GroupName="TimeOfDay" IsChecked="{Binding World.IsNight, Mode=OneWay}"
                               Command="{Binding World.SetTimeCommand}" CommandParameter="night" />
                 </MenuItem>
+                <MenuItem Header="_Weather" IsVisible="{Binding IsNativeWorld}" ItemsSource="{Binding World.WeatherNames}">
+                    <MenuItem.ItemContainerTheme>
+                        <ControlTheme TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}" x:DataType="x:String">
+                            <Setter Property="Header" Value="{Binding}" />
+                            <Setter Property="Command" Value="{Binding $parent[Window].((vm:MainViewModel)DataContext).World.SetWeatherCommand}" />
+                            <Setter Property="CommandParameter" Value="{Binding}" />
+                        </ControlTheme>
+                    </MenuItem.ItemContainerTheme>
+                </MenuItem>
                 <MenuItem Header="Show _water" ToggleType="CheckBox" IsVisible="{Binding IsNativeWorld}" IsChecked="{Binding World.ShowWater, Mode=OneWay}"
                           Command="{Binding World.ToggleWaterCommand}" />
                 <MenuItem Header="_Time of day" IsVisible="{Binding !IsNativeWorld}">
@@ -198,7 +207,7 @@
             <GridSplitter Grid.Column="1" Width="1" Background="{DynamicResource RfBorder}" ResizeDirection="Columns" />
             <Panel Grid.Column="2" Background="{DynamicResource RfViewport}">
                 <c:ModelViewport Name="WorldViewport" Scene="{Binding Scene}" SceneFocus="{Binding Focus}"
-                                 TimeOfDay="{Binding TimeOfDay}" ShowWater="{Binding ShowWater}" />
+                                 TimeOfDay="{Binding TimeOfDay}" ShowWater="{Binding ShowWater}" Shadows="True" />
                 <Border VerticalAlignment="Top" HorizontalAlignment="Left" Margin="8" Padding="8,3" CornerRadius="3"
                         Background="#80000000" IsHitTestVisible="False">
                     <TextBlock Name="WorldStats" Foreground="#E0FFFFFF" FontFamily="{StaticResource RfMono}" FontSize="11" />
