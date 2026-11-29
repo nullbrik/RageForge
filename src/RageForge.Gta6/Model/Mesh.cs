@@ -79,6 +79,8 @@ public sealed class DecodedMesh
     public float Bumpiness { get; set; } = 1f;
     public bool Coverage { get; set; }
     public byte[]? ArtificialLight { get; set; }
+    public List<Vec2>? Billboard { get; set; }
+    public Vec3 BillboardUp { get; set; }
     public TerrainMaterial? TerrainMaterial { get; set; }
     public uint Shader { get; set; }
     public bool TextureFallback { get; set; }

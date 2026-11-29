@@ -25,6 +25,12 @@ public sealed record Gta5Shader(uint NameHash, Gta5RenderBucket Bucket, string? 
     public IReadOnlyList<string?> Layers { get; init; } = [];
     public string? Lookup { get; init; }
     public float Bumpiness { get; init; } = 1f;
+    public Vector4 TreeLod2Normal { get; init; }
+    public Vector4 TreeLod2Params { get; init; }
+
+    private static readonly uint TreesLod2 = Joaat.Hash("trees_lod2");
+
+    public bool IsTreeLod2 => NameHash == TreesLod2;
 
     private static readonly HashSet<uint> EmissiveAlways =
     [
@@ -66,6 +72,7 @@ public sealed class Gta5Mesh
     public Vector3[]? Normals { get; init; }
     public Vector2[]? Uv { get; init; }
     public Vector2[]? Uv1 { get; init; }
+    public Vector2[]? Uv2 { get; init; }
     public byte[]? Colors { get; init; }
     public byte[]? Colors1 { get; init; }
     public required uint[] Indices { get; init; }
@@ -95,6 +102,8 @@ public static class Gta5Drawables
     private static readonly uint BumpSampler = Joaat.Hash("bumpsampler");
     private static readonly uint OrderNumber = Joaat.Hash("ordernumber");
     private static readonly uint BumpinessParam = Joaat.Hash("bumpiness");
+    private static readonly uint TreeLod2NormalParam = Joaat.Hash("treelod2normal");
+    private static readonly uint TreeLod2ParamsParam = Joaat.Hash("treelod2params");
     private static readonly uint LookupSampler = Joaat.Hash("lookupsampler");
     private static readonly uint[] LayerSamplers =
     [
@@ -213,6 +222,7 @@ public static class Gta5Drawables
         string? diffuse = null, normal = null, fallback = null, lookup = null;
         var layers = new string?[LayerSamplers.Length];
         float order = 0, bumpiness = 1f;
+        Vector4 treeNormal = default, treeParams = default;
         for (int i = 0; i < count; i++)
         {
             ulong param = parameters + (ulong)i * 16;
@@ -223,6 +233,8 @@ public static class Gta5Drawables
                 {
                     if (vectorHash == OrderNumber) order = BitConverter.ToSingle(r.Span(vector, 4));
                     else if (vectorHash == BumpinessParam) bumpiness = BitConverter.ToSingle(r.Span(vector, 4));
+                    else if (vectorHash == TreeLod2NormalParam) treeNormal = Vector4Of(r.Span(vector, 16));
+                    else if (vectorHash == TreeLod2ParamsParam) treeParams = Vector4Of(r.Span(vector, 16));
                 }
                 continue;
             }
@@ -240,8 +252,13 @@ public static class Gta5Drawables
             Layers = layers.Any(l => l is not null) ? layers : [],
             Lookup = lookup,
             Bumpiness = float.IsFinite(bumpiness) ? bumpiness : 1f,
+            TreeLod2Normal = treeNormal,
+            TreeLod2Params = treeParams,
         };
     }
+
+    private static Vector4 Vector4Of(ReadOnlySpan<byte> b) =>
+        b.Length < 16 ? default : new Vector4(BitConverter.ToSingle(b), BitConverter.ToSingle(b[4..]), BitConverter.ToSingle(b[8..]), BitConverter.ToSingle(b[12..]));
 
     private static Matrix4x4[] ReadBones(Rsc7Resource r, ulong skeleton)
     {
@@ -280,13 +297,14 @@ public static class Gta5Drawables
         {
             int shader = mapping != 0 ? r.U16(mapping + (ulong)i * 2) : -1;
             bool terrainShader = shader >= 0 && shader < shaders.Count && shaders[shader].IsTerrain;
-            var mesh = ReadGeometry(r, r.U64(geometries + (ulong)i * 8), shader, transform, terrainShader);
+            bool treeShader = shader >= 0 && shader < shaders.Count && shaders[shader].IsTreeLod2;
+            var mesh = ReadGeometry(r, r.U64(geometries + (ulong)i * 8), shader, transform, terrainShader, treeShader);
             if (mesh is not null)
                 meshes.Add(mesh);
         }
     }
 
-    private static Gta5Mesh? ReadGeometry(Rsc7Resource r, ulong p, int shader, Matrix4x4? transform, bool terrainShader)
+    private static Gta5Mesh? ReadGeometry(Rsc7Resource r, ulong p, int shader, Matrix4x4? transform, bool terrainShader, bool treeShader = false)
     {
         if (p == 0) return null;
         ulong vb = r.U64(p + 0x18);
@@ -332,7 +350,8 @@ public static class Gta5Drawables
         var uv = ReadUv(layout, Gta5VertexSemantic.TexCoord0, vertices, stride, vertexCount);
         var colors = ReadColours(layout, Gta5VertexSemantic.Colour0, vertices, stride, vertexCount);
         bool terrain = terrainShader || layout.Has(Gta5VertexSemantic.Colour1);
-        var uv1 = terrain ? ReadUv(layout, Gta5VertexSemantic.TexCoord1, vertices, stride, vertexCount) : null;
+        var uv1 = terrain || treeShader ? ReadUv(layout, Gta5VertexSemantic.TexCoord1, vertices, stride, vertexCount) : null;
+        var uv2 = treeShader ? ReadUv(layout, Gta5VertexSemantic.TexCoord2, vertices, stride, vertexCount) : null;
         var colors1 = terrain ? ReadColours(layout, Gta5VertexSemantic.Colour1, vertices, stride, vertexCount) : null;
 
         int indexCount = (int)r.U32(ib + 0x08);
@@ -348,7 +367,7 @@ public static class Gta5Drawables
             indices[i] = index;
         }
 
-        return new Gta5Mesh { Positions = positions, Normals = normals, Uv = uv, Uv1 = uv1, Colors = colors, Colors1 = colors1, Indices = indices, Shader = shader };
+        return new Gta5Mesh { Positions = positions, Normals = normals, Uv = uv, Uv1 = uv1, Uv2 = uv2, Colors = colors, Colors1 = colors1, Indices = indices, Shader = shader };
     }
 
     private static Vector2[]? ReadUv(Gta5VertexLayout layout, Gta5VertexSemantic semantic, ReadOnlySpan<byte> vertices, int stride, int vertexCount)

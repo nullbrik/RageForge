@@ -96,7 +96,16 @@ public sealed class Gta5ModelLoader
             Pass = pass,
             Emissive = (byte)(shader?.Emission ?? Gta5Emission.None),
         };
-        if (m.Uv is { } uv)
+        if (shader is { IsTreeLod2: true } tree && m.Uv is { } corner && m.Uv1 is { } atlas && m.Uv2 is { } size)
+        {
+            mesh.Uvs.Add((0, atlas.Select(t => new Vec2(t.X, t.Y)).ToList()));
+            var p = tree.TreeLod2Params;
+            mesh.Billboard = [.. corner.Select((c, i) => new Vec2(p.X * (0.5f - c.X) * size[i].X, p.Y * (0.5f - c.Y) * size[i].Y))];
+            mesh.BillboardUp = new Vec3(tree.TreeLod2Normal.X, tree.TreeLod2Normal.Y, tree.TreeLod2Normal.Z);
+            mesh.NormalMap = null;
+            mesh.TextureCutout = true;
+        }
+        else if (m.Uv is { } uv)
             mesh.Uvs.Add((0, uv.Select(t => new Vec2(t.X, t.Y)).ToList()));
         return mesh;
     }

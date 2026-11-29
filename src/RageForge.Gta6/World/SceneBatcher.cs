@@ -20,6 +20,7 @@ public sealed class SceneBatch
     public byte Emissive { get; init; }
     public float Bumpiness { get; init; } = 1f;
     public bool Coverage { get; init; }
+    public bool Billboard { get; init; }
     public bool Blend { get; init; }
     public bool Decal { get; init; }
     public bool Small { get; init; }
@@ -50,7 +51,7 @@ public static class SceneBatcher
 
     private readonly record struct Key(int CellX, int CellY, bool Small, byte[]? Texture, byte[]? Normal, bool Cutout, bool Blend, bool Decal,
         byte[]? Mask, byte[]? Layer0, byte[]? Layer1, byte[]? Layer2, byte[]? Layer3, byte Emissive = 0,
-        TtpfFormat? ArrayFormat = null, uint ArrayWidth = 0, uint ArrayHeight = 0, int ArrayLevels = 0, float Bumpiness = 0f, bool Coverage = false);
+        TtpfFormat? ArrayFormat = null, uint ArrayWidth = 0, uint ArrayHeight = 0, int ArrayLevels = 0, float Bumpiness = 0f, bool Coverage = false, bool Billboard = false);
 
     private sealed class KeyComparer : IEqualityComparer<Key>
     {
@@ -62,10 +63,10 @@ public static class SceneBatcher
             && ReferenceEquals(a.Mask, b.Mask) && ReferenceEquals(a.Layer0, b.Layer0) && ReferenceEquals(a.Layer1, b.Layer1)
             && ReferenceEquals(a.Layer2, b.Layer2) && ReferenceEquals(a.Layer3, b.Layer3) && a.Emissive == b.Emissive
             && a.ArrayFormat == b.ArrayFormat && a.ArrayWidth == b.ArrayWidth && a.ArrayHeight == b.ArrayHeight && a.ArrayLevels == b.ArrayLevels
-            && a.Bumpiness == b.Bumpiness && a.Coverage == b.Coverage;
+            && a.Bumpiness == b.Bumpiness && a.Coverage == b.Coverage && a.Billboard == b.Billboard;
 
         public int GetHashCode(Key k) => HashCode.Combine(HashCode.Combine(k.CellX, k.CellY, k.Small, Id(k.Texture), Id(k.Normal), k.Cutout, k.Blend, k.Decal),
-            Id(k.Mask), Id(k.Layer0), Id(k.Layer1), Id(k.Layer2), HashCode.Combine(Id(k.Layer3), k.Emissive, k.ArrayFormat, k.ArrayWidth, k.ArrayHeight, k.ArrayLevels, k.Bumpiness), k.Coverage);
+            Id(k.Mask), Id(k.Layer0), Id(k.Layer1), Id(k.Layer2), HashCode.Combine(Id(k.Layer3), k.Emissive, k.ArrayFormat, k.ArrayWidth, k.ArrayHeight, k.ArrayLevels, k.Bumpiness), k.Coverage, k.Billboard);
 
         private static int Id(byte[]? a) => a is null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(a);
     }
@@ -124,11 +125,12 @@ public static class SceneBatcher
         bool cutout = tex is not null && mesh.TextureCutout;
         bool blend = tex is not null && !cutout && mesh.Pass is MaterialPass.Alpha or MaterialPass.Decal;
         var layers = terrain?.Layers;
-        var blocks = arrays && nrm is null ? tex?.Blocks : null;
+        var billboard = terrain is null && mesh.Billboard is { } bb && bb.Count == vc ? bb : null;
+        var blocks = arrays && nrm is null && billboard is null ? tex?.Blocks : null;
         var key = new Key(cellX, cellY, small, blocks is null ? tex?.Rgba : null, nrm?.Rgba, cutout, blend, mesh.Pass == MaterialPass.Decal,
             terrain?.Mask.Rgba, Layer(layers, 0), Layer(layers, 1), Layer(layers, 2), Layer(layers, 3), tex is not null ? mesh.Emissive : (byte)0,
-            blocks?.Format, blocks?.Width ?? 0, blocks?.Height ?? 0, blocks?.Levels.Length ?? 0, nrm is not null ? mesh.Bumpiness : 0f, tex is not null && mesh.Coverage);
-        return (key, tex, nrm, terrain, uv, terrain?.LayerUv);
+            blocks?.Format, blocks?.Width ?? 0, blocks?.Height ?? 0, blocks?.Levels.Length ?? 0, nrm is not null ? mesh.Bumpiness : 0f, tex is not null && mesh.Coverage, billboard is not null);
+        return (key, tex, nrm, terrain, uv, terrain?.LayerUv ?? billboard);
     }
 
     private static byte[]? Layer(DecodedTexture?[]? layers, int k) => layers is not null && k < layers.Length ? layers[k]?.Rgba : null;
@@ -277,7 +279,7 @@ public static class SceneBatcher
             for (int i = 0; i < part.Vertices; i++)
             {
                 var p = Vector3.Transform(new Vector3(mesh.Positions[i].X, mesh.Positions[i].Y, mesh.Positions[i].Z), t);
-                var nn = Vector3.TransformNormal(n[i], normalMatrix);
+                var nn = g.Key.Billboard ? new Vector3(mesh.BillboardUp.X, mesh.BillboardUp.Y, mesh.BillboardUp.Z) : Vector3.TransformNormal(n[i], normalMatrix);
                 float len = nn.Length();
                 if (len > 1e-12f) nn /= len;
                 vertices[vo++] = p.X;
@@ -289,8 +291,9 @@ public static class SceneBatcher
                 vertices[vo++] = part.Layer >= 0 ? part.Layer : part.Uv1 is null ? 0f : part.Uv1[i].U;
                 vertices[vo++] = part.Uv1 is not null ? part.Uv1[i].V : part.Artificial is { } art ? art[i] / 255f : 0f;
                 vertices[vo++] = part.Tint(i);
-                min = Vector3.Min(min, p);
-                max = Vector3.Max(max, p);
+                float reach = g.Key.Billboard && part.Uv1 is { } bb ? MathF.Sqrt(bb[i].U * bb[i].U + bb[i].V * bb[i].V) : 0f;
+                min = Vector3.Min(min, p - new Vector3(reach));
+                max = Vector3.Max(max, p + new Vector3(reach));
             }
             var ix = mesh.Indices;
             uint vc = (uint)part.Vertices;
@@ -319,6 +322,7 @@ public static class SceneBatcher
             Emissive = g.Key.Emissive,
             Bumpiness = g.Key.Bumpiness,
             Coverage = g.Key.Coverage,
+            Billboard = g.Key.Billboard,
             Blend = g.Key.Blend,
             Decal = g.Key.Decal,
             Small = g.Key.Small,

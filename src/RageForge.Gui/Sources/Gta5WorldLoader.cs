@@ -198,7 +198,7 @@ public sealed class Gta5WorldLoader
                 }
                 else Interlocked.Increment(ref counters.Textured);
             }
-            var normal = texture is not null && counters.Blocks >= HdBlockSize && shader?.Normal is { } bump ? Texture(bump, drawable, archetype, source, counters) : null;
+            var normal = texture is not null && counters.Blocks >= HdBlockSize && shader is { IsTreeLod2: false, Normal: { } bump } ? Texture(bump, drawable, archetype, source, counters) : null;
             var mesh = Gta5ModelLoader.Convert(m, shader, texture, normal);
             if (texture is not null && !mesh.IsTranslucent && !mesh.Coverage) mesh.TextureCutout = true;
             if ((mesh.IsTranslucent || mesh.Coverage) && m.Colors is { } vc && vc.Length == m.Positions.Length * 4)
@@ -399,12 +399,14 @@ public sealed class Gta5WorldLoader
         var min = new Vector3(float.MaxValue);
         var max = new Vector3(float.MinValue);
         foreach (var m in meshes)
-            foreach (var p in m.Positions)
+            for (int i = 0; i < m.Positions.Count; i++)
             {
+                var p = m.Positions[i];
                 var v = new Vector3(p.X, p.Y, p.Z);
                 if (!float.IsFinite(v.X) || !float.IsFinite(v.Y) || !float.IsFinite(v.Z)) continue;
-                min = Vector3.Min(min, v);
-                max = Vector3.Max(max, v);
+                float reach = m.Billboard is { } bb && i < bb.Count ? MathF.Sqrt(bb[i].U * bb[i].U + bb[i].V * bb[i].V) : 0f;
+                min = Vector3.Min(min, v - new Vector3(reach));
+                max = Vector3.Max(max, v + new Vector3(reach));
             }
         return min.X > max.X ? (Vector3.Zero, 0f) : ((min + max) * 0.5f, (max - min).Length() * 0.5f);
     }
