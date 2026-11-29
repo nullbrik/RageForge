@@ -416,7 +416,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private const int GL_CLAMP_TO_EDGE_SHADOW = 0x812F;
     private const int GL_TEXTURE_MIN_FILTER_SHADOW = 0x2801;
     private const int GL_TEXTURE_MAG_FILTER_SHADOW = 0x2800;
-    private const int GL_LEQUAL_SHADOW = 0x0203;
+    private const int GL_LESS_SHADOW = 0x0201;
     private float[]? _lightData;
     private volatile bool _lightsDirty;
     private float[]? _waterTriangles;
@@ -768,7 +768,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         }
 
         float cascadeLit(int i, vec3 p) {
-            float z = p.z - 0.0000625;
+            float z = p.z - 0.000125;
             float tx = uShadowTexel / 6.0;
             float lit = 0.0;
             for (int x = -1; x <= 1; x++)
@@ -2513,13 +2513,13 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         if (_shadowFailed) return false;
         _shadowTex = gl.GenTexture();
         gl.BindTexture(GL_TEXTURE_2D, _shadowTex);
-        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, ShadowSize * CascadeCount, ShadowSize, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT_TYPE, IntPtr.Zero);
+        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, ShadowSize * CascadeCount, ShadowSize, 0, GL_DEPTH_COMPONENT, GL_FLOAT, IntPtr.Zero);
         gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER_SHADOW, GL_LINEAR);
         gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER_SHADOW, GL_LINEAR);
         gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S_SHADOW, GL_CLAMP_TO_EDGE_SHADOW);
         gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T_SHADOW, GL_CLAMP_TO_EDGE_SHADOW);
         gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
-        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL_SHADOW);
+        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LESS_SHADOW);
         gl.BindTexture(GL_TEXTURE_2D, 0);
         _shadowFbo = gl.GenFramebuffer();
         gl.BindFramebuffer(GL_FRAMEBUFFER, _shadowFbo);
@@ -2549,6 +2549,125 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         return corners;
     }
 
+    private static readonly Vector3[] AabbCorners =
+    [
+        new(1f, 1f, -1f), new(-1f, 1f, -1f), new(1f, -1f, -1f), new(-1f, -1f, -1f),
+        new(1f, 1f, 1f), new(-1f, 1f, 1f), new(1f, -1f, 1f), new(-1f, -1f, 1f),
+    ];
+
+    private static readonly int[] AabbTriangles = [0, 1, 2, 1, 2, 3, 4, 5, 6, 5, 6, 7, 0, 2, 4, 2, 4, 6, 1, 3, 5, 3, 5, 7, 0, 1, 4, 1, 4, 5, 2, 3, 6, 3, 6, 7];
+
+    private (int Version, Vector3 Min, Vector3 Max)? _sceneBounds;
+
+    private Vector3[]? SceneCorners(Matrix4x4 lightView)
+    {
+        if (_sceneBounds is not { } cached || cached.Version != _chunkVersion)
+        {
+            var (lo, hi) = SceneBounds();
+            _sceneBounds = cached = (_chunkVersion, lo, hi);
+        }
+        var (_, min, max) = cached;
+        if (min.X > max.X) return null;
+        min -= new Vector3(100f);
+        max += new Vector3(100f);
+        var centre = (min + max) * 0.5f;
+        var extent = (max - min) * 0.5f;
+        return [.. AabbCorners.Select(c => Vector3.Transform(c * extent + centre, lightView))];
+    }
+
+    private (Vector3 Min, Vector3 Max) SceneBounds()
+    {
+        var min = new Vector3(float.MaxValue);
+        var max = new Vector3(float.MinValue);
+        foreach (var chunk in _chunks.Values)
+        {
+            foreach (var b in chunk.Batches)
+                if (float.IsFinite(b.Radius))
+                {
+                    min = Vector3.Min(min, b.Center - new Vector3(b.Radius));
+                    max = Vector3.Max(max, b.Center + new Vector3(b.Radius));
+                }
+            foreach (var g in chunk.Groups)
+            {
+                min = Vector3.Min(min, g.Center - new Vector3(g.Radius));
+                max = Vector3.Max(max, g.Center + new Vector3(g.Radius));
+            }
+        }
+        return (min, max);
+    }
+
+    private static (float Near, float Far)? NearAndFar(Vector3[]? points, float minX, float maxX, float minY, float maxY)
+    {
+        if (points is null) return null;
+        float near = float.MaxValue, far = float.MinValue;
+        var triangles = new (Vector3 A, Vector3 B, Vector3 C, bool Culled)[16];
+        var pass = new int[3];
+        for (int t = 0; t < 12; t++)
+        {
+            triangles[0] = (points[AabbTriangles[t * 3]], points[AabbTriangles[t * 3 + 1]], points[AabbTriangles[t * 3 + 2]], false);
+            int count = 1;
+            for (int plane = 0; plane < 4; plane++)
+            {
+                float edge = plane switch { 0 => minX, 1 => maxX, 2 => minY, _ => maxY };
+                int axis = plane < 2 ? 0 : 1;
+                for (int i = 0; i < count; i++)
+                {
+                    if (triangles[i].Culled) continue;
+                    var tri = triangles[i];
+                    Vector3[] pts = [tri.A, tri.B, tri.C];
+                    int inside = 0;
+                    for (int k = 0; k < 3; k++)
+                    {
+                        float v = axis == 0 ? pts[k].X : pts[k].Y;
+                        pass[k] = plane % 2 == 0 ? (v > edge ? 1 : 0) : (v < edge ? 1 : 0);
+                        inside += pass[k];
+                    }
+                    if (pass[1] != 0 && pass[0] == 0) { (pts[0], pts[1]) = (pts[1], pts[0]); pass[0] = 1; pass[1] = 0; }
+                    if (pass[2] != 0 && pass[1] == 0) { (pts[1], pts[2]) = (pts[2], pts[1]); pass[1] = 1; pass[2] = 0; }
+                    if (pass[1] != 0 && pass[0] == 0) { (pts[0], pts[1]) = (pts[1], pts[0]); pass[0] = 1; pass[1] = 0; }
+                    float Axis(Vector3 v) => axis == 0 ? v.X : v.Y;
+                    if (inside == 0)
+                        triangles[i] = (pts[0], pts[1], pts[2], true);
+                    else if (inside == 1)
+                    {
+                        var d01 = pts[1] - pts[0];
+                        var d02 = pts[2] - pts[0];
+                        float hit = edge - Axis(pts[0]);
+                        var p01 = pts[0] + d01 * (hit / Axis(d01));
+                        var p02 = pts[0] + d02 * (hit / Axis(d02));
+                        triangles[i] = (pts[0], p02, p01, false);
+                    }
+                    else if (inside == 2)
+                    {
+                        if (count >= triangles.Length) continue;
+                        triangles[count] = triangles[i + 1];
+                        var d20 = pts[0] - pts[2];
+                        var d21 = pts[1] - pts[2];
+                        float hit = edge - Axis(pts[2]);
+                        var p20 = pts[2] + d20 * (hit / Axis(d20));
+                        var p21 = pts[2] + d21 * (hit / Axis(d21));
+                        triangles[i + 1] = (pts[0], pts[1], p20, false);
+                        triangles[i] = (pts[1], p20, p21, false);
+                        count++;
+                        i++;
+                    }
+                    else
+                        triangles[i] = (pts[0], pts[1], pts[2], false);
+                }
+            }
+            for (int i = 0; i < count; i++)
+            {
+                if (triangles[i].Culled) continue;
+                foreach (float z in new[] { triangles[i].A.Z, triangles[i].B.Z, triangles[i].C.Z })
+                {
+                    near = MathF.Min(near, z);
+                    far = MathF.Max(far, z);
+                }
+            }
+        }
+        return near <= far ? (near, far) : null;
+    }
+
     private unsafe bool RenderShadows(GlInterface gl, Matrix4x4 model, Matrix4x4 view, float aspect, float near, Vector3 light, Vector3 eye)
     {
         if (_shadowProgram == 0 || light.Y < 0.05f || !EnsureShadowTarget(gl) || !Matrix4x4.Invert(view, out var viewInverse)) return false;
@@ -2557,6 +2676,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         if (_shadowState == state) return true;
         _shadowState = state;
         var lightView = Matrix4x4.CreateLookAt(dir, Vector3.Zero, MathF.Abs(dir.Y) > 0.99f ? Vector3.UnitX : Vector3.UnitY);
+        var scene = SceneCorners(lightView);
         var bounds = new (float Bound, float Texel)[CascadeCount];
         for (int c = 0; c < CascadeCount; c++)
         {
@@ -2574,7 +2694,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             float texel = bound / ShadowSize;
             float x0 = MathF.Floor((min.X - border.X) / texel) * texel, x1 = MathF.Floor((max.X + border.X) / texel) * texel;
             float y0 = MathF.Floor((min.Y - border.Y) / texel) * texel, y1 = MathF.Floor((max.Y + border.Y) / texel) * texel;
-            var proj = Matrix4x4.CreateOrthographicOffCenter(x0, x1, y0, y1, -(max.Z + 2000f), -min.Z + 10f);
+            var (nearZ, farZ) = NearAndFar(scene, x0, x1, y0, y1) ?? (min.Z, max.Z);
+            var proj = Matrix4x4.CreateOrthographicOffCenter(x0, x1, y0, y1, -farZ, -nearZ);
             _shadowVp[c] = lightView * proj;
             bounds[c] = (bound, texel);
         }
@@ -2588,7 +2709,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         if (_polygonOffset is { } offset)
         {
             gl.Enable(GL_POLYGON_OFFSET_FILL);
-            offset(1.5f, 2f);
+            offset(1f, 0f);
         }
         gl.UseProgram(_shadowProgram);
         gl.Uniform1i(_sLodVis, LodUnit);
