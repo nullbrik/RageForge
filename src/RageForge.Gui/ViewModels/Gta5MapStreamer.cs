@@ -21,9 +21,7 @@ public sealed class Gta5MapStreamer
     private const int MaxUploadBacklog = 2;
     private const double RetireGrace = 4;
     private const int MaxGrassPerChunk = 150_000;
-    private const uint TextureSize = 128;
-    private const uint LodBlockSize = 256;
-    private const uint DistantBlockSize = 128;
+    private const uint FullResolution = uint.MaxValue;
 
     private readonly Gta5World _world;
     private readonly Gta5WorldLoader _loader;
@@ -44,7 +42,7 @@ public sealed class Gta5MapStreamer
     public Gta5MapStreamer(Gta5World world)
     {
         _world = world;
-        _loader = new Gta5WorldLoader(world, TextureSize, LodBlockSize);
+        _loader = new Gta5WorldLoader(world, FullResolution, FullResolution);
         Tree = new Gta5LodTree(world.Index.EntityCount);
     }
 
@@ -301,13 +299,7 @@ public sealed class Gta5MapStreamer
         var grass = Thin([.. Index.Grass(chunk.Map)]);
         if (entities.Count == 0 && grass.Count == 0) return (null, 0, false, nodes);
         var placed = _world.Expand(entities);
-        uint blocks = chunk.Level switch
-        {
-            0 => Gta5WorldLoader.HdBlockSize,
-            1 => LodBlockSize,
-            _ => DistantBlockSize,
-        };
-        var (scene, stats, _) = _loader.Build(placed, Gta5MapIndex.SizeOf(chunk.Level), ct, null, blocks, grass, hour, lodIds);
+        var (scene, stats, _) = _loader.Build(placed, Gta5MapIndex.SizeOf(chunk.Level), ct, null, FullResolution, grass, hour, lodIds);
         if (scene.Instances.Count == 0) return (null, 0, stats.Timed > 0, nodes);
         long bytes = scene.Batches.Concat(scene.ModelBatches.Values.SelectMany(l => l))
             .Sum(b => (long)b.Vertices.Length * sizeof(float) + (long)b.Indices.Length * (b.Vertices.Length / SceneBatcher.Stride <= ushort.MaxValue + 1 ? sizeof(ushort) : sizeof(uint)));
