@@ -52,6 +52,10 @@ public readonly record struct MapRoom(uint Name);
 
 public readonly record struct MapEntitySet(uint Name);
 
+public readonly record struct InteriorInstance(uint Archetype, Vector3 Position, Quaternion Rotation);
+
+public sealed record InteriorDef(uint Name, int[] Entities);
+
 public sealed class MapPlacement
 {
     public const uint EntitiesField = 0xce501483;
@@ -64,6 +68,11 @@ public sealed class MapPlacement
     public const uint LodLevelMember = 0x6c8f1715;
     public const int DefaultTintOffset = 0x70;
     public const int DefaultLodLevelOffset = 0x7e;
+
+    public const uint InteriorInstanceField = 0x09cc28be;
+    public const uint InteriorArchetypeField = 0x10506455;
+    private const int InteriorInstanceSize = 592;
+    private const int InteriorArchetypeSize = 544;
 
     private const int EntitySize = 0x90;
     private const int RoomSize = 0x70;
@@ -78,6 +87,71 @@ public sealed class MapPlacement
     public ulong Name { get; init; }
     public IReadOnlyList<ulong> ParentBlocks { get; init; } = [];
     public IReadOnlyList<MapEntity> BatchInstances { get; set; } = [];
+    public IReadOnlyList<InteriorInstance> InteriorInstances { get; init; } = [];
+    public IReadOnlyList<InteriorDef> Interiors { get; init; } = [];
+
+    public static List<(uint Hash, uint Size, ulong Ptr)> Blocks(RageResource r)
+    {
+        var result = new List<(uint, uint, ulong)>();
+        if (r.SysOff(r.U64(0x38)) is not { } table) return result;
+        int n = r.U16(0x4c);
+        if (n is 0 or > 1024 || table + (long)n * 16 > r.Sys.Length) return result;
+        for (int i = 0; i < n; i++)
+            result.Add((r.U32(table + 16 * i), r.U32(table + 16 * i + 4), r.U64(table + 16 * i + 8)));
+        return result;
+    }
+
+    private static int? SysTarget(RageResource r, List<(uint Hash, uint Size, ulong Ptr)> blocks, ulong v)
+    {
+        if (r.SysOff(v) is { } direct) return direct;
+        int index = (int)(v & 0xfff) - 1;
+        long offset = (long)(v >> 20);
+        if (index < 0 || index >= blocks.Count || offset >= blocks[index].Size || r.SysOff(blocks[index].Ptr) is not { } at) return null;
+        return at + (int)offset;
+    }
+
+    private static IEnumerable<int> Objects(RageResource r, List<(uint Hash, uint Size, ulong Ptr)> blocks, uint hash, int size)
+    {
+        foreach (var b in blocks)
+        {
+            if (b.Hash != hash || r.SysOff(b.Ptr) is not { } at || b.Size % size != 0 || at + (long)b.Size > r.Sys.Length) continue;
+            for (int o = at; o + size <= at + b.Size; o += size)
+                yield return o;
+        }
+    }
+
+    private static List<InteriorInstance> ReadInteriorInstances(RageResource r, List<(uint Hash, uint Size, ulong Ptr)> blocks)
+    {
+        int size = PlacementSchema.Struct(r, InteriorInstanceField)?.Size ?? InteriorInstanceSize;
+        var result = new List<InteriorInstance>();
+        foreach (int o in Objects(r, blocks, InteriorInstanceField, size))
+            result.Add(new InteriorInstance(r.U32(o + 0x44), new Vector3(r.F32(o + 0x38), r.F32(o + 0x3c), r.F32(o + 0x40)),
+                new Quaternion(r.F32(o + 0x10), r.F32(o + 0x14), r.F32(o + 0x18), r.F32(o + 0x1c))));
+        return result;
+    }
+
+    private static List<InteriorDef> ReadInteriors(RageResource r, List<(uint Hash, uint Size, ulong Ptr)> blocks, Dictionary<int, int> entityAt)
+    {
+        int size = PlacementSchema.Struct(r, InteriorArchetypeField)?.Size ?? InteriorArchetypeSize;
+        var result = new List<InteriorDef>();
+        foreach (int o in Objects(r, blocks, InteriorArchetypeField, size))
+        {
+            var list = new List<int>();
+            int count = r.U16(o + 0xc8);
+            if (SysTarget(r, blocks, r.U64(o + 0xc0)) is { } array && array + 8L * count <= r.Sys.Length)
+                for (int k = 0; k < count; k++)
+                    if (SysTarget(r, blocks, r.U64(array + 8 * k)) is { } at && entityAt.TryGetValue(at, out int index))
+                        list.Add(index);
+            result.Add(new InteriorDef(r.U32(o + 0x74), [.. list]));
+        }
+        return result;
+    }
+
+    public static MapEntity Place(in MapEntity local, in InteriorInstance at)
+    {
+        var world = Quaternion.Concatenate(Quaternion.Conjugate(local.Rotation), at.Rotation);
+        return local with { Position = at.Position + Vector3.Transform(local.Position, at.Rotation), Rotation = Quaternion.Conjugate(world), Parent = -1 };
+    }
 
     public bool IsInterior => Rooms.Count > 0;
 
@@ -121,13 +195,16 @@ public sealed class MapPlacement
     {
         if (ReadFields(r) is not { } fields || !fields.TryGetValue(EntitiesField, out var ent) || ent.Size % EntitySize != 0)
             return null;
+        var blocks = Blocks(r);
 
         var schema = PlacementSchema.Struct(r, EntitiesField);
         int tintAt = schema?.OffsetOf(TintMember) is { } t && t + 4 <= EntitySize ? t : DefaultTintOffset;
         int levelAt = schema?.OffsetOf(LodLevelMember) is { } l && l < EntitySize ? l : DefaultLodLevelOffset;
         var entities = new List<MapEntity>(ent.Size / EntitySize);
-        for (int b = ent.Offset; b + EntitySize <= ent.Offset + ent.Size; b += EntitySize)
+        var entityAt = new Dictionary<int, int>();
+        foreach (int b in Objects(r, blocks, EntitiesField, EntitySize))
         {
+            entityAt[b] = entities.Count;
             var rot = new Quaternion(r.F32(b + 0x10), r.F32(b + 0x14), r.F32(b + 0x18), r.F32(b + 0x1c));
             entities.Add(new MapEntity(
                 Archetype: r.U32(b + 0x44),
@@ -167,7 +244,12 @@ public sealed class MapPlacement
                     parents.Add(r.U64(parentField.Offset + 8 * k));
         }
 
-        return new MapPlacement { Entities = entities, Rooms = rooms, EntitySets = sets, PortalCount = portals, Fields = fields, Name = name, ParentBlocks = parents };
+        return new MapPlacement
+        {
+            Entities = entities, Rooms = rooms, EntitySets = sets, PortalCount = portals, Fields = fields, Name = name, ParentBlocks = parents,
+            InteriorInstances = ReadInteriorInstances(r, blocks),
+            Interiors = fields.ContainsKey(InteriorArchetypeField) ? ReadInteriors(r, blocks, entityAt) : [],
+        };
     }
 
     public const uint PropBatchField = 0xba049770;

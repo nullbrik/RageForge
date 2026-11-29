@@ -355,6 +355,8 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
     private readonly Dictionary<StreamChunk, CancellationTokenSource> _loading = [];
     private readonly ConcurrentDictionary<IndexEntry, MapPlacement?> _placements = new(ReferenceEqualityComparer.Instance);
     private readonly ConcurrentDictionary<IndexEntry, MapEntity[]> _lodEntities = new(ReferenceEqualityComparer.Instance);
+    private readonly ConcurrentDictionary<IndexEntry, MapEntity[]> _interiorEntities = new(ReferenceEqualityComparer.Instance);
+    private Dictionary<uint, IndexEntry> _interiorFiles = [];
     private readonly ConcurrentDictionary<uint, float> _radii = [];
     private bool _streaming;
     private int _generation;
@@ -394,9 +396,13 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
                     for (int level = 1; level <= MaxLevel; level++)
                         _grids[level] = new MapGrid<IndexEntry>(blocks, e => e.Bounds, SizeOf(level));
                 });
+                SceneInfo = "Preparing map streaming: finding interiors...";
+                string root = _streamRoot;
+                _interiorFiles = await Task.Run(() => InteriorFiles(index, root));
                 _gridSource = index;
                 _placements.Clear();
                 _lodEntities.Clear();
+                _interiorEntities.Clear();
             }
             _streamCatalog = (await _catalog()).Resized(128, 64L << 20, IsNative);
             _textureSource = _streamCatalog;
@@ -680,7 +686,7 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
                 continue;
             }
             if (Placement(block) is not { } mp) continue;
-            foreach (var e in mp.Entities)
+            foreach (var e in mp.Entities.Concat(InteriorEntities(block, mp)))
             {
                 if (!grid.Contains(chunk.Cell, e.Position) || LodTierOf(e, lookup) is not null) continue;
                 float? radius = lookup.Radius(e.Archetype) ?? (_radii.TryGetValue(e.Archetype, out var learned) ? learned : null);
@@ -708,6 +714,43 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
         var list = Placement(block) is { } mp ? mp.Entities.Where(e => LodTierOf(e, lookup) is not null).Concat(mp.BatchInstances).ToArray() : [];
         _lodEntities[block] = list;
         return list;
+    }
+
+    private static Dictionary<uint, IndexEntry> InteriorFiles(IReadOnlyList<IndexEntry> index, string root)
+    {
+        var found = new ConcurrentDictionary<uint, IndexEntry>();
+        Parallel.ForEach(index.Where(e => e.Tag == "it"), e =>
+        {
+            try
+            {
+                if (MapPlacement.Parse(e.Load(Path.Combine(root, e.Archive), withGfx: false)) is { } mp)
+                    foreach (var d in mp.Interiors)
+                        found.TryAdd(d.Name, e);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException)
+            {
+            }
+        });
+        return new Dictionary<uint, IndexEntry>(found);
+    }
+
+    private MapEntity[] InteriorEntities(IndexEntry block, MapPlacement mp)
+    {
+        if (mp.InteriorInstances.Count == 0) return [];
+        if (_interiorEntities.TryGetValue(block, out var cached)) return cached;
+        var list = new List<MapEntity>();
+        foreach (var instance in mp.InteriorInstances)
+        {
+            if (!_interiorFiles.TryGetValue(instance.Archetype, out var file) || Placement(file) is not { } inside) continue;
+            if (inside.Interiors.FirstOrDefault(d => d.Name == instance.Archetype) is not { } def) continue;
+            foreach (int k in def.Entities)
+                if (k < inside.Entities.Count)
+                    list.Add(MapPlacement.Place(inside.Entities[k], instance));
+        }
+        var result = list.ToArray();
+        if (_interiorEntities.Count >= PlacementCacheSize) _interiorEntities.Clear();
+        _interiorEntities[block] = result;
+        return result;
     }
 
     private MapPlacement? Placement(IndexEntry block)
