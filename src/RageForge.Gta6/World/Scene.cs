@@ -60,8 +60,16 @@ public sealed class Scene
         Func<uint, float, bool>? keepModel = null,
         float batchCell = 200f,
         Func<uint, IEnumerable<uint>, SceneModel?>? resident = null,
-        bool textureArrays = false)
+        bool textureArrays = false,
+        Action<string, double>? trace = null)
     {
+        long phase = System.Diagnostics.Stopwatch.GetTimestamp();
+        void Mark(string name)
+        {
+            if (trace is null) return;
+            trace(name, System.Diagnostics.Stopwatch.GetElapsedTime(phase).TotalMilliseconds);
+            phase = System.Diagnostics.Stopwatch.GetTimestamp();
+        }
         entities = entities.Where(IsFinite).ToList();
         var loaded = new ConcurrentDictionary<uint, SceneModel>();
         if (resident is not null)
@@ -74,63 +82,74 @@ public sealed class Scene
         missing = archetypes.Count(h => !models.ContainsKey(h));
         var bySource = archetypes.Where(models.ContainsKey).GroupBy(h => models[h].Entry, ReferenceEqualityComparer.Instance).ToArray();
         var options = new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = LoadParallelism };
-        Parallel.ForEach(bySource, options, group =>
+        var resources = new ConcurrentDictionary<object, RageResource>(ReferenceEqualityComparer.Instance);
+        Parallel.ForEach(bySource, options, () => new Dictionary<string, FileStream>(StringComparer.OrdinalIgnoreCase), (group, _, streams) =>
         {
-            RageResource? r = null;
             try
             {
                 var entry = models[group.First()].Entry;
-                r = entry.Load(Path.Combine(gameRoot, entry.Archive), withGfx: true);
+                if (!streams.TryGetValue(entry.Archive, out var stream))
+                    streams[entry.Archive] = stream = RageResource.OpenShared(Path.Combine(gameRoot, entry.Archive));
+                resources[entry] = entry.Load(stream, withGfx: true);
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException)
             {
                 Interlocked.Add(ref missing, group.Count());
             }
-            if (r is null) return;
-            foreach (var hash in group)
-            {
-                ct.ThrowIfCancellationRequested();
-                var model = models[hash];
-                try
-                {
-                    var meshes = Drawable.ExtractMeshes(r, catalog, model.Drawable);
-                    meshes.RemoveAll(m => m.Pass == MaterialPass.Decal && m.Texture is null && m.Terrain is null);
-                    foreach (var m in meshes)
-                    {
-                        if (textureArrays)
-                        {
-                            m.NormalMap = null;
-                            m.SpecularMap = null;
-                        }
-                        m.KeepVertexAlpha();
-                        m.KeepTintIndex();
-                        m.Colors = null;
-                        if (m.Uvs.Count > 1) m.Uvs.RemoveRange(1, m.Uvs.Count - 1);
-                        m.TextureHashes = [];
-                        m.Positions.TrimExcess();
-                        m.Indices.TrimExcess();
-                        m.Normals?.TrimExcess();
-                        foreach (var (_, uv) in m.Uvs) uv.TrimExcess();
-                    }
-                    if (meshes.Count > 0)
-                    {
-                        var (center, radius) = Bounds(meshes);
-                        if (keepModel is null || keepModel(hash, radius))
-                            loaded[hash] = new SceneModel(hash, model.Name, meshes, center, radius) { TintRows = meshes.Max(x => x.TintRows) };
-                    }
-                    else Interlocked.Increment(ref missing);
-                }
-                catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException or NullReferenceException)
-                {
-                    Interlocked.Increment(ref missing);
-                }
-
-                int d = Interlocked.Increment(ref done);
-                if (d % 8 == 0 || d == archetypes.Length)
-                    progress?.Report((d, archetypes.Length));
-            }
+            return streams;
+        }, streams =>
+        {
+            foreach (var stream in streams.Values)
+                stream.Dispose();
         });
+        Mark("files");
 
+        var work = bySource.Where(g => resources.ContainsKey(models[g.First()].Entry)).SelectMany(g => g).ToArray();
+        Parallel.ForEach(work, options, hash =>
+        {
+            var model = models[hash];
+            var r = resources[model.Entry];
+            try
+            {
+                var meshes = Drawable.ExtractMeshes(r, catalog, model.Drawable, detailMaps: !textureArrays);
+                meshes.RemoveAll(m => m.Pass == MaterialPass.Decal && m.Texture is null && m.Terrain is null);
+                foreach (var m in meshes)
+                {
+                    if (textureArrays)
+                    {
+                        m.NormalMap = null;
+                        m.SpecularMap = null;
+                    }
+                    m.KeepVertexAlpha();
+                    m.KeepTintIndex();
+                    m.Colors = null;
+                    if (m.Uvs.Count > 1) m.Uvs.RemoveRange(1, m.Uvs.Count - 1);
+                    m.TextureHashes = [];
+                    m.Positions.TrimExcess();
+                    m.Indices.TrimExcess();
+                    m.Normals?.TrimExcess();
+                    foreach (var (_, uv) in m.Uvs) uv.TrimExcess();
+                }
+                if (meshes.Count > 0)
+                {
+                    var (center, radius) = Bounds(meshes);
+                    if (keepModel is null || keepModel(hash, radius))
+                        loaded[hash] = new SceneModel(hash, model.Name, meshes, center, radius) { TintRows = meshes.Max(x => x.TintRows) };
+                }
+                else Interlocked.Increment(ref missing);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException or NullReferenceException)
+            {
+                Interlocked.Increment(ref missing);
+            }
+
+            int d = Interlocked.Increment(ref done);
+            if (d % 8 == 0 || d == archetypes.Length)
+                progress?.Report((d, archetypes.Length));
+        });
+        resources.Clear();
+
+        Mark("models");
         var list = loaded.Values.OrderBy(m => m.Name, StringComparer.Ordinal).ToList();
         var indexOf = new Dictionary<uint, int>(list.Count);
         for (int i = 0; i < list.Count; i++)
@@ -147,8 +166,10 @@ public sealed class Scene
         var raw = new Scene { Models = list, Instances = instances, MissingModels = missing };
         ct.ThrowIfCancellationRequested();
         var batches = SceneBatcher.Build(raw, batchCell, textureArrays: textureArrays);
+        Mark("batches");
         var groups = SceneBatcher.Groups(raw, MathF.Max(150f, batchCell));
         var modelBatches = SceneBatcher.MergeModels(raw, groups.Select(g => (g.Model, g.Tint)).Distinct());
+        Mark("instances");
         foreach (var model in list)
             foreach (var mesh in model.Meshes)
                 mesh.ReleaseGeometry();

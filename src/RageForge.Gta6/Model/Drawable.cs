@@ -7,10 +7,15 @@ namespace RageForge.Gta6.Model;
 
 public static class Drawable
 {
-    public static List<DecodedMesh> ExtractMeshes(RageResource r, TextureCatalog? catalog = null, int? drawable = null)
+    public static List<DecodedMesh> ExtractMeshes(RageResource r, TextureCatalog? catalog = null, int? drawable = null, bool detailMaps = true)
     {
-        var bufs = MeshBlob.FindBuffers(r);
-        var geoms = Geometries.Find(r, bufs);
+        var layout = Layouts.GetValue(r, resource =>
+        {
+            var found = MeshBlob.FindBuffers(resource);
+            return new Layout(found, Geometries.Find(resource, found));
+        });
+        var bufs = layout.Buffers;
+        var geoms = layout.Geometries;
         int? shaderGroup = null;
         if (drawable is { } d)
         {
@@ -38,8 +43,8 @@ public static class Drawable
             mesh.Texture = mat.Texture;
             mesh.TextureCutout = mat.Cutout;
             mesh.Pass = mat.Pass;
-            mesh.NormalMap = mat.Normal;
-            mesh.NormalHash = mat.NormalHash;
+            mesh.NormalMap = detailMaps ? mat.Normal : null;
+            mesh.NormalHash = detailMaps ? mat.NormalHash : null;
             mesh.TerrainMaterial = mat.Terrain;
             mesh.Shader = mat.Shader;
             mesh.TextureFallback = mat.Fallback;
@@ -102,6 +107,10 @@ public static class Drawable
     }
 
     public const uint PaletteSlot = 0x19df25d7;
+
+    private sealed record Layout(List<GfxBuffer> Buffers, List<Geometry> Geometries);
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<RageResource, Layout> Layouts = new();
 
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<byte[], byte[]> Shades = new();
 

@@ -31,17 +31,19 @@ public sealed class EmbeddedTexture
     public uint Width { get; }
     public uint Height { get; }
 
-    public DecodedTexture? Decode(uint maxDim = 0)
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<uint, DecodedTexture?> _decoded = new();
+
+    public DecodedTexture? Decode(uint maxDim = 0) => _decoded.GetOrAdd(maxDim, dim =>
     {
         try
         {
-            return DecodeCore(maxDim);
+            return DecodeCore(dim);
         }
         catch
         {
             return null;
         }
-    }
+    });
 
     private DecodedTexture? DecodeCore(uint maxDim)
     {

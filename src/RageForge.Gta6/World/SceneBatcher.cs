@@ -200,7 +200,7 @@ public static class SceneBatcher
             })
             .ToList();
 
-        var result = new ConcurrentBag<SceneBatch>();
+        var pending = new ConcurrentBag<Group>();
         Parallel.ForEach(perCell, cell =>
         {
             var groups = new Dictionary<Key, List<Group>>(KeyComparer.Instance);
@@ -228,8 +228,10 @@ public static class SceneBatcher
             foreach (var list in groups.Values)
                 foreach (var g in list)
                     if (g.Vertices > 0)
-                        result.Add(Fill(g, normals));
+                        pending.Add(g);
         });
+        var result = new ConcurrentBag<SceneBatch>();
+        Parallel.ForEach(pending, g => result.Add(Fill(g, normals)));
         return [.. result];
     }
 

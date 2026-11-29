@@ -83,9 +83,9 @@ public static class Materials
             : FindShaderArray(r);
         if (count == 0) return result;
 
-        var embedded = FindEmbeddedDictionary(r, arrayOff, count) is { } txd
-            ? EmbeddedTextures.Read(r, txd)
-            : [];
+        var cache = Caches.GetValue(r, resource => new ResourceCache(resource));
+        var txd = cache.Dictionaries.GetOrAdd((arrayOff, count), key => FindEmbeddedDictionary(r, key.Array, key.Count));
+        var embedded = txd is { } at ? cache.Embedded.GetOrAdd(at, offset => EmbeddedTextures.Read(r, offset)) : [];
         uint maxDim = catalog?.MaxDimension ?? 0;
 
         var shaders = new MeshMaterial[count];
@@ -249,13 +249,20 @@ public static class Materials
     public static bool IsCutout(MaterialPass pass, DecodedTexture tex) =>
         pass == MaterialPass.Cutout || (pass is MaterialPass.Alpha or MaterialPass.Decal && RageForge.Core.Imaging.AlphaAnalysis.IsCutout(tex.Rgba));
 
-    private static int?[] GeometryShaderIndex(RageResource r, List<Geometry> geoms, int shaderCount)
+    private sealed class ResourceCache
     {
-        var result = new int?[geoms.Count];
-        var byRec = new Dictionary<int, int>();
-        for (int i = 0; i < geoms.Count; i++)
-            byRec[(int)geoms[i].RecordOff - 8] = i;
+        public readonly System.Collections.Concurrent.ConcurrentDictionary<(int Array, int Count), int?> Dictionaries = new();
+        public readonly System.Collections.Concurrent.ConcurrentDictionary<int, Dictionary<int, EmbeddedTexture>> Embedded = new();
+        public readonly Lazy<Dictionary<int, List<int>>> ShaderOfRecord;
 
+        public ResourceCache(RageResource r) => ShaderOfRecord = new(() => ShaderIndices(r));
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<RageResource, ResourceCache> Caches = new();
+
+    private static Dictionary<int, List<int>> ShaderIndices(RageResource r)
+    {
+        var result = new Dictionary<int, List<int>>();
         for (int o = 0; o + 0x30 <= r.Sys.Length; o += 8)
         {
             int n = r.U16(o + 8);
@@ -265,13 +272,26 @@ public static class Materials
                 continue;
             for (int k = 0; k < n; k++)
             {
-                if (r.SysOff(r.U64(a + 8 * k)) is not { } rec || !byRec.TryGetValue(rec, out int gi) || result[gi] is not null)
-                    continue;
-                int si = r.U16(m + 2 * k);
-                if (si < shaderCount)
-                    result[gi] = si;
+                if (r.SysOff(r.U64(a + 8 * k)) is not { } rec) continue;
+                if (!result.TryGetValue(rec, out var list)) result[rec] = list = [];
+                list.Add(r.U16(m + 2 * k));
             }
         }
+        return result;
+    }
+
+    private static int?[] GeometryShaderIndex(RageResource r, List<Geometry> geoms, int shaderCount)
+    {
+        var result = new int?[geoms.Count];
+        var indices = Caches.GetValue(r, resource => new ResourceCache(resource)).ShaderOfRecord.Value;
+        for (int gi = 0; gi < geoms.Count; gi++)
+            if (indices.TryGetValue((int)geoms[gi].RecordOff - 8, out var candidates))
+                foreach (int si in candidates)
+                    if (si < shaderCount)
+                    {
+                        result[gi] = si;
+                        break;
+                    }
         if (shaderCount == 1)
             for (int i = 0; i < result.Length; i++)
                 result[i] ??= 0;
