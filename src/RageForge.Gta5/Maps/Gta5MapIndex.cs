@@ -255,6 +255,8 @@ public sealed class Gta5MapIndex
 
     public int LevelOfMap(int map) => _maps[map].Level;
 
+    public int ParentMapOf(int map) => _maps[map].ParentMap;
+
     public Vector2 CenterOfMap(int map) => (_maps[map].StreamMin + _maps[map].StreamMax) * 0.5f;
 
     public string NameOfMap(int map) => Path.GetFileNameWithoutExtension(_maps[map].File.Entry.Name);

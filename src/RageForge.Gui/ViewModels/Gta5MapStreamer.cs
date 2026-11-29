@@ -30,6 +30,7 @@ public sealed class Gta5MapStreamer
     private readonly Dictionary<Gta5Chunk, long> _stale = [];
     private readonly HashSet<Gta5Chunk> _timed = [];
     private readonly Dictionary<Gta5Chunk, int[]> _nodes = [];
+    private readonly Dictionary<Gta5Chunk, List<Gta5LodNode>> _waiting = [];
     private int _hour = 13;
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
     private bool _streaming;
@@ -49,8 +50,29 @@ public sealed class Gta5MapStreamer
 
     private void Forget(Gta5Chunk chunk)
     {
+        _waiting.Remove(chunk);
         if (_nodes.Remove(chunk, out var ids))
             Tree.Remove(ids);
+    }
+
+    private bool ParentReady(Gta5Chunk chunk)
+    {
+        int parent = Index.ParentMapOf(chunk.Map);
+        return parent < 0 || _nodes.ContainsKey(new Gta5Chunk(parent, Index.LevelOfMap(parent)));
+    }
+
+    private void Attach(Gta5Chunk chunk, List<Gta5LodNode> nodes)
+    {
+        if (!ParentReady(chunk))
+        {
+            _waiting[chunk] = nodes;
+            return;
+        }
+        Tree.Add(nodes);
+        _nodes[chunk] = [.. nodes.Select(n => n.Id)];
+        foreach (var child in _waiting.Keys.Where(c => Index.ParentMapOf(c.Map) == chunk.Map).ToList())
+            if (_waiting.Remove(child, out var waiting))
+                Attach(child, waiting);
     }
 
     private void Drop(Gta5Chunk chunk)
@@ -179,6 +201,7 @@ public sealed class Gta5MapStreamer
         _stale.Clear();
         _timed.Clear();
         _retiring.Clear();
+        _waiting.Clear();
         _streaming = false;
         _lightMaps = string.Empty;
     }
@@ -256,11 +279,7 @@ public sealed class Gta5MapStreamer
             if (timed) _timed.Add(chunk);
             else _timed.Remove(chunk);
             Forget(chunk);
-            if (nodes.Count > 0)
-            {
-                Tree.Add(nodes);
-                _nodes[chunk] = [.. nodes.Select(n => n.Id)];
-            }
+            Attach(chunk, nodes);
             if (scene is not null) ChunkReady?.Invoke(chunk, scene);
             else if (replaced) ChunkDropped?.Invoke(chunk);
         }

@@ -119,7 +119,7 @@ public sealed class Gta5LodTree
             _lastEye = eye;
             _next.Clear();
             foreach (var (node, _) in _nodes.Values)
-                if ((node.Parent < 0 || !_nodes.ContainsKey(node.Parent)) && Vector3.Distance(node.Position, eye) <= node.LodDistance)
+                if (node.Parent < 0 && Vector3.Distance(node.Position, eye) <= node.LodDistance)
                     Visit(node, eye);
             foreach (int id in _next)
                 if (_visible[id] == 1) _visible[id] = 2;
