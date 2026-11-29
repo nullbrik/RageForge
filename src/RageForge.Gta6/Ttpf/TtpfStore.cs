@@ -22,6 +22,11 @@ public sealed class TtpfStore
         Textures = textures;
     }
 
+    public static (ulong FileOffset, ulong VirtualOffset, byte Flags, ulong Padding) Chunk(uint a, uint b) =>
+        ((ulong)(a & 0x3FF_FFFF) << 8, 0x1000 + (ulong)(b & 0xF_FFFF) * 0x4000 + (ulong)(a >> 30) * 0x1000, (byte)((a >> 24) & 0xFC), b >> 20);
+
+    public static int Codec(byte flags) => flags & 0x3C;
+
     public static TtpfStore Open(string path)
     {
         using var fs = File.OpenRead(path);
@@ -32,7 +37,7 @@ public sealed class TtpfStore
             throw new InvalidDataException("Not an RDS5 (TTPF) store.");
 
         int n = (int)BinaryPrimitives.ReadUInt32LittleEndian(head[4..]);
-        ulong virtSize = BinaryPrimitives.ReadUInt32LittleEndian(head[8..]);
+        ulong virtSize = BinaryPrimitives.ReadUInt32LittleEndian(head[8..]) | (ulong)head[12] << 32;
 
         var table = new byte[8 * n];
         ReadExact(fs, table);
@@ -43,9 +48,7 @@ public sealed class TtpfStore
             uint b = BinaryPrimitives.ReadUInt32LittleEndian(table.AsSpan(8 * i + 4));
             if (a == 0 && b == 0)
                 break;
-            ulong foff = (ulong)(a & 0xFF_FFFF) << 8;
-            ulong voff = 0x1000 + (ulong)(b & 0xF_FFFF) * 0x4000 + (ulong)(a >> 30) * 0x1000;
-            chunks.Add((foff, voff, (byte)(a >> 24), b >> 20));
+            chunks.Add(Chunk(a, b));
         }
 
         long eoff = (0x10 + 8 * n + 0xFF) & ~0xFF;
@@ -162,7 +165,7 @@ public sealed class TtpfStore
 
     private static bool IsPacked(byte flags) => (flags & 0x1C) != 0;
 
-    private static bool Undecodable(byte flags) => IsPacked(flags) && (flags & 0x3F) != BcPack.CodecBc1;
+    private static bool Undecodable(byte flags) => IsPacked(flags) && (flags & 0x3C) != BcPack.CodecBc1;
 
     public ulong BcpackBytes(ulong virt, ulong len)
     {
