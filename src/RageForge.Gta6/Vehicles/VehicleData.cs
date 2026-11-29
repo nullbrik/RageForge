@@ -24,6 +24,10 @@ public sealed class VehicleData
 
     public IReadOnlyDictionary<uint, VehicleModelInfo> Models { get; init; } = new Dictionary<uint, VehicleModelInfo>();
 
+    public const uint VariationSetStruct = 0xfc1c7000;
+
+    public IReadOnlyDictionary<uint, ulong[]> Links { get; init; } = new Dictionary<uint, ulong[]>();
+
     public required IReadOnlyList<VehicleConfiguration> Configurations { get; init; }
 
     public VehicleConfiguration? For(uint model) => Configurations.FirstOrDefault(c => c.Model == model && c.Parts.Length > 0)
@@ -56,7 +60,26 @@ public sealed class VehicleData
                 }
             }
         }
-        return configurations.Count > 0 ? new VehicleData { Configurations = configurations, Models = models } : null;
+        var links = new Dictionary<uint, HashSet<ulong>>();
+        foreach (uint hash in new[] { ConfigurationStruct, VariationSetStruct })
+        {
+            if (PlacementSchema.Struct(r, hash) is not { } def || def.Members.FirstOrDefault(m => m.Name == ModelMember) is not { Name: ModelMember } model) continue;
+            var wide = def.Members.Where(m => (m.Type & 0xff) == 0x4f).ToList();
+            foreach (var b in blocks)
+            {
+                if (b.Hash != hash || r.SysOff(b.Ptr) is not { } at || b.Size % def.Size != 0 || at + (long)b.Size > r.Sys.Length) continue;
+                for (int o = at; o + def.Size <= at + b.Size; o += def.Size)
+                {
+                    uint id = r.U32(o + model.Offset);
+                    if (!links.TryGetValue(id, out var set)) links[id] = set = [];
+                    foreach (var m in wide)
+                        if (r.U64(o + m.Offset) is var v and not 0) set.Add(v);
+                }
+            }
+        }
+        return configurations.Count > 0
+            ? new VehicleData { Configurations = configurations, Models = models, Links = links.ToDictionary(kv => kv.Key, kv => kv.Value.ToArray()) }
+            : null;
     }
 
     private static uint[] Hashes(RageResource r, List<(uint Hash, uint Size, ulong Ptr)> blocks, int field)

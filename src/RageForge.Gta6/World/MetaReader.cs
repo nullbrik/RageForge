@@ -1,0 +1,90 @@
+/* RAGEFORGE - Meta Reader */
+
+using RageForge.Gta6.Carve;
+
+namespace RageForge.Gta6.World;
+
+public sealed class MetaReader
+{
+    private readonly Dictionary<uint, SchemaStruct> _structs;
+
+    public MetaReader(RageResource r)
+    {
+        Resource = r;
+        Blocks = MapPlacement.Blocks(r);
+        _structs = PlacementSchema.Structs(r).GroupBy(s => s.Name).ToDictionary(g => g.Key, g => g.First());
+    }
+
+    public RageResource Resource { get; }
+
+    public List<(uint Hash, uint Size, ulong Ptr)> Blocks { get; }
+
+    public SchemaStruct? Struct(uint name) => _structs.GetValueOrDefault(name);
+
+    public bool Has(uint name) => Blocks.Exists(b => b.Hash == name);
+
+    public IEnumerable<int> Objects(uint name)
+    {
+        if (Struct(name) is not { Size: > 0 } def) yield break;
+        foreach (var b in Blocks)
+        {
+            if (b.Hash != name || Resource.SysOff(b.Ptr) is not { } at || b.Size % def.Size != 0 || at + (long)b.Size > Resource.Sys.Length) continue;
+            for (int o = at; o + def.Size <= at + b.Size; o += def.Size)
+                yield return o;
+        }
+    }
+
+    public int? Target(ulong v)
+    {
+        if (Resource.SysOff(v) is { } direct) return direct;
+        int index = (int)(v & 0xfff) - 1;
+        long offset = (long)(v >> 20);
+        if (index < 0 || index >= Blocks.Count || offset >= Blocks[index].Size || Resource.SysOff(Blocks[index].Ptr) is not { } at) return null;
+        return at + (int)offset;
+    }
+
+    public static SchemaMember? Member(SchemaStruct def, uint name)
+    {
+        foreach (var m in def.Members)
+            if (m.Name == name) return m;
+        return null;
+    }
+
+    public uint? U32(uint structName, int obj, uint member) =>
+        Struct(structName) is { } def && Member(def, member) is { } m ? Resource.U32(obj + m.Offset) : null;
+
+    public ulong? U64(uint structName, int obj, uint member) =>
+        Struct(structName) is { } def && Member(def, member) is { } m ? Resource.U64(obj + m.Offset) : null;
+
+    public IEnumerable<(int Offset, SchemaMember Element)> Array(uint structName, int obj, uint member)
+    {
+        if (Struct(structName) is not { } def || Member(def, member) is not { } m) yield break;
+        int index = (int)(m.Type >> 16);
+        if (index < 0 || index >= def.Members.Count) yield break;
+        var element = def.Members[index];
+        int size = ElementSize(element);
+        if (size <= 0) yield break;
+        int p = obj + m.Offset;
+        (ulong pointer, int count) = (m.Type & 0xff) switch
+        {
+            0x5c => (Resource.U64(p + 8), (int)Resource.U32(p)),
+            0x52 => (Resource.U64(p), (int)Resource.U16(p + 8)),
+            _ => (0UL, 0),
+        };
+        if (count <= 0 || count > 100_000 || Target(pointer) is not { } at || at + (long)count * size > Resource.Sys.Length) yield break;
+        for (int k = 0; k < count; k++)
+            yield return (at + k * size, element);
+    }
+
+    private int ElementSize(SchemaMember element) => (element.Type & 0xff) switch
+    {
+        0x01 or 0x10 or 0x11 or 0x60 => 1,
+        0x12 or 0x13 or 0x20 or 0x61 => 2,
+        0x14 or 0x15 or 0x4a or 0x21 or 0x62 => 4,
+        0x08 or 0x4f or 0x07 or 0x4d or 0x16 or 0x17 or 0x30 or 0x42 => 8,
+        0x32 => 12,
+        0x31 or 0x33 or 0x34 or 0x44 or 0x52 => 16,
+        0x05 => Struct(element.Reference)?.Size ?? 0,
+        _ => 0,
+    };
+}

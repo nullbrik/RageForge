@@ -48,10 +48,20 @@ public sealed class Gta6Source : IGameSource
         }
     }
 
-    private IReadOnlyList<RageForge.Gta6.Model.DecodedMesh> Attachments(IndexEntry entry, RageResource body, TextureCatalog catalog) =>
-        entry.Category == AssetCategory.Vehicles && Vehicles() is { } data
-            ? RageForge.Gta6.Vehicles.VehicleAssembler.Wheels(body, entry.Name, data, ModelEntries(), FolderPath, catalog)
-            : [];
+    private RageForge.Gta6.Vehicles.VehiclePaint? _paint;
+
+    private RageForge.Gta6.Vehicles.VehiclePaint Paint()
+    {
+        lock (_modelEntriesGate)
+            return _paint ??= RageForge.Gta6.Vehicles.VehiclePaint.Load(_all, FolderPath);
+    }
+
+    private IReadOnlyList<RageForge.Gta6.Model.DecodedMesh> Attachments(IndexEntry entry, RageResource body, TextureCatalog catalog, IReadOnlyList<RageForge.Gta6.Model.DecodedMesh> meshes)
+    {
+        if (entry.Category != AssetCategory.Vehicles || Vehicles() is not { } data) return [];
+        RageForge.Gta6.Vehicles.VehicleAssembler.Paint(meshes, entry.Name, data, Paint());
+        return RageForge.Gta6.Vehicles.VehicleAssembler.Wheels(body, entry.Name, data, ModelEntries(), FolderPath, catalog);
+    }
     private List<IndexEntry>? _modelEntriesSource;
 
     public Gta6Source(string folder)
@@ -516,7 +526,7 @@ public sealed class Gta6Source : IGameSource
     }
 
     private static RageForge.Gta5.Models.Gta5ExportResult ExportModel(IndexEntry entry, string archive, TextureCatalog catalog, Func<string, Skeleton?> reference, string outDir, RageForge.Gta5.Models.Gta5ModelExport what, IProgress<string> progress, CancellationToken ct,
-        Func<IndexEntry, RageResource, TextureCatalog, IReadOnlyList<RageForge.Gta6.Model.DecodedMesh>>? attachments = null)
+        Func<IndexEntry, RageResource, TextureCatalog, IReadOnlyList<RageForge.Gta6.Model.DecodedMesh>, IReadOnlyList<RageForge.Gta6.Model.DecodedMesh>>? attachments = null)
     {
         string stem = RageForge.Gta5.Writers.GltfWriter.SafeName(entry.Name);
         string root = Path.Combine(outDir, stem);
@@ -542,7 +552,12 @@ public sealed class Gta6Source : IGameSource
         List<RageForge.Gta6.Model.DecodedMesh>? meshes = null;
         List<RageForge.Gta6.Model.DecodedMesh> Meshes() => meshes ??= RageForge.Gta6.World.WorldShapes.Mesh(Resource()) is { } shape
             ? [shape]
-            : [.. RageForge.Gta6.Model.Drawable.ExtractMeshes(Resource(), catalog), .. attachments?.Invoke(entry, Resource(), catalog) ?? []];
+            : WithAttachments(RageForge.Gta6.Model.Drawable.ExtractMeshes(Resource(), catalog));
+        List<RageForge.Gta6.Model.DecodedMesh> WithAttachments(List<RageForge.Gta6.Model.DecodedMesh> body)
+        {
+            if (attachments is not null) body.AddRange(attachments(entry, Resource(), catalog, body));
+            return body;
+        }
         if (what.HasFlag(RageForge.Gta5.Models.Gta5ModelExport.Model))
         {
             progress.Report($"{stem}: model...");

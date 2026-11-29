@@ -69,7 +69,7 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
 
     private readonly Func<ModelLookup>? _modelEntries;
 
-    public Func<IndexEntry, RageForge.Gta6.Carve.RageResource, TextureCatalog, IReadOnlyList<DecodedMesh>>? Attachments { get; init; }
+    public Func<IndexEntry, RageForge.Gta6.Carve.RageResource, TextureCatalog, IReadOnlyList<DecodedMesh>, IReadOnlyList<DecodedMesh>>? Attachments { get; init; }
 
     public PreviewViewModel(RowItem row, string gameRoot, Func<Task<TextureCatalog>> catalog, Func<ModelLookup>? modelEntries = null)
     {
@@ -378,7 +378,7 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
                 var r = e.Load(path, withGfx: true);
                 ct.ThrowIfCancellationRequested();
                 var m = Drawable.ExtractMeshes(r, catalog);
-                if (m.Count > 0 && Attachments is { } attachments) m.AddRange(attachments(e, r, catalog));
+                if (m.Count > 0 && Attachments is { } attachments) m.AddRange(attachments(e, r, catalog, m));
                 return (m, m.Count == 0 ? [.. r.Sys, .. r.Gfx] : null as byte[]);
             }, ct);
             ct.ThrowIfCancellationRequested();

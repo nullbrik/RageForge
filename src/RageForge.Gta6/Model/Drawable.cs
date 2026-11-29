@@ -101,12 +101,20 @@ public static class Drawable
                 m.TextureCutout = false;
             }
         foreach (var m in meshes)
-            if (m.Texture is { } t && m.TextureParams.Any(p => p.Param == PaletteSlot))
+        {
+            if (!m.TextureParams.Any(p => p.Param == PaletteSlot)) continue;
+            m.Tint = null;
+            if (m.Texture is { } t)
+            {
                 m.Texture = PaletteShade(t);
+                m.TextureHash = null;
+            }
+        }
         return meshes;
     }
 
     public const uint PaletteSlot = 0x19df25d7;
+    private const ulong ShadeKey = 0x5ade_0000_0000_0001;
 
     private sealed record Layout(List<GfxBuffer> Buffers, List<Geometry> Geometries);
 
@@ -127,7 +135,7 @@ public static class Drawable
             }
             return result;
         });
-        return new DecodedTexture { Rgba = shade, Width = t.Width, Height = t.Height, Mip = t.Mip, Key = t.Key };
+        return new DecodedTexture { Rgba = shade, Width = t.Width, Height = t.Height, Mip = t.Mip, Key = t.Key == 0 ? 0 : t.Key ^ ShadeKey };
     }
 
     private static ReadOnlySpan<byte> Span(byte[] gfx, GfxBuffer buf)
