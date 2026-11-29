@@ -23,6 +23,7 @@ public partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            desktop.Exit += (_, _) => RageForge.Gta6.Rpf9.TocCipher.Shutdown();
             var args = desktop.Args ?? [];
             if (HasDirectOpen(args))
             {
