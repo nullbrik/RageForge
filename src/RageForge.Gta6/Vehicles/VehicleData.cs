@@ -1,0 +1,94 @@
+/* RAGEFORGE - Vehicle Data */
+
+using RageForge.Gta6.Carve;
+using RageForge.Gta6.Index;
+using RageForge.Gta6.World;
+
+namespace RageForge.Gta6.Vehicles;
+
+public sealed record VehicleConfiguration(uint Model, uint BodyColour, uint[] Parts);
+
+public readonly record struct VehicleModelInfo(uint Model, float WheelScale, float WheelScaleRear);
+
+public sealed class VehicleData
+{
+    public const uint ConfigurationStruct = 0x51019114;
+    public const uint ModelMember = 0xfb1f80ff;
+    public const uint PartsMember = 0xe89b8540;
+    public const uint ColourMember = 0x5bdc13e3;
+    public const string Archive = "packs.rpf";
+    public const uint ModelInfoStruct = 0xe59aa857;
+    public const uint GameNameMember = 0x120e5836;
+    public const uint WheelScaleMember = 0x933301be;
+    public const uint WheelScaleRearMember = 0x76706238;
+
+    public IReadOnlyDictionary<uint, VehicleModelInfo> Models { get; init; } = new Dictionary<uint, VehicleModelInfo>();
+
+    public required IReadOnlyList<VehicleConfiguration> Configurations { get; init; }
+
+    public VehicleConfiguration? For(uint model) => Configurations.FirstOrDefault(c => c.Model == model && c.Parts.Length > 0)
+        ?? Configurations.FirstOrDefault(c => c.Model == model);
+
+    public static VehicleData? Parse(RageResource r)
+    {
+        var blocks = MapPlacement.Blocks(r);
+        if (!blocks.Exists(b => b.Hash == ConfigurationStruct) || PlacementSchema.Struct(r, ConfigurationStruct) is not { } schema) return null;
+        if (schema.OffsetOf(ModelMember) is not { } modelAt || schema.OffsetOf(PartsMember) is not { } partsAt || schema.OffsetOf(ColourMember) is not { } colourAt) return null;
+        var configurations = new List<VehicleConfiguration>();
+        foreach (var b in blocks)
+        {
+            if (b.Hash != ConfigurationStruct || r.SysOff(b.Ptr) is not { } at || b.Size % schema.Size != 0 || at + (long)b.Size > r.Sys.Length) continue;
+            for (int o = at; o + schema.Size <= at + b.Size; o += schema.Size)
+                configurations.Add(new VehicleConfiguration(r.U32(o + modelAt), r.U32(o + colourAt), Hashes(r, blocks, o + partsAt)));
+        }
+        var models = new Dictionary<uint, VehicleModelInfo>();
+        if (PlacementSchema.Struct(r, ModelInfoStruct) is { } info && info.OffsetOf(GameNameMember) is { } nameAt)
+        {
+            int scaleAt = info.OffsetOf(WheelScaleMember) ?? -1, rearAt = info.OffsetOf(WheelScaleRearMember) ?? -1;
+            foreach (var b in blocks)
+            {
+                if (b.Hash != ModelInfoStruct || r.SysOff(b.Ptr) is not { } at || b.Size % info.Size != 0 || at + (long)b.Size > r.Sys.Length) continue;
+                for (int o = at; o + info.Size <= at + b.Size; o += info.Size)
+                {
+                    float front = scaleAt >= 0 ? r.F32(o + scaleAt) : 0f;
+                    float rear = rearAt >= 0 ? r.F32(o + rearAt) : 0f;
+                    models.TryAdd(r.U32(o + nameAt), new VehicleModelInfo(r.U32(o + nameAt), front, rear > 0 ? rear : front));
+                }
+            }
+        }
+        return configurations.Count > 0 ? new VehicleData { Configurations = configurations, Models = models } : null;
+    }
+
+    private static uint[] Hashes(RageResource r, List<(uint Hash, uint Size, ulong Ptr)> blocks, int field)
+    {
+        int count = (int)r.U32(field);
+        if (count is <= 0 or > 4096) return [];
+        ulong v = r.U64(field + 8);
+        int? at = r.SysOff(v);
+        if (at is null)
+        {
+            int index = (int)(v & 0xfff) - 1;
+            long offset = (long)(v >> 20);
+            if (index >= 0 && index < blocks.Count && offset < blocks[index].Size && r.SysOff(blocks[index].Ptr) is { } start) at = start + (int)offset;
+        }
+        if (at is not { } p || p + 4L * count > r.Sys.Length) return [];
+        var result = new uint[count];
+        for (int k = 0; k < count; k++) result[k] = r.U32(p + 4 * k);
+        return result;
+    }
+
+    public static VehicleData? Load(IReadOnlyList<IndexEntry> index, string gameRoot)
+    {
+        foreach (var e in index.Where(e => e.Archive.Equals(Archive, StringComparison.OrdinalIgnoreCase) && e.Kind == ResourceKind.Resource && e.Sub == "7a").OrderByDescending(e => e.Size).Take(64))
+        {
+            try
+            {
+                if (Parse(e.Load(Path.Combine(gameRoot, e.Archive), withGfx: false)) is { } data) return data;
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException)
+            {
+            }
+        }
+        return null;
+    }
+}

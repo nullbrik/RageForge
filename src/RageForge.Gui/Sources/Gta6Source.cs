@@ -32,6 +32,26 @@ public sealed class Gta6Source : IGameSource
     private string? _catalogRoot;
     private CancellationTokenSource? _indexCts;
     private ModelLookup? _modelEntries;
+    private RageForge.Gta6.Vehicles.VehicleData? _vehicles;
+    private IReadOnlyList<IndexEntry>? _vehiclesSource;
+
+    private RageForge.Gta6.Vehicles.VehicleData? Vehicles()
+    {
+        lock (_modelEntriesGate)
+        {
+            if (!ReferenceEquals(_vehiclesSource, _all))
+            {
+                _vehicles = RageForge.Gta6.Vehicles.VehicleData.Load(_all, FolderPath);
+                _vehiclesSource = _all;
+            }
+            return _vehicles;
+        }
+    }
+
+    private IReadOnlyList<RageForge.Gta6.Model.DecodedMesh> Attachments(IndexEntry entry, RageResource body, TextureCatalog catalog) =>
+        entry.Category == AssetCategory.Vehicles && Vehicles() is { } data
+            ? RageForge.Gta6.Vehicles.VehicleAssembler.Wheels(body, entry.Name, data, ModelEntries(), FolderPath, catalog)
+            : [];
     private List<IndexEntry>? _modelEntriesSource;
 
     public Gta6Source(string folder)
@@ -353,7 +373,7 @@ public sealed class Gta6Source : IGameSource
         return (folderRows, total);
     }
 
-    public PreviewViewModel? Open(RowItem row) => new(row, FolderPath, GetCatalogAsync, ModelEntries);
+    public PreviewViewModel? Open(RowItem row) => new(row, FolderPath, GetCatalogAsync, ModelEntries) { Attachments = Attachments };
 
     public ModelLookup ModelEntries()
     {
@@ -492,10 +512,11 @@ public sealed class Gta6Source : IGameSource
             try { return Skeleton.Find(f.Load(Path.Combine(root, f.Archive))); }
             catch (Exception ex) when (ex is InvalidDataException or IOException or InvalidOperationException or NotSupportedException) { return null; }
         }
-        return await Task.Run(() => ExportModel(entry, archive, catalog, Reference, outDir, what, progress, ct), ct);
+        return await Task.Run(() => ExportModel(entry, archive, catalog, Reference, outDir, what, progress, ct, Attachments), ct);
     }
 
-    private static RageForge.Gta5.Models.Gta5ExportResult ExportModel(IndexEntry entry, string archive, TextureCatalog catalog, Func<string, Skeleton?> reference, string outDir, RageForge.Gta5.Models.Gta5ModelExport what, IProgress<string> progress, CancellationToken ct)
+    private static RageForge.Gta5.Models.Gta5ExportResult ExportModel(IndexEntry entry, string archive, TextureCatalog catalog, Func<string, Skeleton?> reference, string outDir, RageForge.Gta5.Models.Gta5ModelExport what, IProgress<string> progress, CancellationToken ct,
+        Func<IndexEntry, RageResource, TextureCatalog, IReadOnlyList<RageForge.Gta6.Model.DecodedMesh>>? attachments = null)
     {
         string stem = RageForge.Gta5.Writers.GltfWriter.SafeName(entry.Name);
         string root = Path.Combine(outDir, stem);
@@ -521,7 +542,7 @@ public sealed class Gta6Source : IGameSource
         List<RageForge.Gta6.Model.DecodedMesh>? meshes = null;
         List<RageForge.Gta6.Model.DecodedMesh> Meshes() => meshes ??= RageForge.Gta6.World.WorldShapes.Mesh(Resource()) is { } shape
             ? [shape]
-            : RageForge.Gta6.Model.Drawable.ExtractMeshes(Resource(), catalog);
+            : [.. RageForge.Gta6.Model.Drawable.ExtractMeshes(Resource(), catalog), .. attachments?.Invoke(entry, Resource(), catalog) ?? []];
         if (what.HasFlag(RageForge.Gta5.Models.Gta5ModelExport.Model))
         {
             progress.Report($"{stem}: model...");

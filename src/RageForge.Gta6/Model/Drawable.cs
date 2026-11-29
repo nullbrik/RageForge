@@ -95,7 +95,30 @@ public static class Drawable
                 m.Texture = null;
                 m.TextureCutout = false;
             }
+        foreach (var m in meshes)
+            if (m.Texture is { } t && m.TextureParams.Any(p => p.Param == PaletteSlot))
+                m.Texture = PaletteShade(t);
         return meshes;
+    }
+
+    public const uint PaletteSlot = 0x19df25d7;
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<byte[], byte[]> Shades = new();
+
+    private static DecodedTexture PaletteShade(DecodedTexture t)
+    {
+        var shade = Shades.GetValue(t.Rgba, rgba =>
+        {
+            var result = new byte[rgba.Length];
+            for (int i = 0; i + 3 < rgba.Length; i += 4)
+            {
+                byte v = (byte)(255 - rgba[i + 1]);
+                result[i] = result[i + 1] = result[i + 2] = v;
+                result[i + 3] = rgba[i + 3];
+            }
+            return result;
+        });
+        return new DecodedTexture { Rgba = shade, Width = t.Width, Height = t.Height, Mip = t.Mip, Key = t.Key };
     }
 
     private static ReadOnlySpan<byte> Span(byte[] gfx, GfxBuffer buf)
