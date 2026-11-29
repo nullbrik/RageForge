@@ -1173,6 +1173,28 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
         }
 
+        float noise2(vec2 p) {
+            vec2 i = floor(p);
+            vec2 f = fract(p);
+            f = f * f * (3.0 - 2.0 * f);
+            float a = hash(vec3(i, 1.0));
+            float b = hash(vec3(i + vec2(1.0, 0.0), 1.0));
+            float c = hash(vec3(i + vec2(0.0, 1.0), 1.0));
+            float d = hash(vec3(i + vec2(1.0, 1.0), 1.0));
+            return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+        }
+
+        float clouds(vec2 p) {
+            float v = 0.0;
+            float w = 0.5;
+            for (int k = 0; k < 5; k++) {
+                v += w * noise2(p);
+                p = p * 2.03 + vec2(17.1, 9.2);
+                w *= 0.5;
+            }
+            return v;
+        }
+
         void main() {
             vec4 far = uInvVp * vec4(vNdc, 1.0, 1.0);
             vec3 dir = normalize(far.xyz / far.w - uEye.xyz);
@@ -1185,6 +1207,17 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             vec3 moon = -sun;
             float m = max(dot(dir, moon), 0.0);
             sky += vec3(0.75, 0.8, 0.9) * pow(m, 1400.0) * 6.0 * uNight.x;
+            if (uNight.y > 0.001 && h > 0.01) {
+                vec2 p = dir.xz / h * 0.6 + vec2(uNight.z * 0.004, uNight.z * 0.0015);
+                float n = clouds(p);
+                float cover = clamp(uNight.y, 0.0, 1.0);
+                float density = smoothstep(1.0 - cover * 0.85, 1.15 - cover * 0.7, n) * smoothstep(0.01, 0.18, h);
+                float lit = clamp(0.55 + 0.45 * dot(normalize(vec3(sun.x, max(sun.y, 0.05), sun.z)), vec3(0.0, 1.0, 0.0)), 0.0, 1.0);
+                vec3 base = mix(uHorizon.rgb, vec3(dot(uHorizon.rgb, vec3(0.333))), 0.5);
+                vec3 cloud = base * (0.55 + 0.35 * cover) + uSunColor.rgb * 0.35 * lit * (1.0 - 0.6 * cover);
+                cloud = mix(cloud, cloud * 0.55, smoothstep(0.6, 1.0, cover) * smoothstep(0.5, 0.9, n));
+                sky = mix(sky, cloud, density * (1.0 - 0.7 * uNight.x));
+            }
             if (h > 0.0) {
                 vec3 cell = floor(dir * 900.0);
                 float star = step(0.9985, hash(cell));
@@ -2552,7 +2585,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         _uniform4f?.Invoke(_sSunColor, a.SunColor.X, a.SunColor.Y, a.SunColor.Z, 0);
         _uniform4f?.Invoke(_sZenith, a.Zenith.X, a.Zenith.Y, a.Zenith.Z, 0);
         _uniform4f?.Invoke(_sHorizon, a.Horizon.X, a.Horizon.Y, a.Horizon.Z, 0);
-        _uniform4f?.Invoke(_sNight, a.Night, 0, 0, 0);
+        _uniform4f?.Invoke(_sNight, a.Night, a.CloudCover, (float)(_clock.Elapsed.TotalSeconds % 100000.0), 0);
         gl.BindVertexArray(_skyVao);
         gl.DrawArrays(GL_TRIANGLES, 0, (IntPtr)3);
         gl.DepthMask(1);

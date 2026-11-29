@@ -12,6 +12,9 @@ public sealed class Timecycle
 
     private readonly Dictionary<string, float[]> _values;
     private readonly IReadOnlyList<float> _hours;
+    private Dictionary<string, float> _highLevel = new(StringComparer.OrdinalIgnoreCase);
+
+    public float? HighLevel(string name) => _highLevel.TryGetValue(name, out float v) ? v : null;
 
     private Timecycle(string name, Dictionary<string, float[]> values, IReadOnlyList<float> hours)
     {
@@ -49,7 +52,12 @@ public sealed class Timecycle
                 float.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out numbers[i]);
             values[e.Name] = numbers;
         }
-        return new Timecycle(cycle.GetAttribute("name"), values, hours ?? DefaultHours);
+        var highLevel = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+        if (doc.GetElementsByTagName("High_Level_Vars").OfType<XmlElement>().FirstOrDefault() is { } high)
+            foreach (var e in high.ChildNodes.OfType<XmlElement>())
+                if (float.TryParse(e.InnerText.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float v))
+                    highLevel[e.Name] = v;
+        return new Timecycle(cycle.GetAttribute("name"), values, hours ?? DefaultHours) { _highLevel = highLevel };
     }
 
     public float Value(string name, double hour)

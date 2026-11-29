@@ -9,6 +9,9 @@ namespace RageForge.Gui.Sources;
 
 public static class Gta6Atmosphere
 {
+    private const string FogDensityName = "local_atmosphere_fog_density";
+    private const float MinimumFog = 1e-4f;
+
     public static Atmosphere From(Timecycle cycle, Timecycle reference, double hours)
     {
         var baseline = Atmosphere.At(hours);
@@ -31,6 +34,8 @@ public static class Gta6Atmosphere
             SkyAmbient = baseline.SkyAmbient * Hue(cycle.Colour("ambient_sky_color_mult", hours)) * Ratio("ambient_sky_intensity"),
             GroundAmbient = baseline.GroundAmbient * Ratio("ambient_bounce_intensity"),
             HdrScale = baseline.Night,
+            CloudCover = Math.Clamp(cycle.HighLevel("cloud_cover") ?? 0f, 0f, 1f),
+            FogDensity = cycle.Has(FogDensityName) ? MathF.Max(cycle.Value(FogDensityName, hours), MinimumFog) : baseline.FogDensity,
         };
     }
 

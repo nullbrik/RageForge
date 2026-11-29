@@ -19,7 +19,8 @@ public readonly record struct Atmosphere(
     Vector3 DirectionalAmbient = default,
     Vector3 ArtificialUp = default,
     Vector3 ArtificialDown = default,
-    float HdrScale = 0f)
+    float HdrScale = 0f,
+    float CloudCover = 0f)
 {
     public static Atmosphere At(double hours)
     {
