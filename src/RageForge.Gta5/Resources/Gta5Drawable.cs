@@ -89,6 +89,7 @@ public sealed class Gta5Drawable
     public required List<Gta5Shader> Shaders { get; init; }
     public required List<Gta5Texture> Textures { get; init; }
     public int Bones { get; init; }
+    public Gta5Drawable? Cloth { get; init; }
 
     public Gta5Shader? ShaderOf(Gta5Mesh mesh) => mesh.Shader >= 0 && mesh.Shader < Shaders.Count ? Shaders[mesh.Shader] : null;
 }
@@ -133,7 +134,13 @@ public static class Gta5Drawables
                 ulong drawable = r.U64(Rsc7Resource.SystemBase + 0x30);
                 if (drawable == 0)
                     throw new InvalidDataException("fragment has no drawable.");
-                return [ReadDrawable(r, drawable, null)];
+                ulong cloth = r.U64(Rsc7Resource.SystemBase + 0xF8);
+                var main = ReadDrawable(r, drawable, null);
+                return [cloth != 0 && cloth != drawable && TryReadDrawable(r, cloth, main.Name) is { } clothDrawable ? new Gta5Drawable
+                {
+                    Name = main.Name, Hash = main.Hash, Meshes = main.Meshes, Shaders = main.Shaders, Textures = main.Textures, Bones = main.Bones,
+                    Cloth = clothDrawable,
+                } : main];
             case ".ydd":
                 Require(r, DrawableVersion);
                 return ReadDictionary(r);
@@ -176,6 +183,18 @@ public static class Gta5Drawables
     }
 
     private static int Count(int n) => n <= MaxItems ? n : throw new InvalidDataException($"list claims {n} items.");
+
+    private static Gta5Drawable? TryReadDrawable(Rsc7Resource r, ulong p, string name)
+    {
+        try
+        {
+            return ReadDrawable(r, p, name);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or ArgumentException or IndexOutOfRangeException)
+        {
+            return null;
+        }
+    }
 
     public static Gta5Drawable ReadDrawable(Rsc7Resource r, ulong p, string? fallbackName, string? overrideName = null)
     {

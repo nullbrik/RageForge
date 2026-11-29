@@ -183,6 +183,15 @@ public sealed class Gta5WorldLoader
         if (drawable is null) return null;
 
         var meshes = new List<DecodedMesh>();
+        foreach (var part in drawable.Cloth is { } cloth ? new[] { drawable, cloth } : [drawable])
+            AddMeshes(part, archetype, source, counters, meshes);
+        if (meshes.Count == 0) return null;
+        var (center, radius) = Bounds(meshes);
+        return new SceneModel(archetype.Name, drawable.Name, meshes, center, radius);
+    }
+
+    private void AddMeshes(Gta5Drawable drawable, Gta5Archetype archetype, Gta5ModelSource source, Counters counters, List<DecodedMesh> meshes)
+    {
         foreach (var m in drawable.Meshes)
         {
             var shader = drawable.ShaderOf(m);
@@ -226,9 +235,6 @@ public sealed class Gta5WorldLoader
             mesh.Normals?.TrimExcess();
             meshes.Add(mesh);
         }
-        if (meshes.Count == 0) return null;
-        var (center, radius) = Bounds(meshes);
-        return new SceneModel(archetype.Name, drawable.Name, meshes, center, radius);
     }
 
     private static byte[] Channel(byte[] colours, int channel)
@@ -296,7 +302,7 @@ public sealed class Gta5WorldLoader
     }
 
     private static long ParsedBytes(List<Gta5Drawable> drawables) =>
-        drawables.Sum(d => d.Meshes.Sum(m => m.Positions.Length * 12L + (m.Normals?.Length ?? 0) * 12L + (m.Uv?.Length ?? 0) * 8L
+        drawables.SelectMany(d => d.Cloth is { } c ? new[] { d, c } : [d]).Sum(d => d.Meshes.Sum(m => m.Positions.Length * 12L + (m.Normals?.Length ?? 0) * 12L + (m.Uv?.Length ?? 0) * 8L
             + (m.Uv1?.Length ?? 0) * 8L + (m.Colors?.Length ?? 0) + (m.Colors1?.Length ?? 0) + m.Indices.Length * 4L));
 
     private static (List<Gta5Drawable>? List, long Bytes) Read(Gta5File file)
