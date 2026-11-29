@@ -147,15 +147,15 @@ public static class SceneBatcher
     public static bool IsInstanced(int instanceCount, long vertices) =>
         instanceCount >= 2 && vertices * (instanceCount - 1) > DuplicationBudget;
 
-    private static HashSet<int> InstancedModels(Scene scene) =>
+    private static HashSet<int> InstancedModels(Scene scene, bool all) =>
         scene.Instances.GroupBy(i => i.Model)
-            .Where(g => IsInstanced(g.Count(), scene.Models[g.Key].Meshes.Sum(m => (long)m.Positions.Count)))
+            .Where(g => all ? g.Count() >= 2 : IsInstanced(g.Count(), scene.Models[g.Key].Meshes.Sum(m => (long)m.Positions.Count)))
             .Select(g => g.Key)
             .ToHashSet();
 
-    public static List<InstanceGroup> Groups(Scene scene, float cellSize = 150f, float smallRadius = 3f)
+    public static List<InstanceGroup> Groups(Scene scene, float cellSize = 150f, float smallRadius = 3f, bool instanceAll = false)
     {
-        var instanced = InstancedModels(scene);
+        var instanced = InstancedModels(scene, instanceAll);
         var result = new List<InstanceGroup>();
         foreach (var g in scene.Instances
                      .Where(i => instanced.Contains(i.Model))
@@ -187,10 +187,10 @@ public static class SceneBatcher
         return result;
     }
 
-    public static List<SceneBatch> Build(Scene scene, float cellSize = 200f, float smallRadius = 3f, bool textureArrays = false)
+    public static List<SceneBatch> Build(Scene scene, float cellSize = 200f, float smallRadius = 3f, bool textureArrays = false, bool instanceAll = false)
     {
         var normals = new ConcurrentDictionary<DecodedMesh, Vector3[]>();
-        var instanced = InstancedModels(scene);
+        var instanced = InstancedModels(scene, instanceAll);
         var perCell = scene.Instances
             .Where(i => !instanced.Contains(i.Model))
             .GroupBy(i =>

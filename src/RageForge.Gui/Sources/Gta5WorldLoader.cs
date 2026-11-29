@@ -138,13 +138,13 @@ public sealed class Gta5WorldLoader
 
         int absent = counters.Unknown + counters.WithoutFile + counters.Unreadable;
         var raw = new Scene { Models = models, Instances = instances, MissingModels = absent };
-        var groups = SceneBatcher.Groups(raw, grass.Count > 0 ? GrassGroupCell : MathF.Max(150f, batchCell));
+        var groups = SceneBatcher.Groups(raw, grass.Count > 0 ? GrassGroupCell : MathF.Max(150f, batchCell), instanceAll: true);
         var scene = new Scene
         {
             Models = models,
             Instances = instances,
             MissingModels = absent,
-            Batches = SceneBatcher.Build(raw, batchCell, textureArrays: counters.Blocks < HdBlockSize),
+            Batches = SceneBatcher.Build(raw, batchCell, textureArrays: counters.Blocks < HdBlockSize, instanceAll: true),
             InstanceGroups = groups,
             ModelBatches = SceneBatcher.MergeModels(raw, groups.Select(g => (g.Model, g.Tint)).Distinct()),
         };
