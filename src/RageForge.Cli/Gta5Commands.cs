@@ -30,6 +30,8 @@ static class Gta5Commands
                 ["models", var root, var path, "--check"] => CheckModels(root, path),
                 ["audio", var root, var path, "--check"] => CheckAudio(root, path),
                 ["maps", var root, "--index"] => IndexMaps(root),
+                ["maps", var root, "--at", var x, var y, ..] => MapsAt(root, float.Parse(x, System.Globalization.CultureInfo.InvariantCulture),
+                    float.Parse(y, System.Globalization.CultureInfo.InvariantCulture), rest.Length > 5 ? float.Parse(rest[5], System.Globalization.CultureInfo.InvariantCulture) : 60f),
                 ["maps", var root, var path, "--check"] => CheckMaps(root, path),
                 ["maps", var root, var path] => Maps(root, path),
                 ["export", var root, var name, var outDir, ..] => ExportModel(root, name, outDir, rest[4..]),
@@ -66,6 +68,7 @@ static class Gta5Commands
         Console.WriteLine("  rageforge gtav audio <gameRoot> <path> --check         Decode every .awc under a path and report failures");
         Console.WriteLine("  rageforge gtav maps <gameRoot> <ymap|ytyp>             Describe the entities of a map or the archetypes of a map type");
         Console.WriteLine("  rageforge gtav maps <gameRoot> --index                 Index every map placement by level of detail and report the cells");
+        Console.WriteLine("  rageforge gtav maps <gameRoot> --at <x> <y> [radius]   List the placements around a point with their LOD cell and model");
         Console.WriteLine("  rageforge gtav maps <gameRoot> <path> --check          Read every .ymap and .ytyp under a path and resolve their models");
         Console.WriteLine("  rageforge gtav export <gameRoot> <name|path> <outDir> [--model] [--parts] [--textures] [--raw]");
         Console.WriteLine("                                                         Export a ped, prop or any model (default: --model)");
@@ -354,6 +357,27 @@ static class Gta5Commands
             Console.WriteLine($"    {n,8:N0} grass instances in {Path.GetFileNameWithoutExtension(file.Entry.Name)}");
         foreach (var g in index.Cells.GroupBy(c => c.Level).OrderBy(g => g.Key))
             Console.WriteLine($"  level {g.Key}: {g.Count(),6:N0} cells of {Gta5MapIndex.SizeOf(g.Key):F0} m");
+        return 0;
+    }
+
+    private static int MapsAt(string root, float x, float y, float radius)
+    {
+        using var fs = OpenFs(root);
+        var world = Gta5World.Build(fs.Files.ToList());
+        var names = fs.Files.Select(f => Path.GetFileNameWithoutExtension(f.Entry.Name).ToLowerInvariant())
+            .GroupBy(RageForge.Core.Hashing.Joaat.Hash)
+            .ToDictionary(g => g.Key, g => g.First());
+        string Name(uint hash) => names.GetValueOrDefault(hash) ?? $"0x{hash:x8}";
+        var point = new System.Numerics.Vector2(x, y);
+        for (int level = 0; level <= Gta5MapIndex.MaxLevel; level++)
+            foreach (var cell in world.Index.CellsWithin(level, point, radius))
+                foreach (var e in world.Index.Entities(cell))
+                {
+                    if (System.Numerics.Vector2.Distance(new(e.Position.X, e.Position.Y), point) > radius) continue;
+                    var archetype = world.Archetype(e.Archetype);
+                    string model = archetype is null ? "no archetype" : world.ModelOf(archetype) is { } src ? src.File.Path : "no model file";
+                    Console.WriteLine($"L{cell.Level} ({cell.X},{cell.Y}) {e.LodLevel,-14} {Name(e.Archetype),-36} lod {e.LodDistance,6:F0} child {e.ChildLodDistance,6:F0} parent {e.ParentIndex,5} flags 0x{e.Flags:x}  {model}");
+                }
         return 0;
     }
 
