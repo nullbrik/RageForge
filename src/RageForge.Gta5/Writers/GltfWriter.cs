@@ -20,6 +20,16 @@ public sealed record GltfMesh(string Name, Vector3[] Positions, Vector3[]? Norma
 
 public sealed record GltfBone(string Name, int Parent, Matrix4x4 Bind);
 
+public enum GltfPath
+{
+    Rotation,
+    Translation,
+}
+
+public sealed record GltfChannel(int Bone, GltfPath Path, float[] Times, Vector4[] Values);
+
+public sealed record GltfAnimation(string Name, IReadOnlyList<GltfChannel> Channels);
+
 public static class GltfWriter
 {
     private const uint GlbMagic = 0x46546C67;
@@ -31,9 +41,11 @@ public static class GltfWriter
     private const int ArrayBuffer = 34962;
     private const int ElementArrayBuffer = 34963;
 
-    public static byte[] WriteGlb(IReadOnlyList<GltfMesh> meshes, IReadOnlyList<GltfMaterial> materials, string generator = "RageForge", IReadOnlyList<GltfBone>? bones = null)
+    public static byte[] WriteGlb(IReadOnlyList<GltfMesh> meshes, IReadOnlyList<GltfMaterial> materials, string generator = "RageForge", IReadOnlyList<GltfBone>? bones = null,
+        IReadOnlyList<GltfAnimation>? animations = null)
     {
         bones ??= [];
+        animations ??= [];
         var bin = new MemoryStream();
         var views = new List<(int Offset, int Length, int? Target)>();
         var accessors = new List<Action<Utf8JsonWriter>>();
@@ -120,6 +132,34 @@ public static class GltfWriter
             inverseBinds = Accessor(View(Floats(yUp.SelectMany(m => Matrix4x4.Invert(m, out var inv) ? Elements(inv) : Elements(Matrix4x4.Identity))), null), FloatType, bones.Count, "MAT4");
         bool skinned = primitives.Any(p => p.Joints is not null);
         int boneBase = primitives.Count;
+        var animationAccessors = new List<(string Name, List<(int Input, int Output, int Node, string Path)> Channels)>();
+        foreach (var animation in animations)
+        {
+            var channels = new List<(int, int, int, string)>();
+            foreach (var c in animation.Channels)
+            {
+                if (c.Bone < 0 || c.Bone >= bones.Count || c.Times.Length == 0 || c.Times.Length != c.Values.Length) continue;
+                int input = View(Floats(c.Times), null);
+                float tMin = c.Times.Min(), tMax = c.Times.Max();
+                accessors.Add(w =>
+                {
+                    w.WriteStartObject();
+                    w.WriteNumber("bufferView", input);
+                    w.WriteNumber("componentType", FloatType);
+                    w.WriteNumber("count", c.Times.Length);
+                    w.WriteString("type", "SCALAR");
+                    w.WriteStartArray("min"); w.WriteNumberValue(tMin); w.WriteEndArray();
+                    w.WriteStartArray("max"); w.WriteNumberValue(tMax); w.WriteEndArray();
+                    w.WriteEndObject();
+                });
+                int inputAccessor = accessors.Count - 1;
+                int output = c.Path == GltfPath.Rotation
+                    ? Accessor(View(Floats(c.Values.SelectMany(q => { var y = Quaternion.Normalize(new Quaternion(q.X, q.Z, -q.Y, q.W)); return new[] { y.X, y.Y, y.Z, y.W }; })), null), FloatType, c.Values.Length, "VEC4")
+                    : Accessor(View(Floats(c.Values.SelectMany(t => new[] { t.X, t.Z, -t.Y })), null), FloatType, c.Values.Length, "VEC3");
+                channels.Add((inputAccessor, output, boneBase + c.Bone, c.Path == GltfPath.Rotation ? "rotation" : "translation"));
+            }
+            if (channels.Count > 0) animationAccessors.Add((animation.Name, channels));
+        }
 
         while (bin.Length % 4 != 0) bin.WriteByte(0);
 
@@ -157,9 +197,18 @@ public static class GltfWriter
                 w.WriteString("name", bones[i].Name);
                 int parent = bones[i].Parent;
                 var local = parent >= 0 && parent < bones.Count && Matrix4x4.Invert(yUp[parent], out var parentInverse) ? yUp[i] * parentInverse : yUp[i];
-                w.WriteStartArray("matrix");
-                foreach (float f in Elements(local)) w.WriteNumberValue(f);
-                w.WriteEndArray();
+                if (animationAccessors.Count > 0 && Matrix4x4.Decompose(local, out var scale, out var rotation, out var translation))
+                {
+                    w.WriteStartArray("translation"); w.WriteNumberValue(translation.X); w.WriteNumberValue(translation.Y); w.WriteNumberValue(translation.Z); w.WriteEndArray();
+                    w.WriteStartArray("rotation"); w.WriteNumberValue(rotation.X); w.WriteNumberValue(rotation.Y); w.WriteNumberValue(rotation.Z); w.WriteNumberValue(rotation.W); w.WriteEndArray();
+                    w.WriteStartArray("scale"); w.WriteNumberValue(scale.X); w.WriteNumberValue(scale.Y); w.WriteNumberValue(scale.Z); w.WriteEndArray();
+                }
+                else
+                {
+                    w.WriteStartArray("matrix");
+                    foreach (float f in Elements(local)) w.WriteNumberValue(f);
+                    w.WriteEndArray();
+                }
                 var children = Enumerable.Range(0, bones.Count).Where(c => bones[c].Parent == i).ToArray();
                 if (children.Length > 0)
                 {
@@ -267,6 +316,40 @@ public static class GltfWriter
                     w.WriteStartObject();
                     w.WriteNumber("sampler", 0);
                     w.WriteNumber("source", i);
+                    w.WriteEndObject();
+                }
+                w.WriteEndArray();
+            }
+
+            if (animationAccessors.Count > 0)
+            {
+                w.WriteStartArray("animations");
+                foreach (var (name, channels) in animationAccessors)
+                {
+                    w.WriteStartObject();
+                    w.WriteString("name", name);
+                    w.WriteStartArray("samplers");
+                    foreach (var (input, output, _, _) in channels)
+                    {
+                        w.WriteStartObject();
+                        w.WriteNumber("input", input);
+                        w.WriteNumber("output", output);
+                        w.WriteString("interpolation", "LINEAR");
+                        w.WriteEndObject();
+                    }
+                    w.WriteEndArray();
+                    w.WriteStartArray("channels");
+                    for (int c = 0; c < channels.Count; c++)
+                    {
+                        w.WriteStartObject();
+                        w.WriteNumber("sampler", c);
+                        w.WriteStartObject("target");
+                        w.WriteNumber("node", channels[c].Node);
+                        w.WriteString("path", channels[c].Path);
+                        w.WriteEndObject();
+                        w.WriteEndObject();
+                    }
+                    w.WriteEndArray();
                     w.WriteEndObject();
                 }
                 w.WriteEndArray();

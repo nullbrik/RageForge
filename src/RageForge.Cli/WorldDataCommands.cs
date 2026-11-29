@@ -71,4 +71,55 @@ static class WorldDataCommands
         Console.WriteLine($"{roads.Nodes.Count:N0} nodes, {roads.Links.Count:N0} links, {segments:N0} road segments -> {output}");
         return 0;
     }
+
+    public static int Animations(string root, string dictionary, string output)
+    {
+        RageForge.Gta6.Rpf9.TocCipher.Use(root);
+        var index = GameIndexer.LoadCached(root, GameIndexer.DefaultIndexDir);
+        RageForge.Gta6.Anim.ClipDictionary? clips = null;
+        var candidates = index.Where(e => e.Archive == "anim.rpf" && e.Kind is RageForge.Gta6.Carve.ResourceKind.Resource or RageForge.Gta6.Carve.ResourceKind.RageObj).ToList();
+        var match = new System.Collections.Concurrent.ConcurrentBag<(IndexEntry Entry, string Name)>();
+        Parallel.ForEach(candidates, e =>
+        {
+            try
+            {
+                if (RageForge.Gta6.Anim.ClipDictionary.NameOf(e.Load(Path.Combine(root, e.Archive), withGfx: false)) is { } name && name.Contains(dictionary, StringComparison.OrdinalIgnoreCase))
+                    match.Add((e, name));
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException)
+            {
+            }
+        });
+        if (match.OrderBy(m => m.Name.Equals(dictionary, StringComparison.OrdinalIgnoreCase) ? 0 : 1).ThenBy(m => m.Name.Length).FirstOrDefault() is { Entry: not null } found)
+            clips = RageForge.Gta6.Anim.ClipDictionary.Parse(found.Entry.Load(Path.Combine(root, found.Entry.Archive), withGfx: false));
+        if (clips is null)
+        {
+            Console.Error.WriteLine($"No clip dictionary named '{dictionary}' in anim.rpf.");
+            return 1;
+        }
+        var skeletons = new List<(string Name, RageForge.Gta6.Model.Skeleton Skeleton)>();
+        foreach (var name in new[] { "ambient_malebody", "ambient_femalebody" })
+            if (index.Where(e => e.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).MaxBy(e => e.Size) is { } body
+                && RageForge.Gta6.Model.Skeleton.Find(body.Load(Path.Combine(root, body.Archive), withGfx: false)) is { } skeleton)
+                skeletons.Add((name, skeleton));
+        Directory.CreateDirectory(output);
+        int written = 0;
+        foreach (var clip in clips.Clips)
+        {
+            if (skeletons.Count == 0) break;
+            var (skeletonName, best) = skeletons.MaxBy(s => RageForge.Gta6.Anim.ClipSampler.Coverage(clip, s.Skeleton));
+            var channels = RageForge.Gta6.Anim.ClipSampler.Sample(clip, best);
+            if (channels.Count == 0) continue;
+            var bones = best.Bones.Select(b => new RageForge.Gta5.Writers.GltfBone(b.Name, b.Parent, b.Bind)).ToList();
+            var animation = new RageForge.Gta5.Writers.GltfAnimation(clip.Name, [.. channels.Select(c => new RageForge.Gta5.Writers.GltfChannel(c.Bone,
+                c.Rotation ? RageForge.Gta5.Writers.GltfPath.Rotation : RageForge.Gta5.Writers.GltfPath.Translation, c.Times, c.Values))]);
+            File.WriteAllBytes(Path.Combine(output, RageForge.Gta5.Writers.GltfWriter.SafeName(clip.Name) + ".glb"),
+                RageForge.Gta5.Writers.GltfWriter.WriteGlb([], [], bones: bones, animations: [animation]));
+            written++;
+            Console.WriteLine($"{clip.Name}: {clip.Duration:F2} s, {channels.Count} channels on {skeletonName}");
+        }
+        Console.WriteLine($"{written} of {clips.Clips.Count} clips of {clips.Name} -> {output}");
+        RageForge.Gta6.Rpf9.TocCipher.Shutdown();
+        return 0;
+    }
 }
