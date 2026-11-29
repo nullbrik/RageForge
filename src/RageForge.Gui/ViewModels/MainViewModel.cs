@@ -190,6 +190,16 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
         Peds.Activate();
     }
 
+    public void StreamGta5From(string ymap, float cameraRadius)
+    {
+        if (IsNativeWorld) return;
+        IsWorldMode = true;
+        GameWorld.Search = ymap;
+        GameWorld.Selected = GameWorld.Rows.FirstOrDefault(r => r.Name.Equals(ymap, StringComparison.OrdinalIgnoreCase)) ?? GameWorld.Rows.FirstOrDefault();
+        if (cameraRadius > 0) GameWorld.StreamCameraRadius = cameraRadius;
+        GameWorld.StreamMapCommand.Execute(null);
+    }
+
     public void OpenWorldByName(string name)
     {
         if (!IsNativeWorld) return;

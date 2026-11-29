@@ -28,7 +28,10 @@ public partial class App : Application
             {
                 CrashLog.Install();
                 LegacyFiles.Clean();
-                desktop.MainWindow = CreateMainWindow(new Gta6Source(GameFolders.Get(GameKind.Gta6) ?? string.Empty), args);
+                IGameSource source = Array.IndexOf(args, "--gta5-stream") >= 0
+                    ? new Gta5Source(GameFolders.Get(GameKind.Gta5) ?? string.Empty)
+                    : new Gta6Source(GameFolders.Get(GameKind.Gta6) ?? string.Empty);
+                desktop.MainWindow = CreateMainWindow(source, args);
             }
             else
             {
@@ -42,7 +45,8 @@ public partial class App : Application
     }
 
     private static bool HasDirectOpen(string[] args) =>
-        Array.IndexOf(args, "--open") >= 0 || Array.IndexOf(args, "--world") >= 0 || Array.IndexOf(args, "--time") >= 0;
+        Array.IndexOf(args, "--open") >= 0 || Array.IndexOf(args, "--world") >= 0 || Array.IndexOf(args, "--time") >= 0
+        || Array.IndexOf(args, "--gta5-stream") >= 0;
 
     private static async Task StartAsync(IClassicDesktopStyleApplicationLifetime desktop, SplashWindow splash)
     {
@@ -105,6 +109,15 @@ public partial class App : Application
         var vm = new MainViewModel(source);
         CrashLog.Report = message => Avalonia.Threading.Dispatcher.UIThread.Post(() => vm.Status = message);
         var window = new MainWindow { DataContext = vm };
+        if (Option(args, "--window") is { } placement && placement.Split(',') is [var x, var y, var w, var h]
+            && int.TryParse(x, out int px) && int.TryParse(y, out int py) && int.TryParse(w, out int pw) && int.TryParse(h, out int ph))
+        {
+            window.WindowStartupLocation = WindowStartupLocation.Manual;
+            window.Position = new Avalonia.PixelPoint(px, py);
+            window.Width = pw;
+            window.Height = ph;
+            window.ShowActivated = false;
+        }
         int at = Array.IndexOf(args, "--open");
         string? open = at >= 0 && at + 1 < args.Length ? args[at + 1] : null;
         window.Opened += async (_, _) =>
@@ -119,7 +132,18 @@ public partial class App : Application
             int w = Array.IndexOf(args, "--world");
             if (w >= 0 && w + 1 < args.Length)
                 vm.OpenWorldByName(args[w + 1]);
+            if (Option(args, "--gta5-stream") is { } ymap)
+            {
+                float view = float.TryParse(Option(args, "--view"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : 0f;
+                vm.StreamGta5From(ymap, view);
+            }
         };
         return window;
+    }
+
+    private static string? Option(string[] args, string name)
+    {
+        int i = Array.IndexOf(args, name);
+        return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
     }
 }

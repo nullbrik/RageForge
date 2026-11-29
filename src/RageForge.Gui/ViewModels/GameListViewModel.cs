@@ -141,6 +141,8 @@ public sealed partial class GameListViewModel : ViewModelBase
 
     partial void OnIsStreamingChanged(bool value) => OnPropertyChanged(nameof(HasScene));
 
+    public float StreamCameraRadius { get; set; } = 180f;
+
     [RelayCommand]
     private async Task StreamMapAsync()
     {
@@ -167,7 +169,7 @@ public sealed partial class GameListViewModel : ViewModelBase
             Scene = null;
             Focus = Vector4.Zero;
             IsStreaming = true;
-            StreamStarted?.Invoke(center, Gta5MapStreamer.ViewRadius, 180f);
+            StreamStarted?.Invoke(center, Gta5MapStreamer.ViewRadius, StreamCameraRadius);
             streamer.Start(new Vector2(center.X, center.Y), 270f);
             _status($"World: streaming the GTA V map from {center.X:F0}, {center.Y:F0}");
         }
