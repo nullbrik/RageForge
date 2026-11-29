@@ -212,6 +212,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         public bool Billboard { get; init; }
         public GpuTexture? Specular { get; init; }
         public float SpecularIntensity { get; init; }
+        public bool Decal { get; init; }
         public GpuTexture? Mask { get; init; }
         public GpuTexture[] Layers { get; init; } = [];
         public int IndexType { get; init; } = GL_UNSIGNED_INT;
@@ -1813,7 +1814,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private unsafe GpuMesh UploadGeometry(GlInterface gl, Chunk chunk, float[] vertices, uint[] indices,
         DecodedTexture? texture, DecodedTexture? normal, bool cutout, bool blend, DecodedTexture? mask = null, DecodedTexture?[]? layers = null, byte emissive = 0,
         IReadOnlyList<DecodedTexture>? array = null, float bumpiness = 1f, bool coverage = false, bool billboard = false,
-        DecodedTexture? specular = null, float specularIntensity = 0f)
+        DecodedTexture? specular = null, float specularIntensity = 0f, bool decal = false)
     {
         int vao = gl.GenVertexArray();
         gl.BindVertexArray(vao);
@@ -1845,7 +1846,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         GpuTexture[] layerNames = maskName is null || layers is null
             ? []
             : [.. layers.Where(l => l is not null).Take(4).Select(l => AcquireTexture(gl, chunk, l!.Value))];
-        return new GpuMesh(vao, vbo, ibo, indices.Length, tex, nrm, cutout, blend) { Mask = maskName, Layers = layerNames, IndexType = shortIndices ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT, Emissive = tex is null ? (byte)0 : emissive, IsArray = tex is not null && array is { Count: > 0 }, Bumpiness = bumpiness, Coverage = tex is not null && coverage, Billboard = billboard, Specular = spc, SpecularIntensity = spc is null ? 0f : specularIntensity };
+        return new GpuMesh(vao, vbo, ibo, indices.Length, tex, nrm, cutout, blend) { Mask = maskName, Layers = layerNames, IndexType = shortIndices ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT, Emissive = tex is null ? (byte)0 : emissive, IsArray = tex is not null && array is { Count: > 0 }, Bumpiness = bumpiness, Coverage = tex is not null && coverage, Billboard = billboard, Specular = spc, SpecularIntensity = spc is null ? 0f : specularIntensity, Decal = blend && decal };
     }
 
     private static void BindVertexLayout(GlInterface gl)
@@ -1865,7 +1866,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     }
 
     private GpuMesh UploadBatch(GlInterface gl, Chunk chunk, SceneBatch b) =>
-        UploadGeometry(gl, chunk, b.Vertices, b.Indices, b.Texture, b.Normal, b.Cutout, b.Blend, b.Mask, b.Layers, b.Emissive, b.TextureArray, b.Bumpiness, b.Coverage, b.Billboard, b.Specular, b.SpecularIntensity);
+        UploadGeometry(gl, chunk, b.Vertices, b.Indices, b.Texture, b.Normal, b.Cutout, b.Blend, b.Mask, b.Layers, b.Emissive, b.TextureArray, b.Bumpiness, b.Coverage, b.Billboard, b.Specular, b.SpecularIntensity, b.Decal);
 
     private IEnumerable<bool> UploadScene(GlInterface gl, Scene scene, Chunk chunk)
     {
@@ -1966,7 +1967,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             var tex = uv is not null && terrain is null ? m.Texture : null;
             var nrm = uv is not null ? m.NormalMap : null;
             bool blend = tex is not null && !m.TextureCutout && m.Pass is MaterialPass.Alpha or MaterialPass.Decal;
-            var mesh = UploadGeometry(gl, chunk, verts, [.. m.Indices], tex, nrm, m.TextureCutout, blend, terrain?.Mask, terrain?.Layers, m.Emissive, null, m.Bumpiness, m.Coverage);
+            var mesh = UploadGeometry(gl, chunk, verts, [.. m.Indices], tex, nrm, m.TextureCutout, blend, terrain?.Mask, terrain?.Layers, m.Emissive, null, m.Bumpiness, m.Coverage, decal: m.Pass == MaterialPass.Decal);
             chunk.Batches.Add(new GpuBatch(mesh, Vector3.Zero, float.PositiveInfinity, false, m.Indices.Count / 3));
         }
         return chunk;
@@ -2126,13 +2127,14 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
 
         UpdateDetail(eye, now, moving);
         var planes = FrustumPlanes(vp);
-        DrawChunks(gl, planes, eye, blended: false);
+        DrawChunks(gl, planes, eye, DrawPass.Solid);
+        DrawChunks(gl, planes, eye, DrawPass.Decal);
         if (world && ShowWater && (_streaming || _aerial))
         {
             DrawWater(gl, vp, eye, far, atmosphere);
             gl.UseProgram(_program);
         }
-        DrawChunks(gl, planes, eye, blended: true);
+        DrawChunks(gl, planes, eye, DrawPass.Alpha);
         if (world && atmosphere.Night > 0.01f)
         {
             DrawLights(gl, vp, view, eye, atmosphere.Night, h);
@@ -2495,8 +2497,23 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         _meshWaterCount = data.Length / 3;
     }
 
-    private void DrawChunks(GlInterface gl, Vector4[] planes, Vector3 eye, bool blended)
+    private enum DrawPass
     {
+        Solid,
+        Decal,
+        Alpha,
+    }
+
+    private static bool InPass(GpuMesh m, DrawPass pass) => pass switch
+    {
+        DrawPass.Solid => !m.Blend,
+        DrawPass.Decal => m.Blend && m.Decal,
+        _ => m.Blend && !m.Decal,
+    };
+
+    private void DrawChunks(GlInterface gl, Vector4[] planes, Vector3 eye, DrawPass pass)
+    {
+        bool blended = pass != DrawPass.Solid;
         if (!blended)
         {
             _drawCalls = 0;
@@ -2509,12 +2526,6 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                 gl.Enable(GL_BLEND);
                 blendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
                 gl.DepthMask(0);
-                if (_polygonOffset is { } offset)
-                {
-                    gl.Enable(GL_POLYGON_OFFSET_FILL);
-                    if (_clipControl is null) offset(-1f, -2f);
-                    else offset(1f, 2f);
-                }
             }
             gl.Uniform1i(_uBlend, blended ? 1 : 0);
             gl.Uniform1i(_uCoverage, 0);
@@ -2539,7 +2550,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                     if (chunk.Level != level) continue;
                     foreach (var b in chunk.Batches)
                     {
-                        if (b.Mesh.Blend != blended || !InView(planes, eye, b.Center, b.Radius, b.Small) || LodHidden(b)) continue;
+                        if (!InPass(b.Mesh, pass) || !InView(planes, eye, b.Center, b.Radius, b.Small) || LodHidden(b)) continue;
                         Bind(gl, b.Mesh, ref state);
                         gl.BindVertexArray(b.Mesh.Vao);
                         gl.DrawElements(GL_TRIANGLES, b.Mesh.Count, b.Mesh.IndexType, IntPtr.Zero);
@@ -2558,7 +2569,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                         if (g.TooFar(eye) || !InView(planes, eye, g.Center, g.Radius, g.Small) || LodHidden(g)) continue;
                         foreach (var (vao, m) in g.Meshes)
                         {
-                            if (m.Blend != blended) continue;
+                            if (!InPass(m, pass)) continue;
                             Bind(gl, m, ref state);
                             gl.BindVertexArray(vao);
                             drawInstanced(GL_TRIANGLES, m.Count, m.IndexType, IntPtr.Zero, g.Count);
@@ -2576,7 +2587,6 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             if (blended)
             {
                 gl.Uniform1i(_uBlend, 0);
-                gl.Disable(GL_POLYGON_OFFSET_FILL);
                 gl.DepthMask(1);
                 gl.Disable(GL_BLEND);
             }
