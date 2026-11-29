@@ -12,6 +12,8 @@ public sealed record SceneModel(uint Archetype, string Name, IReadOnlyList<Decod
 {
     public int TintRows { get; init; }
 
+    public bool Resident { get; init; }
+
     public int RowOf(uint tint) => TintRows > 0 ? (int)Math.Min(tint, (uint)TintRows - 1) : 0;
 }
 
@@ -56,11 +58,17 @@ public sealed class Scene
         IProgress<(int Done, int Total)>? progress = null,
         CancellationToken ct = default,
         Func<uint, float, bool>? keepModel = null,
-        float batchCell = 200f)
+        float batchCell = 200f,
+        Func<uint, IEnumerable<uint>, SceneModel?>? resident = null,
+        bool textureArrays = false)
     {
         entities = entities.Where(IsFinite).ToList();
-        var archetypes = entities.Select(e => e.Archetype).Distinct().ToArray();
         var loaded = new ConcurrentDictionary<uint, SceneModel>();
+        if (resident is not null)
+            foreach (var g in entities.GroupBy(e => e.Archetype))
+                if (resident(g.Key, g.Select(e => e.Tint).Distinct()) is { } known)
+                    loaded[g.Key] = known with { Resident = true };
+        var archetypes = entities.Select(e => e.Archetype).Distinct().Where(h => !loaded.ContainsKey(h)).ToArray();
         int done = 0, missing = 0;
 
         missing = archetypes.Count(h => !models.ContainsKey(h));
@@ -133,7 +141,7 @@ public sealed class Scene
 
         var raw = new Scene { Models = list, Instances = instances, MissingModels = missing };
         ct.ThrowIfCancellationRequested();
-        var batches = SceneBatcher.Build(raw, batchCell);
+        var batches = SceneBatcher.Build(raw, batchCell, textureArrays: textureArrays);
         var groups = SceneBatcher.Groups(raw, MathF.Max(150f, batchCell));
         var modelBatches = SceneBatcher.MergeModels(raw, groups.Select(g => (g.Model, g.Tint)).Distinct());
         foreach (var model in list)

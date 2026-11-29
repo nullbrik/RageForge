@@ -149,7 +149,7 @@ public static class SceneBatcher
 
     private static HashSet<int> InstancedModels(Scene scene, bool all) =>
         scene.Instances.GroupBy(i => i.Model)
-            .Where(g => all ? g.Count() >= 2 : IsInstanced(g.Count(), scene.Models[g.Key].Meshes.Sum(m => (long)m.Positions.Count)))
+            .Where(g => scene.Models[g.Key].Resident || (all ? g.Count() >= 2 : IsInstanced(g.Count(), scene.Models[g.Key].Meshes.Sum(m => (long)m.Positions.Count))))
             .Select(g => g.Key)
             .ToHashSet();
 
@@ -240,6 +240,7 @@ public static class SceneBatcher
         Parallel.ForEach(variants, variant =>
         {
             var (mi, row) = variant;
+            if (scene.Models[mi].Resident) return;
             var groups = new Dictionary<Key, List<Group>>(KeyComparer.Instance);
             foreach (var mesh in scene.Models[mi].Meshes)
             {

@@ -120,6 +120,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private const int Stride = SceneBatcher.Stride * sizeof(float);
     private const float SmallDistance = 120f;
     private const double UploadBudgetMs = 6;
+    private const double MaxUploadBudgetMs = 30;
     private const float WaterLevel = 0f;
     private const double CollectInterval = 10;
     private float _viewRadius = 3000f;
@@ -150,6 +151,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate void PolygonOffsetFn(float factor, float units);
+    private delegate void ScissorFn(int x, int y, int width, int height);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate void ClipControlFn(int origin, int depth);
@@ -276,7 +278,53 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         public readonly List<GpuGroup> Groups = [];
         public readonly List<GpuMesh> OwnedMeshes = [];
         public readonly List<object> Textures = [];
+        public readonly List<(uint Archetype, int Tint)> Shared = [];
         public int Level;
+    }
+
+    private sealed class SharedModel(Chunk holder, List<GpuMesh> meshes, long bytes)
+    {
+        public Chunk Holder { get; } = holder;
+        public List<GpuMesh> Meshes { get; } = meshes;
+        public long Bytes { get; } = bytes;
+        public int Refs;
+        public double ReleasedAt;
+    }
+
+    private const long SpareSharedBytes = 512L << 20;
+    private readonly Dictionary<(uint Archetype, int Tint), SharedModel> _shared = [];
+    private readonly ConcurrentDictionary<(uint Archetype, int Tint), byte> _resident = new();
+    private long _sharedBytes;
+
+    public bool IsResident(uint archetype, int tint) => _resident.ContainsKey((archetype, tint));
+
+    public long SharedBytes => Interlocked.Read(ref _sharedBytes);
+
+    public event Action<object>? ChunkIncomplete;
+
+    private void ReleaseShared((uint Archetype, int Tint) key)
+    {
+        if (!_shared.TryGetValue(key, out var model)) return;
+        if (--model.Refs <= 0)
+        {
+            model.Refs = 0;
+            model.ReleasedAt = _clock.Elapsed.TotalSeconds;
+        }
+    }
+
+    private void TrimShared(GlInterface gl, bool all = false)
+    {
+        long spare = _shared.Values.Where(m => m.Refs == 0).Sum(m => m.Bytes);
+        if (!all && spare <= SpareSharedBytes) return;
+        foreach (var (key, model) in _shared.Where(kv => kv.Value.Refs == 0).OrderBy(kv => kv.Value.ReleasedAt).ToList())
+        {
+            if (!all && spare <= SpareSharedBytes) break;
+            FreeChunk(gl, model.Holder);
+            _shared.Remove(key);
+            _resident.TryRemove(key, out _);
+            spare -= model.Bytes;
+            Interlocked.Add(ref _sharedBytes, -model.Bytes);
+        }
     }
 
     private sealed class Upload(object key, Scene scene, Chunk chunk, IEnumerator<bool> steps)
@@ -377,6 +425,12 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private RenderbufferStorageMultisampleFn? _storageMs;
     private BlendFuncFn? _blendFunc;
     private PolygonOffsetFn? _polygonOffset;
+    private ScissorFn? _scissor;
+    private int _shadowTurn;
+    private bool _shadowFilled;
+    private readonly bool[] _cascadeDirty = new bool[6];
+    private const int GL_SCISSOR_TEST = 0x0C11;
+    private const int NearCascades = 2;
     private ClipControlFn? _clipControl;
     private DrawBuffersFn? _drawBuffers;
     private ReadBufferFn? _readBuffer;
@@ -1397,6 +1451,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _drawArraysInstanced = Proc<DrawArraysInstancedFn>(gl, "glDrawArraysInstanced");
             _attribDivisor = Proc<VertexAttribDivisorFn>(gl, "glVertexAttribDivisor");
             _polygonOffset = Proc<PolygonOffsetFn>(gl, "glPolygonOffset");
+            _scissor = Proc<ScissorFn>(gl, "glScissor");
             _compressedTexImage = Proc<CompressedTexImage2DFn>(gl, "glCompressedTexImage2D");
             _texStorage = Proc<TexStorage2DFn>(gl, "glTexStorage2D");
             _texStorage3D = Proc<TexStorage3DFn>(gl, "glTexStorage3D");
@@ -1663,7 +1718,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         }
 
         var start = _clock.Elapsed.TotalMilliseconds;
-        double budget = UploadBudgetMs;
+        double budget = _work.Count > 0 || _upload is not null ? Math.Clamp(_frameMs * 0.5, UploadBudgetMs, MaxUploadBudgetMs) : UploadBudgetMs;
         bool finished = false;
         while (_clock.Elapsed.TotalMilliseconds - start < budget)
         {
@@ -1684,6 +1739,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _detailDirty = true;
         }
         ApplyDetail(gl, start + budget);
+        TrimShared(gl);
         double now = _clock.Elapsed.TotalSeconds;
         if (finished && _upload is null && _work.Count == 0 && now - _lastCollect > CollectInterval)
         {
@@ -1716,6 +1772,9 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             FreeMesh(gl, m);
         foreach (var t in c.Textures)
             ReleaseTexture(gl, t);
+        foreach (var key in c.Shared)
+            ReleaseShared(key);
+        c.Shared.Clear();
     }
 
     private static void FreeMesh(GlInterface gl, GpuMesh m)
@@ -1734,6 +1793,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         foreach (var c in _chunks.Values)
             FreeChunk(gl, c);
         _chunks.Clear();
+        TrimShared(gl, all: true);
         _chunkVersion++;
         foreach (var entry in _textures.Values)
         {
@@ -2123,22 +2183,47 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         }
 
         var models = new Dictionary<(int Model, int Tint), List<GpuMesh>>();
+        bool incomplete = false;
         foreach (var group in scene.InstanceGroups)
         {
             var variant = (group.Model, group.Tint);
             if (!models.TryGetValue(variant, out var meshes))
             {
-                meshes = [];
-                if (scene.ModelBatches.TryGetValue(variant, out var merged))
+                var key = (scene.Models[group.Model].Archetype, group.Tint);
+                if (_shared.TryGetValue(key, out var known))
+                {
+                    known.Refs++;
+                    meshes = known.Meshes;
+                    chunk.Shared.Add(key);
+                }
+                else if (scene.ModelBatches.TryGetValue(variant, out var merged))
+                {
+                    var holder = new Chunk();
+                    meshes = [];
+                    long bytes = 0;
                     foreach (var b in merged)
                         if (b.Indices.Length > 0)
-                            meshes.Add(UploadBatch(gl, chunk, b));
+                        {
+                            bytes += (long)b.Vertices.Length * sizeof(float) + (long)b.Indices.Length * sizeof(uint);
+                            meshes.Add(UploadBatch(gl, holder, b));
+                        }
+                    holder.OwnedMeshes.AddRange(meshes);
+                    _shared[key] = new SharedModel(holder, meshes, bytes) { Refs = 1 };
+                    _resident[key] = 0;
+                    Interlocked.Add(ref _sharedBytes, bytes);
+                    chunk.Shared.Add(key);
+                }
+                else
+                {
+                    meshes = [];
+                    incomplete = true;
+                }
                 models[variant] = meshes;
-                chunk.OwnedMeshes.AddRange(meshes);
             }
-            chunk.Groups.Add(UploadGroup(gl, group, meshes));
+            if (meshes.Count > 0) chunk.Groups.Add(UploadGroup(gl, group, meshes));
             yield return true;
         }
+        if (incomplete && _upload is { } upload) ChunkIncomplete?.Invoke(upload.Key);
         foreach (var list in scene.ModelBatches.Values)
             foreach (var b in list)
                 b.Release();
@@ -2511,6 +2596,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     {
         if (_shadowFbo != 0) return true;
         if (_shadowFailed) return false;
+        _shadowFilled = false;
         _shadowTex = gl.GenTexture();
         gl.BindTexture(GL_TEXTURE_2D, _shadowTex);
         gl.TexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, ShadowSize * CascadeCount, ShadowSize, 0, GL_DEPTH_COMPONENT, GL_FLOAT, IntPtr.Zero);
@@ -2673,11 +2759,16 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         if (_shadowProgram == 0 || light.Y < 0.05f || !EnsureShadowTarget(gl) || !Matrix4x4.Invert(view, out var viewInverse)) return false;
         var dir = Vector3.Normalize(light);
         var state = (_chunkVersion, view, dir, aspect);
-        if (_shadowState == state) return true;
-        _shadowState = state;
+        if (_shadowState == state && Array.IndexOf(_cascadeDirty, true) < 0) return true;
+        if (_shadowState != state)
+        {
+            _shadowState = state;
+            Array.Fill(_cascadeDirty, true);
+        }
         var lightView = Matrix4x4.CreateLookAt(dir, Vector3.Zero, MathF.Abs(dir.Y) > 0.99f ? Vector3.UnitX : Vector3.UnitY);
         var scene = SceneCorners(lightView);
         var bounds = new (float Bound, float Texel)[CascadeCount];
+        var fitted = new Matrix4x4[CascadeCount];
         for (int c = 0; c < CascadeCount; c++)
         {
             var corners = SliceCorners(viewInverse, aspect, near, CascadeIntervals[c]);
@@ -2696,14 +2787,30 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             float y0 = MathF.Floor((min.Y - border.Y) / texel) * texel, y1 = MathF.Floor((max.Y + border.Y) / texel) * texel;
             var (nearZ, farZ) = NearAndFar(scene, x0, x1, y0, y1) ?? (min.Z, max.Z);
             var proj = Matrix4x4.CreateOrthographicOffCenter(x0, x1, y0, y1, -farZ, -nearZ);
-            _shadowVp[c] = lightView * proj;
+            fitted[c] = lightView * proj;
             bounds[c] = (bound, texel);
         }
+        bool everything = !_shadowFilled || _scissor is null;
+        int far = -1;
+        for (int k = 0; k < CascadeCount - NearCascades && far < 0; k++)
+        {
+            int c = NearCascades + (_shadowTurn + k) % (CascadeCount - NearCascades);
+            if (_cascadeDirty[c]) far = c;
+        }
+        _shadowTurn++;
+        bool Refresh(int c) => everything || (c < NearCascades && _cascadeDirty[c]) || c == far;
+        for (int c = 0; c < CascadeCount; c++)
+            if (Refresh(c))
+            {
+                _shadowVp[c] = fitted[c];
+                _cascadeDirty[c] = false;
+            }
+        _shadowFilled = true;
 
         gl.BindFramebuffer(GL_FRAMEBUFFER, _shadowFbo);
         gl.Viewport(0, 0, ShadowSize * CascadeCount, ShadowSize);
         gl.ClearDepth(1f);
-        gl.Clear(GL_DEPTH_BUFFER_BIT);
+        if (everything) gl.Clear(GL_DEPTH_BUFFER_BIT);
         gl.Enable(GL_DEPTH_TEST);
         gl.DepthFunc(GL_LEQUAL);
         if (_polygonOffset is { } offset)
@@ -2740,7 +2847,15 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         }
         for (int c = 0; c < CascadeCount; c++)
         {
+            if (!Refresh(c)) continue;
             gl.Viewport(ShadowSize * c, 0, ShadowSize, ShadowSize);
+            if (!everything && _scissor is { } scissor)
+            {
+                gl.Enable(GL_SCISSOR_TEST);
+                scissor(ShadowSize * c, 0, ShadowSize, ShadowSize);
+                gl.Clear(GL_DEPTH_BUFFER_BIT);
+                gl.Disable(GL_SCISSOR_TEST);
+            }
             var mvp = model * _shadowVp[c];
             gl.UniformMatrix4fv(_sMvp, 1, false, &mvp);
             gl.Uniform1i(_sInstanced, 0);
