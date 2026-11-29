@@ -30,6 +30,8 @@ public sealed class Gta5MapIndex
         public bool[] InParent { get; } = [.. data.Entities.Select(e => e.IsLodInParentMap)];
         public int[] X { get; } = new int[data.Entities.Count];
         public int[] Y { get; } = new int[data.Entities.Count];
+        public int[] ParentId { get; } = [.. data.Entities.Select(_ => -1)];
+        public int Base { get; set; }
         public Gta5MapCell[] Grass { get; } = [.. data.Grass.Select(g => CellOf(0, g.Center))];
         public Gta5DistantLight[] Lights { get; } = [.. data.DistantLights];
         public int GrassInstances { get; } = data.Grass.Sum(g => g.Instances.Length);
@@ -44,6 +46,15 @@ public sealed class Gta5MapIndex
     private Gta5MapIndex(Map[] maps, Dictionary<Gta5MapCell, int[]> cells, int unreadable, int linked, int orphans, int broken)
     {
         _maps = maps;
+        int total = 0;
+        foreach (var m in maps)
+        {
+            m.Base = total;
+            total += m.Count;
+        }
+        _parentIds = new int[total];
+        foreach (var m in maps)
+            Array.Copy(m.ParentId, 0, _parentIds, m.Base, m.Count);
         _cells = cells;
         DistantLights = [.. maps.SelectMany(m => m.Lights)];
         UnreadableMaps = unreadable;
@@ -52,7 +63,11 @@ public sealed class Gta5MapIndex
         BrokenLinks = broken;
     }
 
+    private readonly int[] _parentIds;
+
     public int MapCount => _maps.Length;
+
+    public int ParentOf(int id) => id >= 0 && id < _parentIds.Length ? _parentIds[id] : -1;
     public int EntityCount => _maps.Sum(m => m.Count);
     public int UnreadableMaps { get; }
     public int LinkedEntities { get; }
@@ -124,6 +139,15 @@ public sealed class Gta5MapIndex
             return depth;
         }
 
+        int running = 0;
+        var bases = new int[maps.Length];
+        var position = new Dictionary<Map, int>(maps.Length, ReferenceEqualityComparer.Instance);
+        for (int i = 0; i < maps.Length; i++)
+        {
+            bases[i] = running;
+            running += maps[i].Count;
+            position[maps[i]] = i;
+        }
         int linked = 0, orphans = 0, broken = 0;
         foreach (var map in maps.OrderBy(Depth))
         {
@@ -141,6 +165,7 @@ public sealed class Gta5MapIndex
                     broken++;
                     continue;
                 }
+                map.ParentId[e] = bases[position[owner]] + at;
                 int shift = owner.Levels[at] - map.Levels[e];
                 map.X[e] = Math.Clamp(map.X[e], owner.X[at] << shift, ((owner.X[at] + 1) << shift) - 1);
                 map.Y[e] = Math.Clamp(map.Y[e], owner.Y[at] << shift, ((owner.Y[at] + 1) << shift) - 1);
@@ -187,9 +212,11 @@ public sealed class Gta5MapIndex
             }
     }
 
-    public List<Gta5MapEntity> Entities(Gta5MapCell cell, CancellationToken ct = default)
+    public List<Gta5MapEntity> Entities(Gta5MapCell cell, CancellationToken ct = default) => [.. Placements(cell, ct).Select(p => p.Entity)];
+
+    public List<(Gta5MapEntity Entity, int Id)> Placements(Gta5MapCell cell, CancellationToken ct = default)
     {
-        var list = new List<Gta5MapEntity>();
+        var list = new List<(Gta5MapEntity, int)>();
         if (!_cells.TryGetValue(cell, out var maps)) return list;
         foreach (int i in maps)
         {
@@ -198,7 +225,7 @@ public sealed class Gta5MapIndex
             var map = _maps[i];
             for (int e = 0; e < map.Count && e < data.Entities.Count; e++)
                 if (map.Levels[e] == cell.Level && map.X[e] == cell.X && map.Y[e] == cell.Y)
-                    list.Add(data.Entities[e]);
+                    list.Add((data.Entities[e], map.Base + e));
         }
         return list;
     }

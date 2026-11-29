@@ -187,6 +187,8 @@ public sealed partial class GameListViewModel : ViewModelBase
         }
     }
 
+    public RageForge.Gta5.Maps.Gta5LodTree? LodTree => _streamer?.Tree;
+
     private void Attach(Gta5MapStreamer streamer)
     {
         if (ReferenceEquals(streamer, _streamer)) return;

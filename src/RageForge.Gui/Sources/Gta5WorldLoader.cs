@@ -82,7 +82,8 @@ public sealed class Gta5WorldLoader
     }
 
     public (Scene Scene, Gta5SceneStats Stats, List<Gta5MapEntity> Shown) Build(IReadOnlyList<Gta5MapEntity> placed, float batchCell, CancellationToken ct,
-        Action<string>? progress = null, uint blocks = 0, IReadOnlyList<Gta5GrassBatch>? grass = null, int? hour = null)
+        Action<string>? progress = null, uint blocks = 0, IReadOnlyList<Gta5GrassBatch>? grass = null, int? hour = null,
+        IReadOnlyDictionary<Gta5MapEntity, int>? lodIds = null)
     {
         int at = hour ?? Hour;
         var finite = placed.Where(IsFinite).ToList();
@@ -128,7 +129,8 @@ public sealed class Gta5WorldLoader
         var tinted = models.Select(x => x.Meshes.Any(mesh => mesh.RowTint is not null)).ToArray();
         for (int i = 0; i < entities.Count; i++)
             if (indexOf.TryGetValue(entities[i].Archetype, out int m))
-                instances.Add(new SceneInstance(m, i, entities[i].Transform, tinted[m] ? (int)Math.Min(entities[i].Tint, 255u) : 0));
+                instances.Add(new SceneInstance(m, i, entities[i].Transform, tinted[m] ? (int)Math.Min(entities[i].Tint, 255u) : 0,
+                    float.PositiveInfinity, lodIds is not null && lodIds.TryGetValue(entities[i], out int lodId) ? lodId : -1));
         foreach (var batch in grass)
             if (indexOf.TryGetValue(batch.Archetype, out int m))
                 for (int i = 0; i < batch.Instances.Length; i++)

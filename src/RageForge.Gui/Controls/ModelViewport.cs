@@ -209,11 +209,50 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         public int IndexType { get; init; } = GL_UNSIGNED_INT;
     }
 
-    private sealed record GpuBatch(GpuMesh Mesh, Vector3 Center, float Radius, bool Small, int Triangles);
+    private sealed record GpuBatch(GpuMesh Mesh, Vector3 Center, float Radius, bool Small, int Triangles)
+    {
+        public int[] LodIds { get; init; } = [];
+        public int CheckedVersion { get; set; } = -1;
+        public bool Hidden { get; set; }
+    }
+
+    private bool LodHidden(int[] ids, ref int checkedVersion, ref bool hidden)
+    {
+        if (ids.Length == 0 || LodTree is not { } tree) return false;
+        if (checkedVersion != tree.Version)
+        {
+            hidden = !tree.AnyVisible(ids);
+            checkedVersion = tree.Version;
+        }
+        return hidden;
+    }
+
+    private bool LodHidden(GpuBatch b)
+    {
+        int v = b.CheckedVersion;
+        bool h = b.Hidden;
+        bool result = LodHidden(b.LodIds, ref v, ref h);
+        b.CheckedVersion = v;
+        b.Hidden = h;
+        return result;
+    }
+
+    private bool LodHidden(GpuGroup g)
+    {
+        int v = g.CheckedVersion;
+        bool h = g.Hidden;
+        bool result = LodHidden(g.LodIds, ref v, ref h);
+        g.CheckedVersion = v;
+        g.Hidden = h;
+        return result;
+    }
 
     private sealed record GpuGroup(List<(int Vao, GpuMesh Mesh)> Meshes, int InstanceVbo, int Count, Vector3 Center, float Radius, bool Small)
     {
         public float MaxDistance { get; init; } = float.PositiveInfinity;
+        public int[] LodIds { get; init; } = [];
+        public int CheckedVersion { get; set; } = -1;
+        public bool Hidden { get; set; }
 
         public bool TooFar(Vector3 eye) => MaxDistance < float.PositiveInfinity && Vector3.Distance(eye, Center) - Radius > MaxDistance;
     }
@@ -255,6 +294,18 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private CompressedTexSubImage3DFn? _compressedTexSubImage3D;
     private const int GL_TEXTURE_2D_ARRAY = 0x8C1A;
     private const int ArrayUnit = 8;
+    private const int LodUnit = 10;
+    private const int GL_R8 = 0x8229;
+    private const int GL_RED = 0x1903;
+    private int _lodTex, _lodRows, _uLodVis, _uLodOn, _sLodVis, _sLodOn;
+    private RageForge.Gta5.Maps.Gta5LodTree? _lodTexTree;
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void TexSubImage2DFn(int target, int level, int x, int y, int width, int height, int format, int type, IntPtr data);
+
+    private TexSubImage2DFn? _texSubImage2D;
+
+    public RageForge.Gta5.Maps.Gta5LodTree? LodTree { get; set; }
     private int _uTexArray, _uUseArray, _sUseArray;
     private CompressedTexSubImage2DFn? _compressedTexSubImage;
     private Dictionary<TtpfFormat, int> _native = [];
@@ -534,6 +585,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         layout(location = 2) in vec2 aUv;
         layout(location = 7) in vec2 aUv1;
         layout(location = 8) in vec4 aTint;
+        layout(location = 9) in float aLod;
         layout(location = 3) in vec4 aI0;
         layout(location = 4) in vec4 aI1;
         layout(location = 5) in vec4 aI2;
@@ -543,6 +595,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         uniform int uInstanced;
         uniform highp int uBillboard;
         uniform vec3 uEyeModel;
+        uniform highp sampler2D uLodVis;
+        uniform int uLodOn;
         out vec3 vWorld;
         out vec3 vNormal;
         out vec2 vUv;
@@ -553,8 +607,17 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             vec4 local = vec4(aPos, 1.0);
             vec3 n = aNormal.xyz;
             vec3 instTint = vec3(1.0);
+            float lod = aLod;
+            if (uInstanced == 1 && aI0.w < 0.0) lod = -aI0.w - 1.0;
+            if (uLodOn == 1 && lod >= 0.0) {
+                int id = int(lod + 0.5);
+                if (texelFetch(uLodVis, ivec2(id % 4096, id / 4096), 0).r < 0.002) {
+                    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+                    return;
+                }
+            }
             if (uInstanced == 1) {
-                instTint = vec3(1.0) - vec3(aI0.w, aI1.w, aI2.w);
+                instTint = vec3(1.0) - max(vec3(aI0.w, aI1.w, aI2.w), vec3(0.0));
                 mat4 inst = mat4(vec4(aI0.xyz, 0.0), vec4(aI1.xyz, 0.0), vec4(aI2.xyz, 0.0), aI3);
                 local = inst * local;
                 n = transpose(inverse(mat3(inst))) * n;
@@ -777,15 +840,29 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         layout(location = 0) in vec3 aPos;
         layout(location = 2) in vec2 aUv;
         layout(location = 7) in vec2 aUv1;
+        layout(location = 9) in float aLod;
         layout(location = 3) in vec4 aI0;
         layout(location = 4) in vec4 aI1;
         layout(location = 5) in vec4 aI2;
         layout(location = 6) in vec4 aI3;
         uniform mat4 uMvp;
         uniform int uInstanced;
+        uniform highp sampler2D uLodVis;
+        uniform int uLodOn;
         out vec2 vUv;
         out float vLayer;
         void main() {
+            float lod = aLod;
+            if (uInstanced == 1 && aI0.w < 0.0) lod = -aI0.w - 1.0;
+            if (uLodOn == 1 && lod >= 0.0) {
+                int id = int(lod + 0.5);
+                if (texelFetch(uLodVis, ivec2(id % 4096, id / 4096), 0).r < 0.002) {
+                    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+                    vUv = vec2(0.0);
+                    vLayer = 0.0;
+                    return;
+                }
+            }
             vLayer = aUv1.x;
             vec4 local = vec4(aPos, 1.0);
             if (uInstanced == 1)
@@ -932,6 +1009,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _uBumpiness = gl.GetUniformLocationString(_program, "uBumpiness");
             _uCoverage = gl.GetUniformLocationString(_program, "uCoverage");
             _uBillboard = gl.GetUniformLocationString(_program, "uBillboard");
+            _uLodVis = gl.GetUniformLocationString(_program, "uLodVis");
+            _uLodOn = gl.GetUniformLocationString(_program, "uLodOn");
             _uSpecTex = gl.GetUniformLocationString(_program, "uSpecTex");
             _uHasSpec = gl.GetUniformLocationString(_program, "uHasSpec");
             _uSpecIntensity = gl.GetUniformLocationString(_program, "uSpecIntensity");
@@ -973,6 +1052,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _shadowProgram = Link(gl, header + ShadowVertexShader, header + ShadowFragmentShader);
             _sMvp = gl.GetUniformLocationString(_shadowProgram, "uMvp");
             _sInstanced = gl.GetUniformLocationString(_shadowProgram, "uInstanced");
+            _sLodVis = gl.GetUniformLocationString(_shadowProgram, "uLodVis");
+            _sLodOn = gl.GetUniformLocationString(_shadowProgram, "uLodOn");
             _sCutout = gl.GetUniformLocationString(_shadowProgram, "uCutout");
             _sAlphaRef = gl.GetUniformLocationString(_shadowProgram, "uAlphaRef");
             gl.UseProgram(_shadowProgram);
@@ -1009,6 +1090,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _texStorage3D = Proc<TexStorage3DFn>(gl, "glTexStorage3D");
             _compressedTexSubImage3D = Proc<CompressedTexSubImage3DFn>(gl, "glCompressedTexSubImage3D");
             _compressedTexSubImage = Proc<CompressedTexSubImage2DFn>(gl, "glCompressedTexSubImage2D");
+            _texSubImage2D = Proc<TexSubImage2DFn>(gl, "glTexSubImage2D");
             Volatile.Write(ref _native, _compressedTexImage is null ? [] : NativeFormats(gl, es));
             _msFailed = _storageMs is null || !gl.IsBlitFramebufferAvailable;
             if (_benchLog is { } log)
@@ -1650,6 +1732,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         gl.VertexAttribPointer(7, 2, GL_FLOAT, 0, Stride, (IntPtr)24);
         gl.EnableVertexAttribArray(8);
         gl.VertexAttribPointer(8, 4, GL_UNSIGNED_BYTE, 1, Stride, (IntPtr)32);
+        gl.EnableVertexAttribArray(9);
+        gl.VertexAttribPointer(9, 1, GL_FLOAT, 0, Stride, (IntPtr)36);
     }
 
     private GpuMesh UploadBatch(GlInterface gl, Chunk chunk, SceneBatch b) =>
@@ -1660,7 +1744,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         foreach (var b in scene.Batches)
         {
             if (b.Indices.Length == 0) continue;
-            chunk.Batches.Add(new GpuBatch(UploadBatch(gl, chunk, b), ToYUp(b.Center), b.Radius, b.Small, b.Triangles));
+            chunk.Batches.Add(new GpuBatch(UploadBatch(gl, chunk, b), ToYUp(b.Center), b.Radius, b.Small, b.Triangles) { LodIds = b.LodIds });
             b.Release();
             yield return true;
         }
@@ -1711,7 +1795,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             gl.BindVertexArray(0);
             vaos.Add((vao, mesh));
         }
-        return new GpuGroup(vaos, instanceVbo, group.Transforms.Length, ToYUp(group.Center), group.Radius, group.Small) { MaxDistance = group.MaxDistance };
+        return new GpuGroup(vaos, instanceVbo, group.Transforms.Length, ToYUp(group.Center), group.Radius, group.Small) { MaxDistance = group.MaxDistance, LodIds = group.LodIds };
     }
 
     private Chunk UploadMeshes(GlInterface gl, IReadOnlyList<DecodedMesh> meshes)
@@ -1749,6 +1833,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                     verts[o + 7] = layerUv[i].V;
                 }
                 verts[o + 8] = tints is null ? SceneBatcher.White : BitConverter.UInt32BitsToSingle(BitConverter.ToUInt32(tints, 4 * i));
+                verts[o + 9] = -1f;
             }
             var tex = uv is not null && terrain is null ? m.Texture : null;
             var nrm = uv is not null ? m.NormalMap : null;
@@ -1793,7 +1878,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         gl.ClearDepth(1f);
         _clearStencil?.Invoke(0);
         gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | (ms ? GL_STENCIL_BUFFER_BIT : 0));
-        _layered = ms && _stencilFunc is not null && _stencilOp is not null;
+        bool lodOn = UpdateLodVisibility(gl);
+        _layered = !lodOn && ms && _stencilFunc is not null && _stencilOp is not null;
         gl.Enable(GL_DEPTH_TEST);
         gl.DepthFunc(GL_LEQUAL);
 
@@ -1841,6 +1927,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         gl.Uniform1i(_uTex, 0);
         gl.Uniform1i(_uNormalTex, 1);
         gl.Uniform1i(_uSpecTex, SpecularUnit);
+        gl.Uniform1i(_uLodVis, LodUnit);
+        gl.Uniform1i(_uLodOn, lodOn ? 1 : 0);
         gl.Uniform1i(_uMask, 2);
         gl.Uniform1i(_uShadowMap, ShadowUnit);
         gl.Uniform1i(_uTexArray, ArrayUnit);
@@ -2085,6 +2173,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         gl.UseProgram(_shadowProgram);
         gl.UniformMatrix4fv(_sMvp, 1, false, &mvp);
         gl.Uniform1i(_sInstanced, 0);
+        gl.Uniform1i(_sLodVis, LodUnit);
+        gl.Uniform1i(_sLodOn, _lodTex != 0 && LodTree is not null ? 1 : 0);
         gl.Uniform1f(_sAlphaRef, (float)AlphaReference);
         int boundTexture = -1, boundArray = -1, cutout = -1, useArray = -1;
         void Material(GpuMesh m)
@@ -2112,7 +2202,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         foreach (var chunk in _chunks.Values)
             foreach (var b in chunk.Batches)
             {
-                if (b.Mesh.Blend || b.Mesh.Coverage || !InView(planes, eye, b.Center, b.Radius, b.Small)) continue;
+                if (b.Mesh.Blend || b.Mesh.Coverage || !InView(planes, eye, b.Center, b.Radius, b.Small) || LodHidden(b)) continue;
                 Material(b.Mesh);
                 gl.BindVertexArray(b.Mesh.Vao);
                 gl.DrawElements(GL_TRIANGLES, b.Mesh.Count, b.Mesh.IndexType, IntPtr.Zero);
@@ -2123,7 +2213,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             foreach (var chunk in _chunks.Values)
                 foreach (var g in chunk.Groups)
                 {
-                    if (g.TooFar(eye) || !InView(planes, eye, g.Center, g.Radius, g.Small)) continue;
+                    if (g.TooFar(eye) || !InView(planes, eye, g.Center, g.Radius, g.Small) || LodHidden(g)) continue;
                     foreach (var (vao, m) in g.Meshes)
                     {
                         if (m.Blend || m.Coverage) continue;
@@ -2277,7 +2367,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                     if (chunk.Level != level) continue;
                     foreach (var b in chunk.Batches)
                     {
-                        if (b.Mesh.Blend != blended || !InView(planes, eye, b.Center, b.Radius, b.Small)) continue;
+                        if (b.Mesh.Blend != blended || !InView(planes, eye, b.Center, b.Radius, b.Small) || LodHidden(b)) continue;
                         Bind(gl, b.Mesh, ref state);
                         gl.BindVertexArray(b.Mesh.Vao);
                         gl.DrawElements(GL_TRIANGLES, b.Mesh.Count, b.Mesh.IndexType, IntPtr.Zero);
@@ -2293,7 +2383,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                     if (chunk.Level != level) continue;
                     foreach (var g in chunk.Groups)
                     {
-                        if (g.TooFar(eye) || !InView(planes, eye, g.Center, g.Radius, g.Small)) continue;
+                        if (g.TooFar(eye) || !InView(planes, eye, g.Center, g.Radius, g.Small) || LodHidden(g)) continue;
                         foreach (var (vao, m) in g.Meshes)
                         {
                             if (m.Blend != blended) continue;
@@ -2319,6 +2409,44 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                 gl.Disable(GL_BLEND);
             }
         }
+    }
+
+    private unsafe bool UpdateLodVisibility(GlInterface gl)
+    {
+        if (LodTree is not { } tree || _texSubImage2D is not { } sub)
+            return false;
+        var target = _center + _pan;
+        var eyeYUp = target + new Vector3(
+            _distance * MathF.Cos(_pitch) * MathF.Sin(_yaw),
+            _distance * MathF.Sin(_pitch),
+            _distance * MathF.Cos(_pitch) * MathF.Cos(_yaw));
+        bool fresh = _lodTex == 0 || !ReferenceEquals(_lodTexTree, tree) || _lodRows != tree.Rows;
+        if (fresh)
+        {
+            if (_lodTex != 0) gl.DeleteTexture(_lodTex);
+            _lodTex = gl.GenTexture();
+            _lodTexTree = tree;
+            _lodRows = tree.Rows;
+            gl.ActiveTexture(GL_TEXTURE0 + LodUnit);
+            gl.BindTexture(GL_TEXTURE_2D, _lodTex);
+            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            gl.TexImage2D(GL_TEXTURE_2D, 0, GL_R8, RageForge.Gta5.Maps.Gta5LodTree.Width, tree.Rows, 0, GL_RED, GL_UNSIGNED_BYTE, IntPtr.Zero);
+        }
+        bool changed = tree.Update(new Vector3(eyeYUp.X, -eyeYUp.Z, eyeYUp.Y));
+        var dirty = tree.TakeDirty();
+        if (fresh) dirty = (0, tree.Rows);
+        gl.ActiveTexture(GL_TEXTURE0 + LodUnit);
+        gl.BindTexture(GL_TEXTURE_2D, _lodTex);
+        if (dirty is { } d)
+        {
+            fixed (byte* p = tree.Visible)
+                sub(GL_TEXTURE_2D, 0, 0, d.FirstRow, RageForge.Gta5.Maps.Gta5LodTree.Width, d.Rows, GL_RED, GL_UNSIGNED_BYTE,
+                    (IntPtr)(p + (long)d.FirstRow * RageForge.Gta5.Maps.Gta5LodTree.Width));
+            _chunkVersion++;
+        }
+        gl.ActiveTexture(GL_TEXTURE0);
+        return true;
     }
 
     private void SetCoverage(GlInterface gl, bool on)

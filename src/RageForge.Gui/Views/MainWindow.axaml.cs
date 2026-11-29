@@ -86,7 +86,11 @@ public partial class MainWindow : Window
             vm.GameWorld.ChunkDropped += chunk => GameWorldViewport.RemoveChunk(chunk);
             vm.GameWorld.UploadBacklog = () => GameWorldViewport.UploadBacklog;
             vm.GameWorld.NativeFormats = GameWorldViewport.IsNative;
-            vm.GameWorld.StreamStarted += (target, radius, camera) => GameWorldViewport.BeginStreaming(target, radius, camera);
+            vm.GameWorld.StreamStarted += (target, radius, camera) =>
+            {
+                GameWorldViewport.LodTree = vm.GameWorld.LodTree;
+                GameWorldViewport.BeginStreaming(target, radius, camera);
+            };
             vm.GameWorld.WaterReady += (triangles, holes) => GameWorldViewport.SetWater(triangles, holes);
             vm.GameWorld.LightsReady += lights => GameWorldViewport.SetLights(lights);
             vm.GameWorld.WeatherChanged += cycle => GameWorldViewport.AtmosphereSource = cycle is null ? null : hours => RageForge.Gui.Sources.Gta5Atmosphere.From(cycle, hours);

@@ -23,6 +23,7 @@ public sealed class SceneBatch
     public float SpecularIntensity { get; init; }
     public bool Coverage { get; init; }
     public bool Billboard { get; init; }
+    public int[] LodIds { get; init; } = [];
     public bool Blend { get; init; }
     public bool Decal { get; init; }
     public bool Small { get; init; }
@@ -43,12 +44,15 @@ public sealed class SceneBatch
     }
 }
 
-public sealed record InstanceGroup(int Model, Matrix4x4[] Transforms, Vector3 Center, float Radius, bool Small, int Tint = 0, float MaxDistance = float.PositiveInfinity);
+public sealed record InstanceGroup(int Model, Matrix4x4[] Transforms, Vector3 Center, float Radius, bool Small, int Tint = 0, float MaxDistance = float.PositiveInfinity)
+{
+    public int[] LodIds => Transforms.Any(t => t.M14 >= 0f) ? [] : [.. Transforms.Select(t => (int)(-t.M14 - 1f)).Distinct()];
+}
 
 public static class SceneBatcher
 {
     public const long DuplicationBudget = 50_000;
-    public const int Stride = 9;
+    public const int Stride = 10;
     private const int MaxVertices = 1 << 16;
     public const int MaxArrayLayers = 256;
 
@@ -75,7 +79,7 @@ public static class SceneBatcher
         private static int Id(byte[]? a) => a is null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(a);
     }
 
-    private readonly record struct Part(DecodedMesh Mesh, Matrix4x4 Transform, List<Vec2>? Uv, List<Vec2>? Uv1, int Vertices, int Triangles, int Row, int Layer = -1)
+    private readonly record struct Part(DecodedMesh Mesh, Matrix4x4 Transform, List<Vec2>? Uv, List<Vec2>? Uv1, int Vertices, int Triangles, int Row, int Layer = -1, int LodId = -1)
     {
         public byte[]? Alpha => Mesh.VertexAlpha is { } a && a.Length == Vertices ? a : null;
 
@@ -170,7 +174,7 @@ public static class SceneBatcher
             foreach (var inst in g)
             {
                 var t = inst.Transform;
-                transforms[k++] = t;
+                transforms[k++] = inst.LodId >= 0 && t.M14 == 0f ? t with { M14 = -(inst.LodId + 1f) } : t;
                 float sc = MathF.Max(new Vector3(t.M11, t.M12, t.M13).Length(), new Vector3(t.M31, t.M32, t.M33).Length());
                 maxScale = MathF.Max(maxScale, sc);
                 var c = Vector3.Transform(model.Center, t);
@@ -217,7 +221,7 @@ public static class SceneBatcher
                     var g = list[^1];
                     if (!g.Accepts(vc, layer))
                         list.Add(g = new Group(key, layer is null ? tex : null, nrm, terrain));
-                    g.Parts.Add(new Part(mesh, t, uv, layer is null ? uv1 : null, vc, mesh.Indices.Count / 3, inst.Tint, g.LayerFor(layer)));
+                    g.Parts.Add(new Part(mesh, t, uv, layer is null ? uv1 : null, vc, mesh.Indices.Count / 3, inst.Tint, g.LayerFor(layer), inst.LodId));
                     g.Vertices += vc;
                 }
             }
@@ -296,6 +300,7 @@ public static class SceneBatcher
                 vertices[vo++] = part.Layer >= 0 ? part.Layer : part.Uv1 is null ? 0f : part.Uv1[i].U;
                 vertices[vo++] = part.Uv1 is not null ? part.Uv1[i].V : part.Artificial is { } art ? art[i] / 255f : 0f;
                 vertices[vo++] = part.Tint(i);
+                vertices[vo++] = part.LodId;
                 float reach = g.Key.Billboard && part.Uv1 is { } bb ? MathF.Sqrt(bb[i].U * bb[i].U + bb[i].V * bb[i].V) : 0f;
                 min = Vector3.Min(min, p - new Vector3(reach));
                 max = Vector3.Max(max, p + new Vector3(reach));
@@ -330,6 +335,7 @@ public static class SceneBatcher
             SpecularIntensity = g.Key.SpecularIntensity,
             Coverage = g.Key.Coverage,
             Billboard = g.Key.Billboard,
+            LodIds = g.Parts.Any(p => p.LodId < 0) ? [] : [.. g.Parts.Select(p => p.LodId).Distinct()],
             Blend = g.Key.Blend,
             Decal = g.Key.Decal,
             Small = g.Key.Small,
