@@ -70,6 +70,9 @@ public sealed class DecodedMesh
     }
 
     public required List<uint> Indices { get; set; }
+    public ushort[]? Joints { get; set; }
+    public byte[]? Weights { get; set; }
+    public uint[]? BonePalette { get; set; }
     public int Flipped { get; set; }
     public int Dropped { get; set; }
     public int RebuiltNormals { get; set; }
@@ -389,6 +392,7 @@ public static class MeshDecode
             }
         }
 
+        var skin = Skinning.Decode(blob, h, v);
         return new DecodedMesh
         {
             Positions = positions,
@@ -400,6 +404,8 @@ public static class MeshDecode
             Dropped = dropped,
             RebuiltNormals = rebuilt,
             AxisOrder = axisOrder,
+            Joints = skin?.Joints,
+            Weights = skin?.Weights,
         };
     }
 }

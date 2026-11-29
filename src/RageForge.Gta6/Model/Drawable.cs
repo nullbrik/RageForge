@@ -48,6 +48,13 @@ public static class Drawable
             decoded[gi] = mesh;
         });
 
+        if (decoded.Any(m => m?.Joints is not null))
+        {
+            var palettes = Skeleton.Palettes(r, geoms.Select(g => (int)g.RecordOff - 8).ToHashSet());
+            for (int gi = 0; gi < geoms.Count; gi++)
+                if (decoded[gi] is { Joints: not null } m && palettes.TryGetValue((int)geoms[gi].RecordOff - 8, out var palette))
+                    m.BonePalette = palette;
+        }
         var meshes = decoded.OfType<DecodedMesh>().ToList();
         if (catalog is null)
             return meshes;
