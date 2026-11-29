@@ -363,6 +363,7 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
     public Func<uint, int, bool>? IsResident { get; set; }
 
     private const float PlacedLightScale = 0.1f;
+    private static readonly string? BenchLog = Environment.GetEnvironmentVariable("RAGEFORGE_BENCH");
     private Dictionary<uint, ArchetypeLight[]> _archetypeLights = [];
     private readonly ConcurrentDictionary<StreamChunk, MapEntity[]> _chunkEntities = new();
     private readonly ConcurrentDictionary<StreamChunk, RageForge.Gta5.Maps.Gta5LodLight[]> _chunkLights = new();
@@ -741,7 +742,13 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
         _loading[chunk] = cts;
         try
         {
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
             var (scene, bytes) = await Task.Run(() => BuildChunk(chunk, cts.Token), cts.Token);
+            if (BenchLog is { } log)
+            {
+                try { File.AppendAllText(log, $"{DateTime.Now:HH:mm:ss} chunk {chunk.Tier} {chunk.Cell.X},{chunk.Cell.Y}: {scene?.Instances.Count ?? 0} instances, {scene?.Models.Count(m => !m.Resident) ?? 0} decoded, {scene?.Models.Count(m => m.Resident) ?? 0} resident, {bytes >> 20} MB, {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms{Environment.NewLine}"); }
+                catch (IOException) { }
+            }
             if (generation != _generation || cts.IsCancellationRequested) return;
             _loaded[chunk] = bytes;
             if (_chunkLights.TryGetValue(chunk, out var lights) && lights.Length > 0) PublishLights();
