@@ -126,6 +126,15 @@ public partial class MainWindow : Window
 
     private MainViewModel? Vm => DataContext as MainViewModel;
 
+    public string WorldExposureMode
+    {
+        set
+        {
+            WorldViewport.AutoExposure = value is "auto" or "auto-linear";
+            WorldViewport.LinearAlbedo = value == "auto-linear";
+        }
+    }
+
     private void OnListKeyDown(object? sender, KeyEventArgs e)
     {
         if (Vm is not { } vm) return;

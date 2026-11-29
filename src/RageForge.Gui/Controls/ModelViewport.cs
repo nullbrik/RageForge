@@ -43,6 +43,9 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     public static readonly StyledProperty<bool> AutoExposureProperty =
         AvaloniaProperty.Register<ModelViewport, bool>(nameof(AutoExposure));
 
+    public static readonly StyledProperty<bool> LinearAlbedoProperty =
+        AvaloniaProperty.Register<ModelViewport, bool>(nameof(LinearAlbedo));
+
     public static readonly StyledProperty<double> AlphaReferenceProperty =
         AvaloniaProperty.Register<ModelViewport, double>(nameof(AlphaReference), 0.5);
 
@@ -556,6 +559,12 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     {
         get => GetValue(ExposureProperty);
         set => SetValue(ExposureProperty, value);
+    }
+
+    public bool LinearAlbedo
+    {
+        get => GetValue(LinearAlbedoProperty);
+        set => SetValue(LinearAlbedoProperty, value);
     }
 
     public bool AutoExposure
@@ -2457,7 +2466,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         gl.Uniform1i(_uMask, 2);
         gl.Uniform1i(_uShadowMap, ShadowUnit);
         gl.Uniform1i(_uClipZeroToOne, reversed ? 1 : 0);
-        bool cameraSpace = AutoExposure && ms && _hdr;
+        bool exposurePass = AutoExposure && ms && _hdr;
+        bool cameraSpace = exposurePass && !LinearAlbedo;
         gl.Uniform1i(_uGammaSpace, cameraSpace ? 1 : 0);
         gl.Uniform1i(_uTexArray, ArrayUnit);
         gl.Uniform1i(_uUseArray, 0);
@@ -2537,7 +2547,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
 
         if (_gbuffer && EnsureResolve(gl, w, h))
         {
-            ComposeDeferred(gl, fb, w, h, vp, eye, lightScale, cameraSpace, dt);
+            ComposeDeferred(gl, fb, w, h, vp, eye, lightScale, cameraSpace, exposurePass, dt);
             if (cameraSpace)
             {
                 if (moving || morePending || _detailDirty) _adaptUntil = now + 3;
@@ -3316,7 +3326,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         _resolveFbo = _lightFbo = _resolveDepth = _resolveW = _resolveH = 0;
     }
 
-    private unsafe void ComposeDeferred(GlInterface gl, int fb, int w, int h, Matrix4x4 vp, Vector3 eye, float lightScale, bool autoExposure, float dt)
+    private unsafe void ComposeDeferred(GlInterface gl, int fb, int w, int h, Matrix4x4 vp, Vector3 eye, float lightScale, bool gammaSpace, bool autoExposure, float dt)
     {
         int* targets = stackalloc int[GBufferCount];
         gl.BindFramebuffer(GL_READ_FRAMEBUFFER, _msFbo);
@@ -3349,7 +3359,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             gl.UniformMatrix4fv(_dInvVp, 1, false, &inverse);
             _uniform3f?.Invoke(_dEye, eye.X, eye.Y, eye.Z);
             gl.Uniform1f(_dScale, lightScale);
-            gl.Uniform1i(_dGammaSpace, autoExposure ? 1 : 0);
+            gl.Uniform1i(_dGammaSpace, gammaSpace ? 1 : 0);
             int[] inputs = [_resolveDepth, _resolveTex[1], _resolveTex[2], _resolveTex[3]];
             for (int i = 0; i < inputs.Length; i++)
             {
