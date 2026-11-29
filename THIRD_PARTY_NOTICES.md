@@ -9,40 +9,6 @@ Package versions are those pinned in `Directory.Packages.props` and resolved for
 licences were read from each package's `.nuspec` and licence files, and from the upstream
 repositories where the package only gives an SPDX expression.
 
-## Code included in the RageForge sources
-
-### Microsoft silicon-rans
-
-`src/RageForge.Gta6/Ttpf/BcPackModels.cs` holds the five rANS model tables (`base_table`,
-`freq_table`, `rf_table`, `rs_table`, `rn_table`, 9 x 16 x 10 entries each) of
-`mdu_minirans.v` from https://github.com/microsoft/silicon-rans, as the arrays `Base`, `Freq`,
-`Reciprocal`, `Shift` and `Offset`. The 7,200 values were compared one by one with the upstream
-file and are identical. Used under the MIT License ([licenses/silicon-rans-LICENSE.txt](licenses/silicon-rans-LICENSE.txt)):
-
-```
-MIT License
-
-    Copyright (c) Microsoft Corporation.
-
-    Permission is hereby granted, free of charge, to any person obtaining a copy
-    of this software and associated documentation files (the "Software"), to deal
-    in the Software without restriction, including without limitation the rights
-    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-    copies of the Software, and to permit persons to whom the Software is
-    furnished to do so, subject to the following conditions:
-
-    The above copyright notice and this permission notice shall be included in all
-    copies or substantial portions of the Software.
-
-    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-    SOFTWARE
-```
-
 ## Components bundled in the release packages
 
 | Component | Version | Shipped in | Licence | Copyright | Text |

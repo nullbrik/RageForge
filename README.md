@@ -145,8 +145,6 @@ See [LEGAL.md](LEGAL.md) for the project scope and legal framework, [CONTRIBUTIN
 
 RageForge is licensed under the [GNU Lesser General Public License v3.0](LICENSE)
 (LGPL-3.0-only). The LGPL supplements the [GNU GPL v3.0](COPYING), included as required.
-The BCPack rANS model tables come from Microsoft's MIT-licensed
-[silicon-rans](https://github.com/microsoft/silicon-rans); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Status
 
