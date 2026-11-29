@@ -77,6 +77,7 @@ public sealed class MapPlacement
     public required IReadOnlyDictionary<uint, (int Offset, int Size)> Fields { get; init; }
     public ulong Name { get; init; }
     public IReadOnlyList<ulong> ParentBlocks { get; init; } = [];
+    public IReadOnlyList<MapEntity> BatchInstances { get; set; } = [];
 
     public bool IsInterior => Rooms.Count > 0;
 
@@ -167,6 +168,64 @@ public sealed class MapPlacement
         }
 
         return new MapPlacement { Entities = entities, Rooms = rooms, EntitySets = sets, PortalCount = portals, Fields = fields, Name = name, ParentBlocks = parents };
+    }
+
+    public const uint PropBatchField = 0xba049770;
+    public const int PropBatchSize = 368;
+    public const int PropInstanceSize = 64;
+
+    public bool HasPropBatches => Fields.ContainsKey(PropBatchField);
+
+    public static List<MapEntity> PropInstances(RageResource r)
+    {
+        var result = new List<MapEntity>();
+        if (r.SysOff(r.U64(0x38)) is not { } table) return result;
+        int n = r.U16(0x4c);
+        if (n is 0 or > 1024 || table + (long)n * 16 > r.Sys.Length) return result;
+        var blocks = new (uint Hash, uint Size, ulong Ptr)[n];
+        for (int i = 0; i < n; i++)
+            blocks[i] = (r.U32(table + 16 * i), r.U32(table + 16 * i + 4), r.U64(table + 16 * i + 8));
+        foreach (var block in blocks)
+        {
+            if (block.Hash != PropBatchField || r.SysOff(block.Ptr) is not { } at || at + (long)block.Size > r.Sys.Length) continue;
+            for (int o = at; o + PropBatchSize <= at + block.Size; o += PropBatchSize)
+            {
+                ulong reference = r.U64(o + 0x90);
+                int count = r.U16(o + 0x98);
+                int index = (int)(reference & 0xfff) - 1;
+                long offset = (long)(reference >> 20);
+                if (index < 0 || index >= n || offset + (long)count * PropInstanceSize > blocks[index].Size) continue;
+                byte[] page;
+                int start;
+                if (r.SysOff(blocks[index].Ptr) is { } s) (page, start) = (r.Sys, s);
+                else if (r.GfxOff(blocks[index].Ptr) is { } g) (page, start) = (r.Gfx, g);
+                else continue;
+                start += (int)offset;
+                if (start + (long)count * PropInstanceSize > page.Length) continue;
+                uint archetype = r.U32(o + 0x44);
+                float lod = r.F32(o + 0x60);
+                for (int k = 0; k < count; k++)
+                    if (Instance(page, start + PropInstanceSize * k, archetype, lod) is { } e) result.Add(e);
+            }
+        }
+        return result;
+    }
+
+    private static MapEntity? Instance(byte[] page, int q, uint archetype, float lod)
+    {
+        float F(int o) => System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian(page.AsSpan(q + o));
+        var columns = new Vector3[3];
+        for (int c = 0; c < 3; c++) columns[c] = new Vector3(F(4 * c), F(16 + 4 * c), F(32 + 4 * c));
+        var scale = new Vector3(columns[0].Length(), columns[1].Length(), columns[2].Length());
+        if (!float.IsFinite(scale.X + scale.Y + scale.Z) || scale.X <= 0 || scale.Y <= 0 || scale.Z <= 0) return null;
+        var rowVector = new Matrix4x4(
+            columns[0].X / scale.X, columns[0].Y / scale.X, columns[0].Z / scale.X, 0,
+            columns[1].X / scale.Y, columns[1].Y / scale.Y, columns[1].Z / scale.Y, 0,
+            columns[2].X / scale.Z, columns[2].Y / scale.Z, columns[2].Z / scale.Z, 0,
+            0, 0, 0, 1);
+        var rotation = Quaternion.Normalize(Quaternion.CreateFromRotationMatrix(rowVector));
+        return new MapEntity(archetype, new Vector3(F(12), F(28), F(44)), rotation, (scale.X + scale.Y) * 0.5f, scale.Z,
+            -1, lod, 0, 0, Level: LodLevel.Lod);
     }
 
     public static (int Block, int Entity)? ResolveLodParent(in MapEntity child, IReadOnlyList<MapPlacement?> parentBlocks)

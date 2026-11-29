@@ -705,7 +705,7 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
     private MapEntity[] LodEntities(IndexEntry block, ModelLookup lookup)
     {
         if (_lodEntities.TryGetValue(block, out var cached)) return cached;
-        var list = Placement(block) is { } mp ? mp.Entities.Where(e => LodTierOf(e, lookup) is not null).ToArray() : [];
+        var list = Placement(block) is { } mp ? mp.Entities.Where(e => LodTierOf(e, lookup) is not null).Concat(mp.BatchInstances).ToArray() : [];
         _lodEntities[block] = list;
         return list;
     }
@@ -717,6 +717,10 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
         try
         {
             mp = MapPlacement.Parse(block.Load(Path.Combine(_streamRoot, block.Archive), withGfx: false));
+            if (mp is { HasPropBatches: true })
+                mp.BatchInstances = [.. MapPlacement.PropInstances(block.Load(Path.Combine(_streamRoot, block.Archive), withGfx: true))
+                    .Select(e => _streamModels is { } models && models.Models.TryGetValue(e.Archetype, out var model) && model.Name.Contains("slod", StringComparison.OrdinalIgnoreCase)
+                        ? e with { Level = LodLevel.Slod1 } : e)];
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException)
         {
