@@ -202,6 +202,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         public float Bumpiness { get; init; } = 1f;
         public bool Coverage { get; init; }
         public bool Billboard { get; init; }
+        public GpuTexture? Specular { get; init; }
+        public float SpecularIntensity { get; init; }
         public GpuTexture? Mask { get; init; }
         public GpuTexture[] Layers { get; init; } = [];
         public int IndexType { get; init; } = GL_UNSIGNED_INT;
@@ -277,7 +279,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private DrawArraysInstancedFn? _drawArraysInstanced;
     private VertexAttribDivisorFn? _attribDivisor;
     private int _program, _gridProgram, _gridVao, _gridVbo, _gridCount;
-    private int _uMvp, _uModel, _uInstanced, _uTex, _uNormalTex, _uHasTex, _uHasNormal, _uCutout, _uBlend, _uLight, _uEye, _gMvp, _uEmissive, _uBumpiness, _uCoverage, _uAlphaRef, _sAlphaRef, _uBillboard, _uEyeModel;
+    private int _uMvp, _uModel, _uInstanced, _uTex, _uNormalTex, _uHasTex, _uHasNormal, _uCutout, _uBlend, _uLight, _uEye, _gMvp, _uEmissive, _uBumpiness, _uCoverage, _uAlphaRef, _sAlphaRef, _uBillboard, _uEyeModel, _uSpecTex, _uHasSpec, _uSpecIntensity;
     private float _emissiveAlways, _emissiveNight;
     private int _uVertexAo;
     private int _uLightColor, _uFill, _uSkyAmbient, _uGroundAmbient, _uFog, _uDirAmbient, _uArtificialUp, _uArtificialDown;
@@ -294,6 +296,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private Matrix4x4 _shadowVp;
     private const int ShadowSize = 4096;
     private const int ShadowUnit = 7;
+    private const int SpecularUnit = 9;
     private const int GL_DEPTH_COMPONENT = 0x1902;
     private const int GL_UNSIGNED_INT_TYPE = 0x1405;
     private const int GL_TEXTURE_COMPARE_MODE = 0x884C;
@@ -595,6 +598,9 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         in vec4 vTint;
         uniform sampler2D uTex;
         uniform sampler2D uNormalTex;
+        uniform sampler2D uSpecTex;
+        uniform int uHasSpec;
+        uniform float uSpecIntensity;
         uniform sampler2D uMask;
         uniform sampler2D uLayer0;
         uniform sampler2D uLayer1;
@@ -705,6 +711,11 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             }
             vec3 h = normalize(key + v);
             float spec = pow(max(dot(n, h), 0.0), 48.0) * 0.22 * step(0.0, dKey);
+            if (uVertexAo > 0.5) {
+                float sx = uHasSpec == 1 ? texture(uSpecTex, vUv).x : 0.1;
+                float specb = clamp(dot(reflect(-v, n), key), 0.0, 1.0);
+                spec = 0.00006 * max(exp(specb * 10.0) - 1.0, 0.0) * sx * sx * uSpecIntensity;
+            }
             float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0) * 0.12 * (1.0 - uVertexAo);
 
             vec3 color = albedo * (ambient + uLightColor.rgb * dKey + vec3(0.55, 0.65, 0.8) * dFill)
@@ -921,6 +932,9 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _uBumpiness = gl.GetUniformLocationString(_program, "uBumpiness");
             _uCoverage = gl.GetUniformLocationString(_program, "uCoverage");
             _uBillboard = gl.GetUniformLocationString(_program, "uBillboard");
+            _uSpecTex = gl.GetUniformLocationString(_program, "uSpecTex");
+            _uHasSpec = gl.GetUniformLocationString(_program, "uHasSpec");
+            _uSpecIntensity = gl.GetUniformLocationString(_program, "uSpecIntensity");
             _uEyeModel = gl.GetUniformLocationString(_program, "uEyeModel");
             _uAlphaRef = gl.GetUniformLocationString(_program, "uAlphaRef");
             _uVertexAo = gl.GetUniformLocationString(_program, "uVertexAo");
@@ -1588,7 +1602,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
 
     private unsafe GpuMesh UploadGeometry(GlInterface gl, Chunk chunk, float[] vertices, uint[] indices,
         DecodedTexture? texture, DecodedTexture? normal, bool cutout, bool blend, DecodedTexture? mask = null, DecodedTexture?[]? layers = null, byte emissive = 0,
-        IReadOnlyList<DecodedTexture>? array = null, float bumpiness = 1f, bool coverage = false, bool billboard = false)
+        IReadOnlyList<DecodedTexture>? array = null, float bumpiness = 1f, bool coverage = false, bool billboard = false,
+        DecodedTexture? specular = null, float specularIntensity = 0f)
     {
         int vao = gl.GenVertexArray();
         gl.BindVertexArray(vao);
@@ -1615,11 +1630,12 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         gl.BindVertexArray(0);
         var tex = array is { Count: > 0 } ? AcquireArray(gl, chunk, array) : texture is { } t ? AcquireTexture(gl, chunk, t) : null;
         var nrm = normal is { } n ? AcquireTexture(gl, chunk, n) : null;
+        var spc = specular is { } sp ? AcquireTexture(gl, chunk, sp) : null;
         var maskName = mask is { } mk && layers is { Length: > 0 } ? AcquireTexture(gl, chunk, mk) : null;
         GpuTexture[] layerNames = maskName is null || layers is null
             ? []
             : [.. layers.Where(l => l is not null).Take(4).Select(l => AcquireTexture(gl, chunk, l!.Value))];
-        return new GpuMesh(vao, vbo, ibo, indices.Length, tex, nrm, cutout, blend) { Mask = maskName, Layers = layerNames, IndexType = shortIndices ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT, Emissive = tex is null ? (byte)0 : emissive, IsArray = tex is not null && array is { Count: > 0 }, Bumpiness = bumpiness, Coverage = tex is not null && coverage, Billboard = billboard };
+        return new GpuMesh(vao, vbo, ibo, indices.Length, tex, nrm, cutout, blend) { Mask = maskName, Layers = layerNames, IndexType = shortIndices ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT, Emissive = tex is null ? (byte)0 : emissive, IsArray = tex is not null && array is { Count: > 0 }, Bumpiness = bumpiness, Coverage = tex is not null && coverage, Billboard = billboard, Specular = spc, SpecularIntensity = spc is null ? 0f : specularIntensity };
     }
 
     private static void BindVertexLayout(GlInterface gl)
@@ -1637,7 +1653,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     }
 
     private GpuMesh UploadBatch(GlInterface gl, Chunk chunk, SceneBatch b) =>
-        UploadGeometry(gl, chunk, b.Vertices, b.Indices, b.Texture, b.Normal, b.Cutout, b.Blend, b.Mask, b.Layers, b.Emissive, b.TextureArray, b.Bumpiness, b.Coverage, b.Billboard);
+        UploadGeometry(gl, chunk, b.Vertices, b.Indices, b.Texture, b.Normal, b.Cutout, b.Blend, b.Mask, b.Layers, b.Emissive, b.TextureArray, b.Bumpiness, b.Coverage, b.Billboard, b.Specular, b.SpecularIntensity);
 
     private IEnumerable<bool> UploadScene(GlInterface gl, Scene scene, Chunk chunk)
     {
@@ -1824,6 +1840,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         gl.UniformMatrix4fv(_uModel, 1, false, &model);
         gl.Uniform1i(_uTex, 0);
         gl.Uniform1i(_uNormalTex, 1);
+        gl.Uniform1i(_uSpecTex, SpecularUnit);
         gl.Uniform1i(_uMask, 2);
         gl.Uniform1i(_uShadowMap, ShadowUnit);
         gl.Uniform1i(_uTexArray, ArrayUnit);
@@ -1943,8 +1960,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
 
     private struct DrawState
     {
-        public int Texture, Normal, HasTexture, HasNormal, Cutout, Coverage, Billboard, Mask, Layers, UseArray, Array;
-        public float Emissive, Bumpiness;
+        public int Texture, Normal, HasTexture, HasNormal, Cutout, Coverage, Billboard, Mask, Layers, UseArray, Array, Specular;
+        public float Emissive, Bumpiness, SpecularIntensity;
         public int Layer0, Layer1, Layer2, Layer3;
     }
 
@@ -2242,7 +2259,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             gl.Uniform1f(_uAlphaRef, (float)AlphaReference);
             var state = new DrawState
             {
-                Texture = -1, Normal = -1, HasTexture = -1, HasNormal = -1, Cutout = -1, Coverage = 0, Billboard = -1, Mask = -1, Layers = -1, Emissive = -1, Bumpiness = -1, UseArray = -1, Array = -1,
+                Texture = -1, Normal = -1, HasTexture = -1, HasNormal = -1, Cutout = -1, Coverage = 0, Billboard = -1, Specular = -1, SpecularIntensity = -1, Mask = -1, Layers = -1, Emissive = -1, Bumpiness = -1, UseArray = -1, Array = -1,
                 Layer0 = -1, Layer1 = -1, Layer2 = -1, Layer3 = -1,
             };
 
@@ -2346,6 +2363,14 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         if (hn != s.HasNormal) { gl.Uniform1i(_uHasNormal, hn); s.HasNormal = hn; }
         if (hn == 1 && m.Bumpiness != s.Bumpiness) { gl.Uniform1f(_uBumpiness, m.Bumpiness); s.Bumpiness = m.Bumpiness; }
         if (ct != s.Cutout) { gl.Uniform1i(_uCutout, ct); s.Cutout = ct; }
+        int sp = m.Specular?.Name ?? 0;
+        if (sp != s.Specular)
+        {
+            gl.Uniform1i(_uHasSpec, sp != 0 ? 1 : 0);
+            BindUnit(gl, SpecularUnit, sp, ref s.Specular);
+            gl.ActiveTexture(GL_TEXTURE0);
+        }
+        if (m.SpecularIntensity != s.SpecularIntensity) { gl.Uniform1f(_uSpecIntensity, m.SpecularIntensity); s.SpecularIntensity = m.SpecularIntensity; }
         int bb = m.Billboard ? 1 : 0;
         if (bb != s.Billboard) { gl.Uniform1i(_uBillboard, bb); s.Billboard = bb; }
         int cv = m.Coverage ? 1 : 0;

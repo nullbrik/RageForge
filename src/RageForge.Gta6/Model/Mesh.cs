@@ -77,6 +77,8 @@ public sealed class DecodedMesh
     public string? TextureName { get; set; }
     public RageForge.Gta6.Ttpf.DecodedTexture? NormalMap { get; set; }
     public float Bumpiness { get; set; } = 1f;
+    public RageForge.Gta6.Ttpf.DecodedTexture? SpecularMap { get; set; }
+    public float SpecularIntensity { get; set; }
     public bool Coverage { get; set; }
     public byte[]? ArtificialLight { get; set; }
     public List<Vec2>? Billboard { get; set; }

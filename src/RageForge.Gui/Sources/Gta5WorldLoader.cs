@@ -200,6 +200,11 @@ public sealed class Gta5WorldLoader
             }
             var normal = texture is not null && counters.Blocks >= HdBlockSize && shader is { IsTreeLod2: false, Normal: { } bump } ? Texture(bump, drawable, archetype, source, counters) : null;
             var mesh = Gta5ModelLoader.Convert(m, shader, texture, normal);
+            if (texture is not null && counters.Blocks >= HdBlockSize && shader is { IsTreeLod2: false, Specular: { } spec, SpecularIntensity: > 0f })
+            {
+                mesh.SpecularMap = Texture(spec, drawable, archetype, source, counters);
+                mesh.SpecularIntensity = mesh.SpecularMap is null ? 0f : shader.SpecularIntensity;
+            }
             if (texture is not null && !mesh.IsTranslucent && !mesh.Coverage) mesh.TextureCutout = true;
             if ((mesh.IsTranslucent || mesh.Coverage) && m.Colors is { } vc && vc.Length == m.Positions.Length * 4)
             {
