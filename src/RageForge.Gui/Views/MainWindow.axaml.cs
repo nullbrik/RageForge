@@ -99,6 +99,11 @@ public partial class MainWindow : Window
         Closed += (_, _) => Vm?.Dispose();
     }
 
+    public (System.Numerics.Vector3 Target, float Yaw, float Pitch, float Distance)? StartView
+    {
+        set => GameWorldViewport.StartView = value;
+    }
+
     private MainViewModel? Vm => DataContext as MainViewModel;
 
     private void OnListKeyDown(object? sender, KeyEventArgs e)

@@ -118,6 +118,10 @@ public partial class App : Application
             window.Height = ph;
             window.ShowActivated = false;
         }
+        if (Option(args, "--look") is { } look && look.Split(',') is [var lx, var ly, var lz, var lyaw, var lpitch, var ldist]
+            && new[] { lx, ly, lz, lyaw, lpitch, ldist }.Select(s => float.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var f) ? f : float.NaN).ToArray() is var l
+            && !l.Any(float.IsNaN))
+            window.StartView = (new System.Numerics.Vector3(l[0], l[1], l[2]), l[3], l[4], l[5]);
         int at = Array.IndexOf(args, "--open");
         string? open = at >= 0 && at + 1 < args.Length ? args[at + 1] : null;
         window.Opened += async (_, _) =>

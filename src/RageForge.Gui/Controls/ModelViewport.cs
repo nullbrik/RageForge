@@ -90,6 +90,11 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private const int GL_DEPTH24_STENCIL8 = 0x88F0;
     private const int GL_DEPTH_STENCIL_ATTACHMENT = 0x821A;
     private const int GL_GEQUAL = 0x0206;
+    private const int GL_DEPTH32F_STENCIL8 = 0x8CAD;
+    private const int GL_LOWER_LEFT = 0x8CA1;
+    private const int GL_NEGATIVE_ONE_TO_ONE = 0x935E;
+    private const int GL_ZERO_TO_ONE = 0x935F;
+    private const float CameraNear = 0.01f;
     private const int GL_KEEP = 0x1E00;
     private const int GL_REPLACE = 0x1E01;
     private const int GL_TEXTURE_MAX_LEVEL = 0x813D;
@@ -147,6 +152,9 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate void PolygonOffsetFn(float factor, float units);
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void ClipControlFn(int origin, int depth);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     private delegate void StencilFuncFn(int func, int reference, uint mask);
@@ -347,6 +355,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private RenderbufferStorageMultisampleFn? _storageMs;
     private BlendFuncFn? _blendFunc;
     private PolygonOffsetFn? _polygonOffset;
+    private ClipControlFn? _clipControl;
     private StencilFuncFn? _stencilFunc;
     private StencilOpFn? _stencilOp;
     private ClearStencilFn? _clearStencil;
@@ -364,7 +373,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private int _waterProgram, _waterVao, _waterVbo, _wVp, _wArea, _wEye, _wLight, _wLightColor, _wZenith, _wHorizon, _wDeep, _wFog;
     private int _wMesh, _wHole0, _wHole1, _meshWaterVao, _meshWaterVbo, _meshWaterCount;
     private int _lightProgram, _lightVao, _lightVbo, _lightCount, _lVp, _lRight, _lUp, _lEye, _lNight, _lPixel;
-    private int _shadowProgram, _sMvp, _sInstanced, _sCutout, _shadowFbo, _shadowTex, _uShadowVp, _uShadowOn, _uShadowTexel, _uShadowMap;
+    private int _shadowProgram, _sMvp, _sInstanced, _sCutout, _shadowFbo, _shadowTex, _uShadowVp, _uShadowOn, _uShadowTexel, _uShadowMap, _uClipZeroToOne;
     private bool _shadowFailed;
     private int _chunkVersion;
     private (int Version, Matrix4x4 View, Vector3 Light, float Aspect)? _shadowState;
@@ -546,10 +555,21 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         ResetView();
     }
 
+    public (Vector3 Target, float Yaw, float Pitch, float Distance)? StartView { get; set; }
+
     public void ResetView()
     {
         _yaw = 0.7f;
         _pan = Vector3.Zero;
+        if (_streaming && StartView is { } start)
+        {
+            _pan = new Vector3(start.Target.X, start.Target.Z, -start.Target.Y) - _center;
+            _yaw = start.Yaw;
+            _pitch = start.Pitch;
+            _distance = start.Distance;
+            RequestNextFrameRendering();
+            return;
+        }
         if ((Scene is not null || _streaming) && _aerial)
         {
             _pitch = 0.75f;
@@ -707,9 +727,11 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         uniform mat4 uShadowVp[6];
         uniform float uShadowOn;
         uniform float uShadowTexel;
+        uniform int uClipZeroToOne;
 
         vec3 cascadeCoord(int i, vec3 world) {
-            return (uShadowVp[i] * vec4(world, 1.0)).xyz * 0.5 + 0.5;
+            vec3 c = (uShadowVp[i] * vec4(world, 1.0)).xyz;
+            return vec3(c.xy * 0.5 + 0.5, uClipZeroToOne == 1 ? c.z : c.z * 0.5 + 0.5);
         }
 
         float cascadeLit(int i, vec3 p) {
@@ -1095,6 +1117,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _uShadowVp = gl.GetUniformLocationString(_program, "uShadowVp");
             _uShadowOn = gl.GetUniformLocationString(_program, "uShadowOn");
             _uShadowTexel = gl.GetUniformLocationString(_program, "uShadowTexel");
+            _uClipZeroToOne = gl.GetUniformLocationString(_program, "uClipZeroToOne");
             _uShadowMap = gl.GetUniformLocationString(_program, "uShadowMap");
             _uTexArray = gl.GetUniformLocationString(_program, "uTexArray");
             _uUseArray = gl.GetUniformLocationString(_program, "uUseArray");
@@ -1186,6 +1209,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _drawArraysInstanced = Proc<DrawArraysInstancedFn>(gl, "glDrawArraysInstanced");
             _attribDivisor = Proc<VertexAttribDivisorFn>(gl, "glVertexAttribDivisor");
             _polygonOffset = Proc<PolygonOffsetFn>(gl, "glPolygonOffset");
+            _clipControl = Extensions(gl).Contains("GL_EXT_clip_control") ? Proc<ClipControlFn>(gl, "glClipControlEXT") : Proc<ClipControlFn>(gl, "glClipControl");
             _stencilFunc = Proc<StencilFuncFn>(gl, "glStencilFunc");
             _stencilOp = Proc<StencilOpFn>(gl, "glStencilOp");
             _clearStencil = Proc<ClearStencilFn>(gl, "glClearStencil");
@@ -1199,7 +1223,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _msFailed = _storageMs is null || !gl.IsBlitFramebufferAvailable;
             if (_benchLog is { } log)
             {
-                try { File.AppendAllText(log, $"GL {gl.GetString(GL_VERSION)} | {gl.GetString(GL_RENDERER)} | native {string.Join(' ', _native.Keys)}{Environment.NewLine}"); }
+                try { File.AppendAllText(log, $"GL {gl.GetString(GL_VERSION)} | {gl.GetString(GL_RENDERER)} | native {string.Join(' ', _native.Keys)} | {string.Join(' ', Extensions(gl).Where(e => e.Contains("clip_control") || e.Contains("depth")))}{Environment.NewLine}"); }
                 catch (IOException) { }
             }
 
@@ -1348,7 +1372,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, _msColor);
         _msDepth = gl.GenRenderbuffer();
         gl.BindRenderbuffer(GL_RENDERBUFFER, _msDepth);
-        _storageMs(GL_RENDERBUFFER, Samples, GL_DEPTH24_STENCIL8, w, h);
+        _storageMs(GL_RENDERBUFFER, Samples, _clipControl is null ? GL_DEPTH24_STENCIL8 : GL_DEPTH32F_STENCIL8, w, h);
         gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, _msDepth);
         gl.BindRenderbuffer(GL_RENDERBUFFER, 0);
 
@@ -1979,13 +2003,15 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         gl.BindFramebuffer(GL_FRAMEBUFFER, ms ? _msFbo : fb);
         gl.Viewport(0, 0, w, h);
         gl.ClearColor(0.11f, 0.11f, 0.125f, 1f);
-        gl.ClearDepth(1f);
+        _clipControl?.Invoke(GL_LOWER_LEFT, GL_ZERO_TO_ONE);
+        bool reversed = _clipControl is not null;
+        gl.ClearDepth(reversed ? 0f : 1f);
         _clearStencil?.Invoke(0);
         gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | (ms ? GL_STENCIL_BUFFER_BIT : 0));
         bool lodOn = UpdateLodVisibility(gl);
         _layered = !lodOn && ms && _stencilFunc is not null && _stencilOp is not null;
         gl.Enable(GL_DEPTH_TEST);
-        gl.DepthFunc(GL_LEQUAL);
+        gl.DepthFunc(reversed ? GL_GEQUAL : GL_LEQUAL);
 
         var target = _center + _pan;
         var eye = target + new Vector3(
@@ -1993,9 +2019,9 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             MathF.Sin(_pitch),
             MathF.Cos(_pitch) * MathF.Cos(_yaw)) * _distance;
         var view = Matrix4x4.CreateLookAt(eye, target, Vector3.UnitY);
-        float near = MathF.Max(_distance * 0.005f, 0.05f);
+        float near = reversed ? CameraNear : MathF.Max(_distance * 0.005f, 0.05f);
         float far = _streaming ? _distance + MathF.Max(7000f, _viewRadius * 1.2f) : _distance + _radius * 4f;
-        var proj = Matrix4x4.CreatePerspectiveFieldOfView(0.8f, w / (float)h, near, far);
+        var proj = reversed ? ReversedPerspective(0.8f, w / (float)h, CameraNear) : Matrix4x4.CreatePerspectiveFieldOfView(0.8f, w / (float)h, near, far);
         var model = new Matrix4x4(
             1, 0, 0, 0,
             0, 0, -1, 0,
@@ -2011,6 +2037,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         {
             gl.BindFramebuffer(GL_FRAMEBUFFER, ms ? _msFbo : fb);
             gl.Viewport(0, 0, w, h);
+            gl.DepthFunc(reversed ? GL_GEQUAL : GL_LEQUAL);
         }
         if (world)
             DrawSky(gl, vp, eye, atmosphere);
@@ -2035,6 +2062,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         gl.Uniform1i(_uLodOn, lodOn ? 1 : 0);
         gl.Uniform1i(_uMask, 2);
         gl.Uniform1i(_uShadowMap, ShadowUnit);
+        gl.Uniform1i(_uClipZeroToOne, reversed ? 1 : 0);
         gl.Uniform1i(_uTexArray, ArrayUnit);
         gl.Uniform1i(_uUseArray, 0);
         for (int k = 0; k < _uLayer.Length; k++)
@@ -2120,6 +2148,9 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             gl.BlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
             gl.BindFramebuffer(GL_FRAMEBUFFER, fb);
         }
+        _clipControl?.Invoke(GL_LOWER_LEFT, GL_NEGATIVE_ONE_TO_ONE);
+        gl.ClearDepth(1f);
+        gl.DepthFunc(GL_LEQUAL);
 
         ReportCamera(eye, target);
         if (moving || morePending || _detailDirty)
@@ -2481,7 +2512,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                 if (_polygonOffset is { } offset)
                 {
                     gl.Enable(GL_POLYGON_OFFSET_FILL);
-                    offset(-1f, -2f);
+                    if (_clipControl is null) offset(-1f, -2f);
+                    else offset(1f, 2f);
                 }
             }
             gl.Uniform1i(_uBlend, blended ? 1 : 0);
@@ -2771,6 +2803,16 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         gl.ActiveTexture(GL_TEXTURE0 + unit);
         gl.BindTexture(GL_TEXTURE_2D, texture);
         bound = texture;
+    }
+
+    private static Matrix4x4 ReversedPerspective(float fov, float aspect, float near)
+    {
+        float y = 1f / MathF.Tan(fov * 0.5f);
+        return new Matrix4x4(
+            y / aspect, 0, 0, 0,
+            0, y, 0, 0,
+            0, 0, 0, -1,
+            0, 0, near, 0);
     }
 
     private static Vector4[] FrustumPlanes(Matrix4x4 m)
