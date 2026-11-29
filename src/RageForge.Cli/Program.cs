@@ -10,6 +10,9 @@ using RageForge.Gta6.Model;
 if (OperatingSystem.IsWindows() && args is [GameExecutable.HostArgument, var cipherExe])
     return GameCipherHost.Run(cipherExe);
 
+if (args is ["roads", var roadsRoot, var roadsOut])
+    return WorldDataCommands.Roads(roadsRoot, roadsOut);
+
 if (args is ["heightmap", var heightRoot, var heightOut])
     return WorldDataCommands.HeightMap(heightRoot, heightOut);
 

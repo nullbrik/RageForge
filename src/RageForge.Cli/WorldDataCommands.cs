@@ -31,4 +31,44 @@ static class WorldDataCommands
         Console.WriteLine($"{map.Width} x {map.Height} samples, {map.CellSize:F2} m each, X {map.Min.X}..{map.Max.X}, Y {map.Min.Y}..{map.Max.Y}, height {map.Min.Z}..{map.Max.Z} m (step {(map.Max.Z - map.Min.Z) / 255f:F2} m), sea value {map.Fill}, north up -> {output}");
         return 0;
     }
+
+    public static int Roads(string root, string output)
+    {
+        var index = GameIndexer.LoadCached(root, GameIndexer.DefaultIndexDir);
+        if (RoadNetwork.Load(index, root) is not { } roads)
+        {
+            Console.Error.WriteLine("No road network found.");
+            return 1;
+        }
+        var classes = new (float Speed, byte R, byte G, byte B)[] { (6f, 120, 120, 120), (12f, 70, 160, 220), (16f, 90, 200, 90), (20f, 240, 200, 60), (float.MaxValue, 230, 80, 60) };
+        var meshes = new List<RageForge.Gta5.Writers.GltfMesh>();
+        var materials = new List<RageForge.Gta5.Writers.GltfMaterial>();
+        var parts = classes.Select(_ => (Positions: new List<System.Numerics.Vector3>(), Indices: new List<uint>())).ToArray();
+        int segments = 0;
+        foreach (var (from, to, link) in roads.Segments())
+        {
+            var along = to.Position - from.Position;
+            if (along.LengthSquared() < 1e-4f) continue;
+            var side = System.Numerics.Vector3.Normalize(System.Numerics.Vector3.Cross(along, System.Numerics.Vector3.UnitZ)) * MathF.Max(1.5f, 1.75f * (link.LanesTo + link.LanesFrom));
+            float speed = MathF.Max(from.SpeedLimit, to.SpeedLimit);
+            int k = Array.FindIndex(classes, c => speed <= c.Speed);
+            var (positions, indices) = parts[k];
+            uint start = (uint)positions.Count;
+            positions.AddRange([from.Position - side, from.Position + side, to.Position + side, to.Position - side]);
+            indices.AddRange([start, start + 1, start + 2, start, start + 2, start + 3]);
+            segments++;
+        }
+        for (int k = 0; k < classes.Length; k++)
+        {
+            if (parts[k].Indices.Count == 0) continue;
+            var c = classes[k];
+            materials.Add(new RageForge.Gta5.Writers.GltfMaterial($"speed_up_to_{(c.Speed == float.MaxValue ? "max" : c.Speed.ToString("0"))}_ms",
+                RageForge.Gta5.Writers.PngWriter.Write([c.R, c.G, c.B, 255], 1, 1), null, RageForge.Gta5.Writers.GltfAlpha.Opaque));
+            var uv = new System.Numerics.Vector2[parts[k].Positions.Count];
+            meshes.Add(new RageForge.Gta5.Writers.GltfMesh(materials[^1].Name, [.. parts[k].Positions], null, uv, [.. parts[k].Indices], materials.Count - 1));
+        }
+        File.WriteAllBytes(output, RageForge.Gta5.Writers.GltfWriter.WriteGlb(meshes, materials));
+        Console.WriteLine($"{roads.Nodes.Count:N0} nodes, {roads.Links.Count:N0} links, {segments:N0} road segments -> {output}");
+        return 0;
+    }
 }
