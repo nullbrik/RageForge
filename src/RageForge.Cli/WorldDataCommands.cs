@@ -164,13 +164,17 @@ static class WorldDataCommands
                 IReadOnlyList<RageForge.Gta6.Model.DecodedMesh> meshes = [];
                 RageForge.Gta6.Model.Skeleton rig;
                 string on;
-                if (member is { Character: { } character })
+                bool female = clip.Bindings.Any(b => b.Animation.Name.Contains("@female@", StringComparison.OrdinalIgnoreCase));
+                var standIn = library?.Where(c => c.Kind == RageForge.Gta6.Peds.PedKind.World && c.Name.Contains(female ? "_fr" : "_mr", StringComparison.OrdinalIgnoreCase)).MaxBy(c => c.Pieces.Sum(p => (long)p.Entry.Size));
+                if ((member?.Character ?? standIn) is { } character)
                 {
                     var ped = RageForge.Gta6.Peds.PedAssembler.Assemble(root, character, Textures(), RageForge.Gta6.Peds.FacePresets.Empty);
                     rig = skeletons.Select(s => RageForge.Gta6.Model.Skeleton.Compose(ped.Skeletons ?? [], s.Skeleton))
                         .MaxBy(r => ped.Meshes.Count(m => RageForge.Gta6.Anim.Poser.Skin(m, r) is not null))!;
                     meshes = ped.Meshes;
-                    on = $"{character.Name} ({(member.Match == RageForge.Gta6.Anim.CastMatch.Model ? "scene model" : "named by handle")})";
+                    on = member?.Character is not null
+                        ? $"{character.Name} ({(member.Match == RageForge.Gta6.Anim.CastMatch.Model ? "scene model" : "named by handle")})"
+                        : $"{character.Name} (stand-in {(female ? "female" : "male")} body, scene model unnamed)";
                 }
                 else
                 {
