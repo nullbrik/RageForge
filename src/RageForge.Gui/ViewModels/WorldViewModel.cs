@@ -535,7 +535,7 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
                 _interiorEntities.Clear();
             }
             _ = LoadWeatherAsync();
-            _streamCatalog = (await _catalog()).Resized(128, 64L << 20, IsNative);
+            _streamCatalog = (await _catalog()).Resized(128, 256L << 20, IsNative);
             _textureSource = _streamCatalog;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -845,7 +845,14 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
             return HdTierOf(lookup.Radius(hash) ?? radius) == chunk.Tier;
         };
         bool full = _rebuildFull.TryRemove(chunk, out _);
-        var scene = Scene.Build(entities, lookup.Models, _streamRoot, _streamCatalog, null, ct, keep, SizeOf(LevelOf(chunk.Tier)), full ? null : Resident, IsLodTier(chunk.Tier));
+        var phases = BenchLog is null ? null : new System.Text.StringBuilder();
+        var scene = Scene.Build(entities, lookup.Models, _streamRoot, _streamCatalog, null, ct, keep, SizeOf(LevelOf(chunk.Tier)), full ? null : Resident, IsLodTier(chunk.Tier),
+            phases is null ? null : (name, ms) => { lock (phases) phases.Append($" {name} {ms:F0}"); });
+        if (BenchLog is { } trace && phases is { Length: > 0 })
+        {
+            try { File.AppendAllText(trace, $"{DateTime.Now:HH:mm:ss} phases {chunk.Tier} {chunk.Cell.X},{chunk.Cell.Y}:{phases}{Environment.NewLine}"); }
+            catch (IOException) { }
+        }
         foreach (var model in scene.Models)
             if (!model.Resident) _modelInfo[model.Archetype] = model with { Meshes = [] };
         if (scene.Instances.Count == 0) return (null, 0);
