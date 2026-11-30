@@ -122,14 +122,16 @@ static class WorldDataCommands
         string folder = Path.Combine(output, RageForge.Gta5.Writers.GltfWriter.SafeName(name));
         var objects = RageForge.Gta6.Anim.SceneCast.ObjectsOf(RageForge.Gta6.Anim.SceneCast.LoadFiles(root, index), RageForge.Gta6.Anim.SceneCast.SceneOf(name));
         var library = RageForge.Gta6.Peds.PedLibrary.Build(index);
-        int written = WriteClips(root, index, clips, folder, objects, library);
+        var wardrobes = RageForge.Gta6.Peds.ModelWardrobes.Load(root, index, GameIndexer.DefaultIndexDir);
+        int written = WriteClips(root, index, clips, folder, objects, library, wardrobes);
         Console.WriteLine($"{name}: {written} of {clips.Clips.Count} clips written, {unresolved} windows without animation, {objects.Count(o => o.Kind == RageForge.Gta6.Anim.SceneObjectKind.Ped)} peds and {objects.Count(o => o.Kind == RageForge.Gta6.Anim.SceneObjectKind.Prop)} props in the scene files");
         RageForge.Gta6.Rpf9.TocCipher.Shutdown();
         return 0;
     }
 
     private static int WriteClips(string root, IReadOnlyList<IndexEntry> index, RageForge.Gta6.Anim.ClipDictionary clips, string output,
-        IReadOnlyList<RageForge.Gta6.Anim.SceneObject>? objects = null, IReadOnlyList<RageForge.Gta6.Peds.PedCharacter>? library = null)
+        IReadOnlyList<RageForge.Gta6.Anim.SceneObject>? objects = null, IReadOnlyList<RageForge.Gta6.Peds.PedCharacter>? library = null,
+        RageForge.Gta6.Peds.ModelWardrobes? wardrobes = null)
     {
         RageForge.Gta6.Model.TextureCatalog? textures = null;
         RageForge.Gta6.Model.TextureCatalog Textures() => textures ??= RageForge.Gta6.Model.TextureCatalog.Build(root, 1024);
@@ -160,7 +162,7 @@ static class WorldDataCommands
             if (actor)
             {
                 var face = clips.Clips.FirstOrDefault(c => c.Name.Equals(handle + "_face", StringComparison.OrdinalIgnoreCase));
-                RageForge.Gta6.Anim.CastMember? member = objects is not null && library is not null ? RageForge.Gta6.Anim.SceneCast.Resolve(handle, objects, library) : null;
+                RageForge.Gta6.Anim.CastMember? member = objects is not null && library is not null ? RageForge.Gta6.Anim.SceneCast.Resolve(handle, objects, library, wardrobes) : null;
                 IReadOnlyList<RageForge.Gta6.Model.DecodedMesh> meshes = [];
                 RageForge.Gta6.Model.Skeleton rig;
                 string on;
@@ -173,7 +175,7 @@ static class WorldDataCommands
                         .MaxBy(r => ped.Meshes.Count(m => RageForge.Gta6.Anim.Poser.Skin(m, r) is not null))!;
                     meshes = ped.Meshes;
                     on = member?.Character is not null
-                        ? $"{character.Name} ({(member.Match == RageForge.Gta6.Anim.CastMatch.Model ? "scene model" : "named by handle")})"
+                        ? $"{character.Name} ({member.Match switch { RageForge.Gta6.Anim.CastMatch.Wardrobe => $"scene model wardrobe, {character.Pieces.Count} parts", RageForge.Gta6.Anim.CastMatch.Model => "scene model", _ => "named by handle" }})"
                         : $"{character.Name} (stand-in {(female ? "female" : "male")} body, scene model unnamed)";
                 }
                 else
