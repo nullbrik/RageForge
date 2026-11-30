@@ -130,8 +130,8 @@ public partial class MainWindow : Window
     {
         set
         {
-            WorldViewport.AutoExposure = value is "auto" or "auto-linear";
-            WorldViewport.LinearAlbedo = value == "auto-linear";
+            WorldViewport.AutoExposure = value is not "off";
+            WorldViewport.LinearAlbedo = value is not "auto-gamma";
         }
     }
 
