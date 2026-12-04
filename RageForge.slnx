@@ -1,6 +1,7 @@
 <Solution>
   <Project Path="RageForge.Cli/RageForge.Cli.csproj" />
   <Project Path="RageForge.Core/RageForge.Core.csproj" />
+  <Project Path="RageForge.Rage/RageForge.Rage.csproj" />
   <Project Path="RageForge.Gta5/RageForge.Gta5.csproj" />
   <Project Path="RageForge.Gta6/RageForge.Gta6.csproj" />
   <Project Path="RageForge.Gta6.Export/RageForge.Gta6.Export.csproj" />
