@@ -5,6 +5,7 @@ using System.Collections.Concurrent;
 using RageForge.Gta6.Carve;
 using RageForge.Core.Hashing;
 using RageForge.Gta6.Index;
+using RageForge.Gta6.World;
 
 namespace RageForge.Gta6.Peds;
 
@@ -29,13 +30,24 @@ public sealed class FacePresets
     private const ulong RecordRef = 8;
     private const ulong TagRef = 13;
     private const int RecordLookBack = 0x40;
+    public const uint BaseState = 0x44e21c90;
+    public const uint AssetStruct = 0x147fdab5;
+    public const uint KeyedTextures = 0xb70a22c1;
+    public const uint AssetName = 0x7deba6f8;
+    public const uint WrinkleMasks = 0xe12585d1;
+    public const uint RegionMask = 0x85858f5e;
+    public const uint ExtraMap = 0x2633887d;
+    public static readonly uint[] ExtraKeys = [WrinkleMasks, RegionMask, ExtraMap];
+    private const int TemplateHops = 4;
 
     private readonly Dictionary<uint, FaceTextures> _byDrawable;
     private readonly Dictionary<(string Body, string Ethnicity), string> _donors;
+    private readonly Dictionary<ulong, (uint Key, ulong Texture)[]> _extras;
 
-    private FacePresets(Dictionary<uint, FaceTextures> byDrawable, IEnumerable<string> names)
+    private FacePresets(Dictionary<uint, FaceTextures> byDrawable, IEnumerable<string> names, Dictionary<ulong, (uint, ulong)[]>? extras = null)
     {
         _byDrawable = byDrawable;
+        _extras = extras ?? [];
         var linked = names.Where(n => byDrawable.ContainsKey(Joaat.Hash(n)) && HeadKey(n) is not null)
             .OrderBy(n => n.StartsWith("head_", StringComparison.Ordinal) ? 0 : 1).ThenBy(n => n, StringComparer.Ordinal).ToList();
         _donors = [];
@@ -67,11 +79,62 @@ public sealed class FacePresets
 
     public int Count => _byDrawable.Count;
 
+    public int WithExtras => _extras.Count;
+
+    public IReadOnlyList<(uint Key, ulong Texture)> Extras(ulong albedo) => _extras.TryGetValue(albedo, out var x) ? x : [];
+
+    public ulong Extra(ulong albedo, uint key) => Extras(albedo).FirstOrDefault(x => x.Key == key).Texture;
+
+    public sealed record KitTextures(uint Kit, uint Template, ulong Albedo, (uint Key, ulong Texture)[] Own);
+
+    public static List<KitTextures> ReadKits(MetaReader meta)
+    {
+        var result = new List<KitTextures>();
+        if (meta.Struct(ModelWardrobes.ItemStruct) is null) return result;
+        var r = meta.Resource;
+        int asset = meta.Struct(ModelWardrobes.StateStruct) is { } sd && MetaReader.Member(sd, ModelWardrobes.StateAsset) is { } a ? a.Offset : 8;
+        foreach (int o in meta.Objects(ModelWardrobes.ItemStruct))
+            foreach (var (state, _) in meta.Array(ModelWardrobes.ItemStruct, o, ModelWardrobes.States))
+            {
+                if (r.U32(state) != BaseState) continue;
+                var own = new List<(uint, ulong)>();
+                foreach (var (entry, _) in meta.Map(AssetStruct, state + asset, KeyedTextures))
+                    if (meta.TypedTarget(r.U64(entry + 8)) is var (item, at) && meta.Struct(item) is { } def && MetaReader.Member(def, AssetName) is { } name && r.U64(at + name.Offset) is var tex and not 0)
+                        own.Add((r.U32(entry), tex));
+                result.Add(new KitTextures(r.U32(o), r.U32(o + 4), r.U64(state + asset + ModelWardrobes.AssetAlbedo), [.. own]));
+            }
+        return result;
+    }
+
+    public static (uint Key, ulong Texture)[] Inherit(IReadOnlyList<(uint Key, ulong Texture)> own, uint template, IReadOnlyDictionary<uint, (uint Template, (uint Key, ulong Texture)[] Own)> kits)
+    {
+        var result = own.ToList();
+        for (int hop = 0; hop < TemplateHops && kits.TryGetValue(template, out var parent); hop++)
+        {
+            foreach (var x in parent.Own)
+                if (!result.Exists(o => o.Key == x.Key)) result.Add(x);
+            template = parent.Template;
+        }
+        return [.. result.OrderBy(x => x.Key).ThenBy(x => x.Texture)];
+    }
+
+    public static Dictionary<ulong, (uint, ulong)[]> Resolve(IEnumerable<KitTextures> all)
+    {
+        var list = all.ToList();
+        var kits = new Dictionary<uint, (uint, (uint, ulong)[])>();
+        foreach (var k in list.Where(k => k.Own.Length > 0)) kits.TryAdd(k.Kit, (k.Template, k.Own));
+        var extras = new Dictionary<ulong, (uint, ulong)[]>();
+        foreach (var k in list.Where(k => k.Albedo != 0))
+            if (Inherit(k.Own, k.Template, kits) is { Length: > 0 } x) extras.TryAdd(k.Albedo, x);
+        return extras;
+    }
+
     public bool TryGet(uint drawableHash, out FaceTextures textures) => _byDrawable.TryGetValue(drawableHash, out textures);
 
     public static FacePresets Load(string gameRoot, IReadOnlyList<IndexEntry> index, CancellationToken ct = default)
     {
         var found = new ConcurrentDictionary<uint, FaceTextures>();
+        var kits = new ConcurrentBag<(ulong Offset, List<KitTextures> Kits)>();
         var groups = index.Where(e => e.Tag is null && e.Sub == ResourceSub && e.Kind == ResourceKind.Resource).GroupBy(e => e.Archive);
         foreach (var g in groups)
         {
@@ -81,8 +144,11 @@ public sealed class FacePresets
             {
                 try
                 {
-                    foreach (var (drawable, tex) in Parse(e.Load(fs, withGfx: false).Sys))
+                    var resource = e.Load(fs, withGfx: false);
+                    foreach (var (drawable, tex) in Parse(resource.Sys))
                         found.TryAdd(drawable, tex);
+                    if (resource.Sys.AsSpan().IndexOf(BitConverter.GetBytes(KeyedTextures)) >= 0 && ReadKits(new MetaReader(resource)) is { Count: > 0 } k)
+                        kits.Add((e.Offset, k));
                 }
                 catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException)
                 {
@@ -90,7 +156,8 @@ public sealed class FacePresets
                 return fs;
             }, fs => fs.Dispose());
         }
-        return new FacePresets(new Dictionary<uint, FaceTextures>(found), index.Where(e => e.Tag == "dr").Select(e => e.Name).Distinct());
+        return new FacePresets(new Dictionary<uint, FaceTextures>(found), index.Where(e => e.Tag == "dr").Select(e => e.Name).Distinct(),
+            Resolve(kits.OrderBy(k => k.Offset).SelectMany(k => k.Kits)));
     }
 
     public static List<(uint Drawable, FaceTextures Textures)> Parse(byte[] sys)
