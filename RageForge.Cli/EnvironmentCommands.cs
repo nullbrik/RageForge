@@ -20,6 +20,7 @@ static partial class EnvironmentCommands
             "timecycle-regions" => TimecycleRegionData,
             "ptfx" => (root, index, output) => ParticleData(root, index, output, args.Length > 3 ? args[3] : null),
             "inland-water" => InlandWaterData,
+            "interior-probes" => InteriorProbeData,
             "water-grids" => (root, index, output) => WaterGridData(root, index, output, args.Contains("--tiles")),
             _ => null,
         };
@@ -50,6 +51,7 @@ static partial class EnvironmentCommands
         Console.WriteLine("  rageforge ocean <game> <out>                  ocean presets, calming curves, wave spectra, shore wave patches and constants, water globals");
         Console.WriteLine("  rageforge water-grids <game> <out> [--tiles]  water fog, height and shore grids placed on the map, mean sea level and ocean control maps");
         Console.WriteLine("  rageforge inland-water <game> <out>           river, canal, creek and lake tiles placed on the map, with their height scale (sloped tiles)");
+        Console.WriteLine("  rageforge interior-probes <game> <out>        interior reflection probes placed in the world through every placed interior");
         Console.WriteLine("  rageforge game-shapes <game> <out>            game shape volumes: fog volumes with profiles, timecycle modifier volumes, named locations, all nodes");
         Console.WriteLine("  rageforge world-env <game> <out>              fog volumes and profiles, custom clouds, trains, procedural tags, region tints, scenic views, parking splines, sprinklers, visual settings");
         Console.WriteLine("  rageforge timecycle-regions <game> <out>      timecycle modifier volumes of the map files, modifier file names");
