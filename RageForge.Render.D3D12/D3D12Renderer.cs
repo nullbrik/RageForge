@@ -21,6 +21,7 @@ public sealed partial class D3D12Renderer : IRenderer
     private readonly GraphicsDevice _device;
     private readonly Pipelines _pipelines;
     private readonly UploadRing _ring;
+    private readonly GpuProfiler _profiler;
     private readonly Uploader _uploader;
     private readonly ID3D12CommandAllocator[] _allocators = new ID3D12CommandAllocator[GraphicsDevice.FrameCount];
     private readonly ID3D12CommandAllocator[] _computeAllocators = new ID3D12CommandAllocator[GraphicsDevice.FrameCount];
@@ -61,6 +62,7 @@ public sealed partial class D3D12Renderer : IRenderer
         _pipelines = new Pipelines(_device);
         _ring = new UploadRing(_device, 64UL << 20);
         _uploader = new Uploader(_device, _ring, _pipelines.Mips);
+        _profiler = new GpuProfiler(_device);
         for (int i = 0; i < GraphicsDevice.FrameCount; i++)
         {
             _allocators[i] = _device.Device.CreateCommandAllocator(CommandListType.Direct);
@@ -156,14 +158,19 @@ public sealed partial class D3D12Renderer : IRenderer
         var clock = Stopwatch.StartNew();
         int slot = (int)_swapChain.CurrentBackBufferIndex;
         _device.WaitGraphics(_frameFence[slot]);
+        _profiler.Collect(slot);
         _ring.Reclaim(_device.CompletedGraphics);
         _device.CollectRetired();
         BeginList(slot);
+        _profiler.Begin(slot);
+        _profiler.Push(_list, "Frame");
+        _profiler.Push(_list, "Uploads");
 
         ApplyScene();
         ApplyPose();
         ApplyHair(frame.Hair);
         bool lutsChanged = ApplySkyTables(frame.Sky.Physical);
+        _profiler.Pop(_list);
         if (lutsChanged) Flush(slot);
 
         bool reset = _accumFrame is null || _accumVersion != _sceneVersion || frame.Moving || !frame.View.Accumulate
@@ -188,12 +195,26 @@ public sealed partial class D3D12Renderer : IRenderer
         int draws = 0;
         long triangles = 0;
 
-        if (shadowed) ShadowPass(list, frame);
+        if (shadowed)
+        {
+            _profiler.Push(list, "Shadows");
+            ShadowPass(list, frame);
+            _profiler.Pop(list);
+        }
+        _profiler.Push(list, "Occlusion depth");
         bool occlusion = frame.View.ScreenOcclusion && OcclusionPass(list, frame, targets);
+        _profiler.Pop(list);
+        _profiler.Push(list, "Main");
         MainPass(list, frame, targets, skyLight, ref draws, ref triangles);
+        _profiler.Pop(list);
         if (!occlusion && targets.Occlusion.State != ResourceStates.DepthWrite) targets.Occlusion.Transition(list, ResourceStates.DepthWrite);
+        _profiler.Push(list, "Resolve");
         var source = ResolveAndAccumulate(list, frame, targets);
+        _profiler.Pop(list);
+        _profiler.Push(list, "Present");
         Present(list, slot, source);
+        _profiler.Pop(list);
+        _profiler.Resolve(list);
 
         list.Close();
         _device.GraphicsQueue.ExecuteCommandList(list);
@@ -205,7 +226,7 @@ public sealed partial class D3D12Renderer : IRenderer
 
         long textureBytes = 0;
         foreach (var t in _textures.Values) textureBytes += t.Bytes;
-        Stats = new RenderStats(clock.Elapsed.TotalMilliseconds, 0, draws, triangles, textureBytes, _accumCount, _device.AdapterName);
+        Stats = new RenderStats(clock.Elapsed.TotalMilliseconds, _profiler.FrameMilliseconds, draws, triangles, textureBytes, _accumCount, _device.AdapterName);
         return frame.View.Accumulate && _accumCount < AccumulateCap;
     }
 
@@ -399,9 +420,11 @@ public sealed partial class D3D12Renderer : IRenderer
         list.SetDescriptorHeaps(_device.Resources.Heap);
         list.SetComputeRootSignature(_device.RootSignature);
         list.SetComputeRootConstantBufferView(0, frameCb);
+        Marker.Begin(list, "Sky view");
         uint[] pass = [(uint)_skyView.Uav, SkyViewWidth, SkyViewHeight, 0];
         list.SetComputeRoot32BitConstants(1, pass.AsSpan());
         list.Dispatch((SkyViewWidth + 7) / 8, (SkyViewHeight + 7) / 8, 1);
+        Marker.End(list);
         list.Close();
         _device.ComputeQueue.Wait(_device.GraphicsFence, _device.LastSubmittedGraphics);
         _device.ComputeQueue.ExecuteCommandList(list);
@@ -435,11 +458,14 @@ public sealed partial class D3D12Renderer : IRenderer
         _gridCount = (uint)data.Length;
     }
 
+    public IReadOnlyList<PassTime> PassTimes => _profiler.Passes;
+
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
         _device.WaitIdle();
+        _profiler.Dispose();
         foreach (var mesh in _meshes) mesh.Dispose();
         _meshes.Clear();
         foreach (var t in _textures.Values) t.Dispose();

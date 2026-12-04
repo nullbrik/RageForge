@@ -342,7 +342,7 @@ public sealed partial class D3D12Viewport : NativeControlHost
         {
             _statsAt = now;
             var s = renderer.Stats;
-            StatsUpdated?.Invoke($"D3D12  {s.CpuMs:F1} ms CPU    {s.Draws:N0} draws    {s.Triangles / 1_000_000.0:F2} M triangles    {s.TextureBytes >> 20} MB textures    {s.AccumulatedFrames} frames");
+            StatsUpdated?.Invoke($"D3D12  {s.CpuMs:F1} ms CPU    {s.GpuMs:F2} ms GPU    {s.Draws:N0} draws    {s.Triangles / 1_000_000.0:F2} M triangles    {s.TextureBytes >> 20} MB textures    {s.AccumulatedFrames} frames");
         }
         if (more || moving) RequestFrame();
     }
