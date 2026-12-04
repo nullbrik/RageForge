@@ -15,6 +15,7 @@ public sealed class AwcFile
     public required ushort Flags { get; init; }
     public required List<List<AwcChunk>> Streams { get; init; }
     public required int Extent { get; init; }
+    public IReadOnlyList<uint> Ids { get; init; } = [];
 
     public bool Multichannel => (Flags & 0x04) != 0;
 
@@ -46,6 +47,9 @@ public sealed class AwcFile
             int extent = doff;
             bool ok = true;
             var streams = new List<List<AwcChunk>>(sc);
+            var ids = new uint[sc];
+            for (int i = 0; i < sc; i++)
+                ids[i] = BinaryPrimitives.ReadUInt32LittleEndian(b[(x + i * 4)..]) & 0x1FFF_FFFF;
             foreach (int n in counts)
             {
                 var chunks = new List<AwcChunk>(n);
@@ -61,7 +65,7 @@ public sealed class AwcFile
                 streams.Add(chunks);
             }
             if (ok)
-                return new AwcFile { Flags = flags, Streams = streams, Extent = extent };
+                return new AwcFile { Flags = flags, Streams = streams, Extent = extent, Ids = ids };
         }
         return null;
     }

@@ -95,6 +95,21 @@ public sealed class NameDictionary
 
     public string Label(uint hash, NameContext ctx = NameContext.Any) => Lookup(hash, ctx) ?? $"0x{hash:x8}";
 
+    private Dictionary<uint, string>? _audio;
+
+    public string? LookupAudioId(uint id)
+    {
+        var map = _audio;
+        if (map is null)
+        {
+            map = [];
+            foreach (var (h, list) in _lower)
+                if (Best(list, NameContext.Audio) is { } n) map.TryAdd(h & 0x1FFF_FFFF, n);
+            _audio = map;
+        }
+        return map.TryGetValue(id & 0x1FFF_FFFF, out var name) ? name : null;
+    }
+
     private static string? Best(List<(string Name, string Source)> v, NameContext ctx)
     {
         foreach (var src in Order(ctx))

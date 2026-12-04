@@ -46,6 +46,9 @@ if (ShaderDbCommands.Run(args) is { } shaderDbResult)
 if (AnimCommands.Run(args) is { } animResult)
     return animResult;
 
+if (AudioCommands.Run(args) is { } audioResult)
+    return audioResult;
+
 if (Gta5Commands.Run(args) is { } gta5Result)
     return gta5Result;
 
@@ -205,6 +208,8 @@ Console.WriteLine();
 ShaderDbCommands.PrintUsage();
 Console.WriteLine();
 AnimCommands.PrintUsage();
+Console.WriteLine();
+AudioCommands.PrintUsage();
 Console.WriteLine();
 Gta5Commands.PrintUsage();
 return args.Length == 0 ? 0 : 1;

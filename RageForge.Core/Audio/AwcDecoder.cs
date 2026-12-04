@@ -21,8 +21,17 @@ public static class AwcDecoder
         if (AwcFile.Parse(data, data.Length) is not { } awc)
             return result;
 
-        foreach (var chunks in awc.Streams)
+        var described = AwcStreams.Describe(data);
+        for (int si = 0; si < awc.Streams.Count; si++)
         {
+            var chunks = awc.Streams[si];
+            if (si < described.Count && described[si].Codec is AwcCodec.Pcm16 or AwcCodec.Float32 && !described[si].Music)
+            {
+                if (AwcStreams.DecodePcm(data, described[si]) is { } pcm) result.Add(pcm);
+                continue;
+            }
+            if (si < described.Count && described[si].Codec == AwcCodec.Xma2 && !described[si].Music)
+                continue;
             AwcChunk? body = null, format = null;
             foreach (var c in chunks)
             {
@@ -39,6 +48,8 @@ public static class AwcDecoder
         }
         return result;
     }
+
+    public static List<ReadOnlyMemory<byte>> PacketsOf(ReadOnlyMemory<byte> frames) => Packets(frames);
 
     private static List<ReadOnlyMemory<byte>> Packets(ReadOnlyMemory<byte> frames)
     {
