@@ -8,6 +8,7 @@ using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using RageForge.Gta5;
+using RageForge.Rdr2;
 
 namespace RageForge.Gui.Views;
 
@@ -28,6 +29,7 @@ public partial class LauncherWindow : Window
     private void Refresh()
     {
         ToolTip.SetTip(Gta5Card, Describe(GameKind.Gta5));
+        ToolTip.SetTip(Rdr2Card, Describe(GameKind.Rdr2));
         ToolTip.SetTip(Gta6Card, Describe(GameKind.Gta6));
     }
 
@@ -35,6 +37,8 @@ public partial class LauncherWindow : Window
 
     private void OnGta5(object? sender, RoutedEventArgs e) => _ = ChooseAsync(GameKind.Gta5, false);
     private void OnGta6(object? sender, RoutedEventArgs e) => _ = ChooseAsync(GameKind.Gta6, false);
+    private void OnRdr2(object? sender, RoutedEventArgs e) => _ = ChooseAsync(GameKind.Rdr2, false);
+    private void OnRdr2Folder(object? sender, RoutedEventArgs e) { e.Handled = true; _ = ChooseAsync(GameKind.Rdr2, true); }
     private void OnGta5Folder(object? sender, RoutedEventArgs e) { e.Handled = true; _ = ChooseAsync(GameKind.Gta5, true); }
     private void OnGta6Folder(object? sender, RoutedEventArgs e) { e.Handled = true; _ = ChooseAsync(GameKind.Gta6, true); }
 
@@ -64,6 +68,8 @@ public partial class LauncherWindow : Window
             }
 
             if (game == GameKind.Gta5 && !await EnsureGta5KeysAsync(folder))
+                return;
+            if (game == GameKind.Rdr2 && !await EnsureRdr2KeysAsync(folder))
                 return;
 
             GameChosen?.Invoke(game, folder);
@@ -118,6 +124,38 @@ public partial class LauncherWindow : Window
             return false;
         }
         Gta5Game.SaveMagicPath(magic);
+        ShowStatus("");
+        return true;
+    }
+
+    private async Task<bool> EnsureRdr2KeysAsync(string folder)
+    {
+        var magic = Rdr2Game.MagicPath;
+        if (magic is null || !File.Exists(magic))
+        {
+            ShowStatus("RDR2 archives are encrypted: select your magic.dat to load the keys.");
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Select the RDR2 magic.dat",
+                AllowMultiple = false,
+                FileTypeFilter = [new FilePickerFileType("Key tables") { Patterns = ["*.dat"] }],
+            });
+            magic = files.FirstOrDefault()?.TryGetLocalPath();
+            if (magic is null)
+                return false;
+        }
+
+        ShowStatus("Loading RDR2 keys...");
+        try
+        {
+            await Task.Run(() => Rdr2Game.LoadKeys(folder, magic));
+        }
+        catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or IOException or FileNotFoundException)
+        {
+            ShowStatus($"Cannot load the RDR2 keys: {ex.Message}");
+            return false;
+        }
+        Rdr2Game.SaveMagicPath(magic);
         ShowStatus("");
         return true;
     }
