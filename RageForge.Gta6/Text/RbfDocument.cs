@@ -14,6 +14,38 @@ public sealed class RbfException(string reason, int offset, string detail = "") 
     public int Offset { get; } = offset;
 }
 
+public sealed class RbfElement(string name)
+{
+    public string Name { get; } = name;
+    public List<(string Name, object Value)> Attributes { get; } = [];
+    public List<RbfElement> Children { get; } = [];
+    public object? Value { get; set; }
+    public byte[]? Text { get; set; }
+
+    public object? Attribute(string name)
+    {
+        foreach (var (n, v) in Attributes)
+            if (n == name) return v;
+        return null;
+    }
+
+    public RbfElement? Child(string name) => Children.FirstOrDefault(c => c.Name == name);
+
+    public IEnumerable<RbfElement> ChildrenNamed(string name) => Children.Where(c => c.Name == name);
+
+    public string? TextString => Text is null ? null : Encoding.UTF8.GetString(Text).TrimEnd('\0');
+
+    public object? Field(string name) => Attribute(name) ?? Child(name)?.Value;
+
+    public double? Number(string name) => Field(name) switch
+    {
+        double d => d,
+        long l => l,
+        bool b => b ? 1 : 0,
+        _ => null,
+    };
+}
+
 public static class RbfDocument
 {
     private const ushort Close = 0xffff;
@@ -21,6 +53,71 @@ public static class RbfDocument
     private const ushort VersionToken = 0xfffb;
 
     public static bool Is(ReadOnlySpan<byte> data) => data.StartsWith("RBF0"u8);
+
+    public static RbfElement Parse(ReadOnlySpan<byte> data)
+    {
+        if (!Is(data)) throw new RbfException("not RBF0", 0);
+        var r = new Reader(data);
+        var stack = new List<RbfElement>();
+        RbfElement? root = null;
+        while (r.Pos < data.Length)
+        {
+            ushort t = r.U16();
+            if (t == Close)
+            {
+                if (stack.Count == 0) throw new RbfException("close without open element", r.Pos - 2);
+                stack.RemoveAt(stack.Count - 1);
+            }
+            else if (t == TextToken)
+            {
+                int n = (int)r.U32();
+                var bytes = r.Take(n);
+                if (stack.Count == 0) throw new RbfException("text outside the root", r.Pos - n - 6);
+                stack[^1].Text = bytes.ToArray();
+            }
+            else if (t == VersionToken)
+            {
+                if (r.Pos != 6) throw new RbfException("version token not at the start", r.Pos - 2);
+                r.Wide = r.U16() >= 1;
+            }
+            else if (t >= 0xfff0)
+            {
+                throw new RbfException("unknown token", r.Pos - 2, t.ToString("x4"));
+            }
+            else
+            {
+                int type = t >> 12;
+                var e = new RbfElement(r.Name(t & 0xfff));
+                if (stack.Count == 0)
+                {
+                    if (root is not null) throw new RbfException("second root element", r.Pos - 2);
+                    root = e;
+                }
+                else
+                {
+                    stack[^1].Children.Add(e);
+                }
+                if (type == 0)
+                {
+                    r.U32();
+                    int count = r.U16();
+                    for (int i = 0; i < count; i++)
+                    {
+                        ushort a = r.U16();
+                        string attribute = r.Name(a & 0xfff);
+                        e.Attributes.Add((attribute, r.Typed(a >> 12)));
+                    }
+                    stack.Add(e);
+                }
+                else
+                {
+                    e.Value = r.Typed(type);
+                }
+            }
+        }
+        if (stack.Count > 0) throw new RbfException("unclosed elements at end of file", r.Pos, $"{stack.Count} open");
+        return root ?? throw new RbfException("no root element", r.Pos);
+    }
 
     public static string ToXml(ReadOnlySpan<byte> data) => Convert(data).Xml;
 
@@ -256,6 +353,17 @@ public static class RbfDocument
             3 => "false",
             4 => Wide ? Number(BinaryPrimitives.ReadDoubleLittleEndian(Take(8))) : Number(BitConverter.UInt32BitsToSingle(U32())),
             5 => VectorText(),
+            6 => Str16(),
+            _ => throw new RbfException("unknown value type", Pos - 2, $"type {type}"),
+        };
+
+        public object Typed(int type) => type switch
+        {
+            1 => Wide ? BinaryPrimitives.ReadInt64LittleEndian(Take(8)) : (long)(int)U32(),
+            2 => true,
+            3 => false,
+            4 => Wide ? BinaryPrimitives.ReadDoubleLittleEndian(Take(8)) : (double)BitConverter.UInt32BitsToSingle(U32()),
+            5 => new System.Numerics.Vector3(BitConverter.UInt32BitsToSingle(U32()), BitConverter.UInt32BitsToSingle(U32()), BitConverter.UInt32BitsToSingle(U32())),
             6 => Str16(),
             _ => throw new RbfException("unknown value type", Pos - 2, $"type {type}"),
         };
