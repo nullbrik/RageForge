@@ -222,6 +222,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         public GpuTexture? Specular { get; init; }
         public float SpecularIntensity { get; init; }
         public bool Decal { get; init; }
+        public bool FixedNormal { get; init; }
         public GpuTexture? Mask { get; init; }
         public GpuTexture[] Layers { get; init; } = [];
         public int IndexType { get; init; } = GL_UNSIGNED_INT;
@@ -450,7 +451,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private DrawArraysInstancedFn? _drawArraysInstanced;
     private VertexAttribDivisorFn? _attribDivisor;
     private int _program, _gridProgram, _gridVao, _gridVbo, _gridCount;
-    private int _uMvp, _uModel, _uInstanced, _uTex, _uNormalTex, _uHasTex, _uHasNormal, _uCutout, _uBlend, _uLight, _uEye, _gMvp, _uEmissive, _uBumpiness, _uCoverage, _uAlphaRef, _sAlphaRef, _uBillboard, _uEyeModel, _uSpecTex, _uHasSpec, _uSpecIntensity;
+    private int _uMvp, _uModel, _uInstanced, _uTex, _uNormalTex, _uHasTex, _uHasNormal, _uCutout, _uBlend, _uLight, _uEye, _gMvp, _uEmissive, _uFixedNormal, _uBumpiness, _uCoverage, _uAlphaRef, _sAlphaRef, _uBillboard, _uEyeModel, _uSpecTex, _uHasSpec, _uSpecIntensity;
     private float _emissiveAlways, _emissiveNight;
     private int _uVertexAo;
     private int _uLightColor, _uFill, _uSkyAmbient, _uGroundAmbient, _uFog, _uDirAmbient, _uArtificialUp, _uArtificialDown;
@@ -661,7 +662,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     {
         _yaw = 0.7f;
         _pan = Vector3.Zero;
-        if (_streaming && StartView is { } start)
+        if (StartView is { } start && (_streaming || Meshes is not null && Scene is null))
         {
             _pan = new Vector3(start.Target.X, start.Target.Z, -start.Target.Y) - _center;
             _yaw = start.Yaw;
@@ -874,6 +875,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         uniform highp int uBillboard;
         uniform float uAlphaRef;
         uniform float uEmissive;
+        uniform int uFixedNormal;
         uniform float uVertexAo;
         uniform int uBlend;
         uniform vec4 uLight;
@@ -939,7 +941,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
 
             vec3 v = normalize(uEye.xyz - vWorld);
             vec3 n = normalize(vNormal);
-            if (dot(n, v) < 0.0) n = -n;
+            if (uFixedNormal == 0 && dot(n, v) < 0.0) n = -n;
             if (uHasNormal == 1) n = perturb(n, vWorld - uEye.xyz, vUv);
 
             vec3 key = normalize(uLight.xyz);
@@ -1425,6 +1427,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _uHasNormal = gl.GetUniformLocationString(_program, "uHasNormal");
             _uCutout = gl.GetUniformLocationString(_program, "uCutout");
             _uEmissive = gl.GetUniformLocationString(_program, "uEmissive");
+            _uFixedNormal = gl.GetUniformLocationString(_program, "uFixedNormal");
             _uBumpiness = gl.GetUniformLocationString(_program, "uBumpiness");
             _uCoverage = gl.GetUniformLocationString(_program, "uCoverage");
             _uBillboard = gl.GetUniformLocationString(_program, "uBillboard");
@@ -2367,10 +2370,19 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             var nrm = uv is not null ? m.NormalMap : null;
             bool blend = tex is not null && !m.TextureCutout && m.Pass is MaterialPass.Alpha or MaterialPass.Decal;
             var mesh = UploadGeometry(gl, chunk, verts, [.. m.Indices], tex, nrm, m.TextureCutout, blend, terrain?.Mask, terrain?.Layers, m.Emissive, null, m.Bumpiness, m.Coverage, decal: m.Pass == MaterialPass.Decal);
+            if (m.FixedNormals) mesh = mesh with { FixedNormal = true };
             if (terrain is null) chunk.Posable.Add((m, uv, mesh.Vbo));
             chunk.Batches.Add(new GpuBatch(mesh, Vector3.Zero, float.PositiveInfinity, false, m.Indices.Count / 3));
         }
         return chunk;
+    }
+
+    private static readonly Vector3 Background = new(0.11f, 0.11f, 0.125f);
+
+    private static float Untonemapped(float display)
+    {
+        float y = MathF.Pow(display, 2.2f);
+        return y / (1.6f - y);
     }
 
     private static Vector3 ToYUp(Vector3 zUp) => new(zUp.X, zUp.Z, -zUp.Y);
@@ -2403,7 +2415,10 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         bool ms = EnsureMultisample(gl, w, h);
         gl.BindFramebuffer(GL_FRAMEBUFFER, ms ? _msFbo : fb);
         gl.Viewport(0, 0, w, h);
-        gl.ClearColor(0.11f, 0.11f, 0.125f, 1f);
+        if (ms && _hdr && !_streaming && Scene is null)
+            gl.ClearColor(Untonemapped(Background.X), Untonemapped(Background.Y), Untonemapped(Background.Z), 1f);
+        else
+            gl.ClearColor(Background.X, Background.Y, Background.Z, 1f);
         _clipControl?.Invoke(GL_LOWER_LEFT, GL_ZERO_TO_ONE);
         bool reversed = _clipControl is not null;
         gl.ClearDepth(reversed ? 0f : 1f);
@@ -2479,6 +2494,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         var eyeModel = Matrix4x4.Invert(model, out var toModel) ? Vector3.Transform(eye, toModel) : eye;
         _uniform3f?.Invoke(_uEyeModel, eyeModel.X, eyeModel.Y, eyeModel.Z);
         gl.Uniform1i(_uBillboard, 0);
+        gl.Uniform1i(_uFixedNormal, 0);
         if (world)
         {
             float exposure = (float)Exposure;
@@ -2603,7 +2619,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
 
     private struct DrawState
     {
-        public int Texture, Normal, HasTexture, HasNormal, Cutout, Coverage, Billboard, Mask, Layers, UseArray, Array, Specular;
+        public int Texture, Normal, HasTexture, HasNormal, Cutout, Coverage, Billboard, Mask, Layers, UseArray, Array, Specular, FixedNormal;
         public float Emissive, Bumpiness, SpecularIntensity;
         public int Layer0, Layer1, Layer2, Layer3;
     }
@@ -3628,6 +3644,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         }
         float em = m.Emissive switch { 1 => _emissiveAlways, 2 => _emissiveNight, _ => 0f };
         if (em != s.Emissive) { gl.Uniform1f(_uEmissive, em); s.Emissive = em; }
+        int fixedNormal = m.FixedNormal ? 1 : 0;
+        if (fixedNormal != s.FixedNormal) { gl.Uniform1i(_uFixedNormal, fixedNormal); s.FixedNormal = fixedNormal; }
         if (texture != s.Texture)
         {
             gl.ActiveTexture(GL_TEXTURE0);

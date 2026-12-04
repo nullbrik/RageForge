@@ -121,6 +121,7 @@ public partial class MainWindow : Window
         {
             GameWorldViewport.StartView = value;
             WorldViewport.StartView = value;
+            PedViewport.StartView = value;
         }
     }
 
