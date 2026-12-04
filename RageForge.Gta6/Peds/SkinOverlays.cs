@@ -10,7 +10,11 @@ using RageForge.Gta6.World;
 namespace RageForge.Gta6.Peds;
 
 public sealed record OverlayLayer(byte Mode, float Opacity, float LayerOpacity, ulong Mask, ulong Tile, Vector2 Scale, Vector2 Offset, float Rotation, float MaskScale, float TileScale,
-    float Bias, float Exponent, Vector3 Shift, bool Gradient, uint Tint, float TintAmount, uint[] Inks, float DarkRange, float BrightRange);
+    float Bias, float Exponent, Vector3 Shift, bool Gradient, uint Tint, float TintAmount, uint[] Inks, float DarkRange, float BrightRange)
+{
+    public ulong Normal { get; init; }
+    public float NormalStrength { get; init; }
+}
 
 public sealed class SkinAlbedoLut(int width, int height, int depth, Vector3[] values)
 {
@@ -56,6 +60,8 @@ public sealed class SkinOverlays
     private const uint Opacity = 0xd9394f28;
     private const uint Tint = 0xeb4744c3;
     private const uint InkField = 0x9e20257c;
+    private const uint TileNormal = 0xee3ef19c;
+    private const uint TileNormalStrength = 0x9c9664f5;
     private const float DefaultTintAmount = 0.5f;
     private const int LutFormat = 10;
     private const int Block = 8;
@@ -146,7 +152,11 @@ public sealed class SkinOverlays
                 result.Add(new OverlayLayer(mode, F(entryDef, r, Opacity, 1f), F(matDef, ma, 0x1b4c7b84, 1f), mask, ClothingLibrary.TextureRef(pso, matDef, ma, 0x4fb2f346),
                     uv.Scale, uv.Offset, uv.Rotation, F(layerDef, la, Saturation, 1f), F(matDef, ma, Saturation, 1f), F(layerDef, la, 0x8ee22d6b, 0f), F(layerDef, la, 0x9a39b1a3, 1f),
                     new Vector3(F(matDef, ma, 0xc4aa266e, 0f), F(matDef, ma, 0xa26a90a6, 0f), F(matDef, ma, 0xec8428de, 0f)), B(matDef, ma, 0x02e58abf) != 0, tint, DefaultTintAmount,
-                    inks.Inks, inks.Dark, inks.Bright));
+                    inks.Inks, inks.Dark, inks.Bright)
+                {
+                    Normal = ClothingLibrary.TextureRef(pso, matDef, ma, TileNormal),
+                    NormalStrength = F(matDef, ma, TileNormalStrength, 0f),
+                });
             }
             if (result.Count > 0) _presets.TryAdd(U(presetDef, p, Name), (B(presetDef, p, ClothingLibrary.Zone), [.. result]));
         }

@@ -39,7 +39,7 @@ public static class PedAssembler
 
     public static AssembledPed Assemble(string gameRoot, PedCharacter character, TextureCatalog catalog, FacePresets faces, Wardrobe? wardrobe = null, ClothingLibrary? clothing = null,
         HairLinks? hair = null, SkinMaterials? skinMaterials = null, PedDecorations? decorations = null, SkinOverlays? overlays = null, PedStitches? stitches = null,
-        HairStrandTables? strandTables = null, HairAssetSets? hairSets = null)
+        HairStrandTables? strandTables = null, HairAssetSets? hairSets = null, PartSkins? partSkins = null)
     {
         var pieces = new IReadOnlyList<DecodedMesh>[character.Pieces.Count];
         var skeletons = new List<Skeleton>[character.Pieces.Count];
@@ -136,6 +136,7 @@ public static class PedAssembler
                 }
             }
         }
+        if (character.Kind == PedKind.Animal) partSkins?.Apply(character, pieces, catalog);
         if (overlays is not null) PaintOverlays(character, pieces, overlays, catalog);
         if (clothing is not null) PaintUnderHair(character, pieces, clothing, catalog);
         var report = decorations is null ? null : Decorate(character, pieces, catalog, decorations);
@@ -238,9 +239,14 @@ public static class PedAssembler
             var groups = Enumerable.Range(0, pieces.Length).Where(i => SkinZone(character.Pieces[i]) == zone).SelectMany(i => pieces[i])
                 .Where(m => !m.Strands && m.Texture is not null).GroupBy(m => m.Texture!.Value.Key);
             foreach (var group in groups)
-                if (SkinOverlayBake.Bake(group.First().Texture!.Value, [.. group], layers, chromophore, overlays.Lut, catalog.Decode) is { } painted)
-                    foreach (var m in group)
-                        Apply(m, painted, painted.Key);
+            {
+                var (painted, bumped) = SkinOverlayBake.Bake(group.First().Texture!.Value, group.First().NormalMap, [.. group], layers, chromophore, overlays.Lut, catalog.Decode);
+                foreach (var m in group)
+                {
+                    if (painted is { } p) Apply(m, p, p.Key);
+                    if (bumped is { } n) m.NormalMap = n;
+                }
+            }
         }
     }
 

@@ -37,8 +37,13 @@ public static class DecorationBake
     public const uint RegionVertex = 0x40;
     public const uint FoldU = 0x400;
     public const uint FoldV = 0x800;
+    public const uint NormalLerp = 0x200;
     public const uint SkipAlbedo = 0x1000;
+    public const uint NormalReplace = 0x8000;
     public const uint ConstDiffuse = 0x0010_0000;
+    public const uint ConstNormal = 0x0020_0000;
+    public const uint ConstSpec = 0x0040_0000;
+    public const uint ConstSpec2 = 0x0100_0000;
     public const uint Multiply = 0x0400_0000;
     public const uint Screen = 0x0800_0000;
     public const uint Overlay = 0x1000_0000;
@@ -523,7 +528,109 @@ public static class DecorationBake
 
     private sealed record Plan(Space Space, int SpaceW, int SpaceH, UvGrid? Own, Dictionary<(Region, uint), byte[]> Caps, Dictionary<(ulong, int, int), UvGrid> Maps, Dictionary<int, UvGrid> Records);
 
-    private static bool Paint(byte[] rgba, int w, int h, List<Drawn> layers, Plan plan, Decals decals, uint? tone, DecorationReport report)
+    public sealed class Target(byte[] rgba, int w, int h)
+    {
+        public byte[] Rgba { get; } = rgba;
+        public int W { get; } = w;
+        public int H { get; } = h;
+        public int Layers { get; set; }
+
+        public static Target? Of(DecodedTexture? t) => t is { } x && x.Width > 0 && x.Height > 0 && x.Rgba.Length >= 4 * x.Width * x.Height
+            ? new Target((byte[])x.Rgba.Clone(), (int)x.Width, (int)x.Height)
+            : null;
+
+        public static Target Flat(int w, int h, byte r, byte g, byte b)
+        {
+            var rgba = new byte[4 * w * h];
+            for (int o = 0; o < rgba.Length; o += 4)
+            {
+                rgba[o] = r;
+                rgba[o + 1] = g;
+                rgba[o + 2] = b;
+                rgba[o + 3] = 255;
+            }
+            return new Target(rgba, w, h);
+        }
+
+        public DecodedTexture Texture(ulong key) => new() { Rgba = Rgba, Width = (uint)W, Height = (uint)H, Mip = 0, Key = key };
+    }
+
+    public sealed class Targets
+    {
+        public Target? Normal { get; init; }
+        public Target? Spec { get; init; }
+        public bool GltfSpec { get; init; }
+        public Target? Spec2 { get; init; }
+    }
+
+    private readonly record struct Sampled(float U, float V, float Du, float Dv, Vector3 Colour, float K);
+
+    private static Vector4? ConstWord(DecorationLayer l, uint flag, int slot)
+    {
+        uint word = l.ConstExtra[slot];
+        if ((l.Flags & flag) == 0 || word == 0) return null;
+        return new Vector4(word & 0xff, (word >> 8) & 0xff, (word >> 16) & 0xff, word >> 24) / 255f;
+    }
+
+    public static (float X, float Y)[] NormalRotation(DecorationLayer l, float u, float v)
+    {
+        float su = (l.Flags & FoldU) != 0 && u > 0.5f ? -1f : 1f, sv = (l.Flags & FoldV) != 0 && v > 0.5f ? -1f : 1f;
+        var z = l.Zone;
+        float[] m = (l.Flags & SkipUvTransform) != 0 ? [1f, 0, 0, 0, 1f, 0, 0, 0, 1f] : l.Matrix;
+        float j00 = z[0] * su * m[0] + z[1] * sv * m[3];
+        float j01 = z[3] * su * m[0] + z[4] * sv * m[3];
+        float j10 = z[0] * su * m[1] + z[1] * sv * m[4];
+        float j11 = z[3] * su * m[1] + z[4] * sv * m[4];
+        static (float, float) Unit(float a, float b, (float, float) fallback)
+        {
+            float len = MathF.Sqrt(a * a + b * b);
+            return len > 1e-6f ? (a / len, b / len) : fallback;
+        }
+        var r0 = Unit(j00, j01, (1f, 0f));
+        var r1 = Unit(j10, j11, (0f, 1f));
+        return [(r0.Item1, r1.Item1), (r0.Item2, r1.Item2)];
+    }
+
+    public static (byte R, byte G, byte B) BlendNormal(byte r, byte g, byte b, float nx, float ny, float sb, float w, bool replace)
+    {
+        if (w <= 0) return (r, g, b);
+        float ox, oy, oz;
+        if (replace)
+        {
+            float bx = r / 255f * 2 - 1, by = g / 255f * 2 - 1;
+            float bz = b == 0 ? MathF.Sqrt(MathF.Max(1 - bx * bx - by * by, 0)) : b / 255f * 2 - 1;
+            float bl = MathF.Sqrt(bx * bx + by * by + bz * bz);
+            if (bl > 1e-6f) (bx, by, bz) = (bx / bl, by / bl, bz / bl);
+            else (bx, by, bz) = (0, 0, 1);
+            float sz = MathF.Sqrt(MathF.Max(1 - nx * nx - ny * ny, 0));
+            (ox, oy, oz) = (bx + (nx - bx) * w, by + (ny - by) * w, bz + (sz - bz) * w);
+        }
+        else
+        {
+            float tx = r / 255f * 2 - 1, ty = g / 255f * 2 - 1;
+            float tz = b == 0 ? MathF.Sqrt(MathF.Max(1 - tx * tx - ty * ty, 0)) + 1 : MathF.Max(b / 255f * 2, 1e-5f);
+            float ux = -nx * w, uy = -ny * w, uz = 1 + (sb * 2 - 2) * w;
+            float d = tx * ux + ty * uy + tz * uz;
+            (ox, oy, oz) = (d / tz * tx + nx * w, d / tz * ty + ny * w, d - uz);
+        }
+        float ol = MathF.Max(MathF.Sqrt(ox * ox + oy * oy + oz * oz), 1e-6f);
+        static byte Q(float c) => (byte)MathF.Round(Math.Clamp(c * 0.5f + 0.5f, 0f, 1f) * 255f);
+        return (Q(ox / ol), Q(oy / ol), Q(oz / ol));
+    }
+
+    private static byte Lerp(byte d, float s, float k) => (byte)MathF.Round((d / 255f + (Math.Clamp(s, 0f, 1f) - d / 255f) * k) * 255f);
+
+    private static void Pass(Target target, Func<int, int, int, int, Sampled?> eval, Action<byte[], int, Sampled> write)
+    {
+        Parallel.For(0, target.H, y =>
+        {
+            for (int x = 0; x < target.W; x++)
+                if (eval(x, y, target.W, target.H) is { } sp) write(target.Rgba, 4 * (y * target.W + x), sp);
+        });
+        target.Layers++;
+    }
+
+    private static bool Paint(byte[] rgba, int w, int h, List<Drawn> layers, Plan plan, Decals decals, uint? tone, DecorationReport report, Targets? pbr = null)
     {
         bool any = false;
         var empty = new UvGrid(plan.SpaceW, plan.SpaceH);
@@ -532,7 +639,8 @@ public static class DecorationBake
         {
             report.Layer();
             var l = drawn.Layer;
-            if ((l.Flags & SkipAlbedo) != 0) continue;
+            bool skipAlbedo = (l.Flags & SkipAlbedo) != 0;
+            if (skipAlbedo && pbr is null) continue;
             if (IsMakeup(l))
             {
                 if (tone is not { } t)
@@ -547,12 +655,12 @@ public static class DecorationBake
             if (!constant)
             {
                 tex = decals.Get(l.Diffuse);
-                if (tex is null)
+                if (tex is null && !skipAlbedo)
                 {
                     report.MissingDecal();
                     continue;
                 }
-                if (!l.Inks.Any(c => c >> 24 != 0) && tex.IsMask)
+                if (tex is not null && !skipAlbedo && !l.Inks.Any(c => c >> 24 != 0) && tex.IsMask)
                 {
                     report.UncolouredMask();
                     continue;
@@ -568,6 +676,7 @@ public static class DecorationBake
                 static float Q(float x) => MathF.Truncate(Math.Clamp(SrgbToLinear(x), 0f, 1f) * 255f + 0.5f) / 255f;
                 constRgba = (Saturate(new Vector3(Q((cd & 0xff) / 255f), Q(((cd >> 8) & 0xff) / 255f), Q(((cd >> 16) & 0xff) / 255f)), l.Saturation), (cd >> 24) / 255f);
             }
+            else if (skipAlbedo && tex is null) constRgba = (Vector3.Zero, 1f);
             var inks = l.Inks.Select(InkStops).ToArray();
             bool wrapU = (l.Flags & WrapU) != 0, wrapV = (l.Flags & WrapV) != 0, dither = (l.Flags & StochasticDither) != 0, skipUv = (l.Flags & SkipUvTransform) != 0;
             bool sheet = PedDecorations.IsIdentity(l.Matrix) && PedDecorations.IsIdentity(l.Zone);
@@ -585,96 +694,167 @@ public static class DecorationBake
                 grid = plan.Records.GetValueOrDefault(gs) ?? emptyRecord;
             }
             byte[]? cap = drawn.Region is { } rk ? plan.Caps.GetValueOrDefault(rk) : null;
-            int touched = 0;
-            Parallel.For(0, h, y =>
+            var layer = l;
+            Sampled? Eval(int x, int y, int tw, int th)
             {
-                bool rowTouched = false;
-                for (int x = 0; x < w; x++)
+                float tu = (x + 0.5f) / tw, tv = (y + 0.5f) / th;
+                int gx = tw == w ? x : Math.Min((int)MathF.Floor(tu * w), w - 1), gy = th == h ? y : Math.Min((int)MathF.Floor(tv * h), h - 1);
+                int ti = gy * w + gx;
+                Vector2 own;
+                if (plan.Own is { } og)
                 {
-                    int ti = y * w + x;
-                    float tu = (x + 0.5f) / w, tv = (y + 0.5f) / h;
-                    Vector2 own;
-                    if (plan.Own is { } og)
-                    {
-                        if (!og.Has[ti]) continue;
-                        own = og.Uv[ti];
-                    }
-                    else own = new Vector2(tu, tv);
-                    int sx = Math.Clamp((int)MathF.Floor(own.X * plan.SpaceW), 0, plan.SpaceW - 1), sy = Math.Clamp((int)MathF.Floor(own.Y * plan.SpaceH), 0, plan.SpaceH - 1);
-                    int si = sy * plan.SpaceW + sx;
-                    float su, sv;
-                    if (source == Source.Space) (su, sv) = layerSpace == Space.BodyUpper ? (2 * own.X, own.Y) : (own.X, own.Y);
-                    else if (source == Source.MappedRecord)
-                    {
-                        if (!grid!.Has[ti]) continue;
-                        (su, sv) = (grid.Uv[ti].X, grid.Uv[ti].Y);
-                    }
-                    else (su, sv) = (own.X, own.Y);
-                    if (ZoneUv(l, su, sv) is not var (u, v)) continue;
-                    if (source == Source.Map)
-                    {
-                        if (!grid!.Has[si]) continue;
-                        (u, v) = (grid.Uv[si].X, grid.Uv[si].Y);
-                    }
-                    if (!InsideClip(l.Clip, u, v)) continue;
-                    float fu = (l.Flags & FoldU) != 0 ? 0.5f - MathF.Abs(u - 0.5f) : u, fv = (l.Flags & FoldV) != 0 ? 0.5f - MathF.Abs(v - 0.5f) : v;
-                    float du, dv;
-                    if (skipUv) (du, dv) = (fu, fv);
-                    else if (DecalUv(l.Matrix, fu, fv) is var (mu, mv)) (du, dv) = (mu, mv);
-                    else continue;
-                    if ((l.Flags & SeamWrap) != 0)
-                    {
-                        static float Shift(float s, float m) => s + m < 1 ? s + m : s - m > 0 ? s - m : s;
-                        (du, dv) = (Shift(du, l.Matrix[0]), Shift(dv, l.Matrix[4]));
-                    }
-                    Vector3 colour;
-                    float alpha;
-                    if (constRgba is { } cr) (colour, alpha) = cr;
-                    else
-                    {
-                        if (!wrapU && du is < 0f or > 1f || !wrapV && dv is < 0f or > 1f) continue;
-                        (colour, alpha) = Shade(l, inks, tex!.ShaderSampleWrapped(du, dv, wrapU, wrapV));
-                    }
-                    float coverage = l.Opacity;
-                    if (cap is not null) coverage = MathF.Min(coverage, cap[si] / 255f);
-                    if (maskLayer is not null)
-                    {
-                        float factor = 1f;
-                        var mt = (maskLayer.Flags & SkipUvTransform) != 0 ? (u, v) : DecalUv(maskLayer.Matrix, u, v);
-                        if (mt is var (mu2, mv2))
-                        {
-                            float a = maskImage!.ShaderSampleWrapped(mu2, mv2, (maskLayer.Flags & WrapU) != 0, (maskLayer.Flags & WrapV) != 0).W;
-                            if ((maskLayer.Flags & MaskInverted) != 0) a = 1 - a;
-                            factor = 1 - (1 - a) * maskLayer.Opacity;
-                        }
-                        coverage *= factor;
-                    }
-                    float k = Math.Clamp(alpha * coverage, 0f, 1f);
-                    if (k <= 0) continue;
-                    if (dither)
-                    {
-                        float hash = Euclid(127507f * MathF.Cos(23.1407f * du + 2.66514f * dv), 1f);
-                        k = k >= hash ? alpha : 0f;
-                        if (k <= 0) continue;
-                    }
-                    int o = 4 * ti;
-                    for (int c = 0; c < 3; c++)
-                    {
-                        float s = SrgbToLinear(rgba[o + c] / 255f);
-                        float d = BlendChannel(l.Flags, s, Math.Clamp(colour[c], 0f, 1f));
-                        rgba[o + c] = (byte)MathF.Round(LinearToSrgb(s + (d - s) * k) * 255f);
-                    }
-                    rowTouched = true;
+                    if (!og.Has[ti]) return null;
+                    own = og.Uv[ti];
                 }
-                if (rowTouched) Volatile.Write(ref touched, 1);
-            });
-            if (touched != 0)
+                else own = new Vector2(tu, tv);
+                int sx = Math.Clamp((int)MathF.Floor(own.X * plan.SpaceW), 0, plan.SpaceW - 1), sy = Math.Clamp((int)MathF.Floor(own.Y * plan.SpaceH), 0, plan.SpaceH - 1);
+                int si = sy * plan.SpaceW + sx;
+                float su, sv;
+                if (source == Source.Space) (su, sv) = layerSpace == Space.BodyUpper ? (2 * own.X, own.Y) : (own.X, own.Y);
+                else if (source == Source.MappedRecord)
+                {
+                    if (!grid!.Has[ti]) return null;
+                    (su, sv) = (grid.Uv[ti].X, grid.Uv[ti].Y);
+                }
+                else (su, sv) = (own.X, own.Y);
+                if (ZoneUv(layer, su, sv) is not var (u, v)) return null;
+                if (source == Source.Map)
+                {
+                    if (!grid!.Has[si]) return null;
+                    (u, v) = (grid.Uv[si].X, grid.Uv[si].Y);
+                }
+                if (!InsideClip(layer.Clip, u, v)) return null;
+                float fu = (layer.Flags & FoldU) != 0 ? 0.5f - MathF.Abs(u - 0.5f) : u, fv = (layer.Flags & FoldV) != 0 ? 0.5f - MathF.Abs(v - 0.5f) : v;
+                float du, dv;
+                if (skipUv) (du, dv) = (fu, fv);
+                else if (DecalUv(layer.Matrix, fu, fv) is var (mu, mv)) (du, dv) = (mu, mv);
+                else return null;
+                if ((layer.Flags & SeamWrap) != 0)
+                {
+                    static float Shift(float s, float m) => s + m < 1 ? s + m : s - m > 0 ? s - m : s;
+                    (du, dv) = (Shift(du, layer.Matrix[0]), Shift(dv, layer.Matrix[4]));
+                }
+                Vector3 colour;
+                float alpha;
+                if (constRgba is { } cr) (colour, alpha) = cr;
+                else
+                {
+                    if (!wrapU && du is < 0f or > 1f || !wrapV && dv is < 0f or > 1f) return null;
+                    (colour, alpha) = Shade(layer, inks, tex!.ShaderSampleWrapped(du, dv, wrapU, wrapV));
+                }
+                float coverage = layer.Opacity;
+                if (cap is not null) coverage = MathF.Min(coverage, cap[si] / 255f);
+                if (maskLayer is not null)
+                {
+                    float factor = 1f;
+                    var mt = (maskLayer.Flags & SkipUvTransform) != 0 ? (u, v) : DecalUv(maskLayer.Matrix, u, v);
+                    if (mt is var (mu2, mv2))
+                    {
+                        float a = maskImage!.ShaderSampleWrapped(mu2, mv2, (maskLayer.Flags & WrapU) != 0, (maskLayer.Flags & WrapV) != 0).W;
+                        if ((maskLayer.Flags & MaskInverted) != 0) a = 1 - a;
+                        factor = 1 - (1 - a) * maskLayer.Opacity;
+                    }
+                    coverage *= factor;
+                }
+                float k = Math.Clamp(alpha * coverage, 0f, 1f);
+                if (k <= 0) return null;
+                if (dither)
+                {
+                    float hash = Euclid(127507f * MathF.Cos(23.1407f * du + 2.66514f * dv), 1f);
+                    k = k >= hash ? alpha : 0f;
+                    if (k <= 0) return null;
+                }
+                return new Sampled(u, v, du, dv, colour, k);
+            }
+            if (!skipAlbedo)
             {
-                report.Paint();
-                any = true;
+                int touched = 0;
+                Parallel.For(0, h, y =>
+                {
+                    bool rowTouched = false;
+                    for (int x = 0; x < w; x++)
+                    {
+                        if (Eval(x, y, w, h) is not { } sp) continue;
+                        int o = 4 * (y * w + x);
+                        for (int c = 0; c < 3; c++)
+                        {
+                            float s = SrgbToLinear(rgba[o + c] / 255f);
+                            float d = BlendChannel(layer.Flags, s, Math.Clamp(sp.Colour[c], 0f, 1f));
+                            rgba[o + c] = (byte)MathF.Round(LinearToSrgb(s + (d - s) * sp.K) * 255f);
+                        }
+                        rowTouched = true;
+                    }
+                    if (rowTouched) Volatile.Write(ref touched, 1);
+                });
+                if (touched != 0)
+                {
+                    report.Paint();
+                    any = true;
+                }
+            }
+            if (pbr is null) continue;
+            if (pbr.Normal is { } normal)
+            {
+                var cn = ConstWord(layer, ConstNormal, 0);
+                var ntex = (layer.Flags & ConstNormal) != 0 ? null : decals.Get(layer.Slot(1));
+                bool replace = (layer.Flags & NormalReplace) != 0 || cn is not null && (layer.Flags & NormalLerp) != 0;
+                bool identity = cn is { } ci && !replace && MathF.Abs(ci.X - 0.5f) < 0.01f && MathF.Abs(ci.Y - 0.5f) < 0.01f && ci.Z > 0.99f;
+                if (!identity && (cn is not null || ntex is not null))
+                    Pass(normal, Eval, (px, o, sp) =>
+                    {
+                        float rx, ry, sb;
+                        if (cn is { } c) (rx, ry, sb) = (c.X * 2 - 1, c.Y * 2 - 1, c.Z);
+                        else
+                        {
+                            var s = ntex!.SampleWrapped(sp.Du, sp.Dv, wrapU, wrapV);
+                            (rx, ry, sb) = (s.X * 2 - 1, s.Y * 2 - 1, 1f);
+                        }
+                        var rot = NormalRotation(layer, sp.U, sp.V);
+                        float nx = rot[0].X * rx + rot[0].Y * ry, ny = rot[1].X * rx + rot[1].Y * ry;
+                        (px[o], px[o + 1], px[o + 2]) = BlendNormal(px[o], px[o + 1], px[o + 2], nx, ny, sb, sp.K, replace);
+                        px[o + 3] = 255;
+                    });
+            }
+            if (pbr.Spec is { } spec)
+            {
+                var cs = ConstWord(layer, ConstSpec, 1);
+                var stex = (layer.Flags & ConstSpec) != 0 ? null : decals.Get(layer.Slot(2));
+                bool gltf = pbr.GltfSpec;
+                if (cs is not null || stex is not null)
+                    Pass(spec, Eval, (px, o, sp) =>
+                    {
+                        var s = cs ?? stex!.SampleWrapped(sp.Du, sp.Dv, wrapU, wrapV);
+                        if (gltf)
+                        {
+                            px[o + 1] = Lerp(px[o + 1], s.Y, sp.K);
+                            px[o + 2] = Lerp(px[o + 2], s.X, sp.K);
+                        }
+                        else
+                        {
+                            px[o] = Lerp(px[o], s.X, sp.K);
+                            px[o + 1] = Lerp(px[o + 1], s.Y, sp.K);
+                            if (cs is null || s.Z > 0) px[o + 2] = Lerp(px[o + 2], s.Z, sp.K);
+                            else if (skipAlbedo && sp.K > 0.1f) px[o + 2] = 126;
+                        }
+                        px[o + 3] = 255;
+                    });
+            }
+            if (pbr.Spec2 is { } spec2)
+            {
+                var c2 = ConstWord(layer, ConstSpec2, 3);
+                var s2tex = (layer.Flags & ConstSpec2) != 0 ? null : decals.Get(layer.Slot(4));
+                if (c2 is not null || s2tex is not null)
+                    Pass(spec2, Eval, (px, o, sp) =>
+                    {
+                        var s = c2 ?? s2tex!.SampleWrapped(sp.Du, sp.Dv, wrapU, wrapV);
+                        px[o] = Lerp(px[o], s.X, sp.K);
+                        px[o + 1] = (byte)MathF.Round(Math.Clamp(s.Y, 0f, 1f) * 255f);
+                        px[o + 2] = Lerp(px[o + 2], s.Z, sp.K);
+                        px[o + 3] = 255;
+                    });
             }
         }
-        return any;
+        return any || pbr is { } done && (done.Normal?.Layers > 0 || done.Spec?.Layers > 0 || done.Spec2?.Layers > 0);
     }
 
     private static ulong KeyOf(ulong baseKey, IReadOnlyList<Decoration> found, int side)
@@ -706,11 +886,60 @@ public static class DecorationBake
         var meshes = group.Select(m => (m, m.Indices)).ToList();
         var plan = new Plan(Space.Part, w, h, null, [], [], RecordGrids(layers, meshes, w, h));
         var rgba = (byte[])baseTexture.Rgba.Clone();
-        if (!Paint(rgba, w, h, layers, plan, decals, null, report)) return false;
-        var baked = new DecodedTexture { Rgba = rgba, Width = (uint)w, Height = (uint)h, Mip = baseTexture.Mip, Key = KeyOf(baseTexture.Key, found, 0) };
+        var (wantNormal, wantSpec, _) = Wanted(layers);
+        var pbr = new Targets
+        {
+            Normal = wantNormal ? Target.Of(group[0].NormalMap) ?? Target.Flat(w, h, 128, 128, 255) : null,
+            Spec = wantSpec ? Target.Of(group[0].MetalRoughness) ?? Target.Flat(w, h, 255, 217, 0) : null,
+            GltfSpec = true,
+        };
+        if (!Paint(rgba, w, h, layers, plan, decals, null, report, pbr)) return false;
+        ulong key = KeyOf(baseTexture.Key, found, 0);
+        var baked = new DecodedTexture { Rgba = rgba, Width = (uint)w, Height = (uint)h, Mip = baseTexture.Mip, Key = key };
         report.Texture();
-        foreach (var m in group) m.Texture = baked;
+        foreach (var m in group)
+        {
+            m.Texture = baked;
+            Store(m, pbr, key, gltf: true);
+        }
         return true;
+    }
+
+    private static (bool Normal, bool Spec, bool Spec2) Wanted(List<Drawn> layers)
+    {
+        bool normal = false, spec = false, spec2 = false;
+        foreach (var d in layers)
+        {
+            var l = d.Layer;
+            normal |= ConstWord(l, ConstNormal, 0) is not null || (l.Flags & ConstNormal) == 0 && l.Slot(1) != 0;
+            spec |= ConstWord(l, ConstSpec, 1) is not null || (l.Flags & ConstSpec) == 0 && l.Slot(2) != 0;
+            spec2 |= ConstWord(l, ConstSpec2, 3) is not null || (l.Flags & ConstSpec2) == 0 && l.Slot(4) != 0;
+        }
+        return (normal, spec, spec2);
+    }
+
+    private static void Store(DecodedMesh m, Targets pbr, ulong key, bool gltf)
+    {
+        if (pbr.Normal is { Layers: > 0 } n) m.NormalMap = n.Texture(key ^ 0x4e52_4d00_0000_0000UL);
+        if (pbr.Spec is { Layers: > 0 } s)
+        {
+            var t = s.Texture(key ^ 0x5350_4543_0000_0000UL);
+            if (gltf) m.MetalRoughness = t;
+            else m.SpecularMap = t;
+        }
+        if (pbr.Spec2 is { Layers: > 0 } s2) m.SkinDetail = s2.Texture(key ^ 0x5350_3200_0000_0000UL);
+    }
+
+    private static Targets SkinTargets(DecodedMesh first, List<Drawn> layers)
+    {
+        var (normal, spec, spec2) = Wanted(layers);
+        int w = (int)first.Texture!.Value.Width, h = (int)first.Texture!.Value.Height;
+        return new Targets
+        {
+            Normal = normal ? Target.Of(first.NormalMap) ?? Target.Flat(w, h, 128, 128, 255) : null,
+            Spec = spec ? Target.Of(first.SpecularMap) : null,
+            Spec2 = spec2 ? Target.Of(first.SkinDetail) : null,
+        };
     }
 
     public static List<DecodedMesh> BakeSkin(IReadOnlyList<DecodedMesh> group, IReadOnlyList<Decoration> found, PedDecorations catalogue, Decals decals, uint? tone, DecorationReport report)
@@ -768,6 +997,7 @@ public static class DecorationBake
         }
         else sides.Add(all);
         var textures = new DecodedTexture?[sides.Count];
+        var targets = new Targets[sides.Count];
         for (int s = 0; s < sides.Count; s++)
         {
             UvGrid? own = null;
@@ -777,7 +1007,8 @@ public static class DecorationBake
                 own.Fill();
             }
             var rgba = (byte[])baseTexture.Rgba.Clone();
-            if (!Paint(rgba, w, h, layers, new Plan(space, spaceW, spaceH, own, caps, maps, records), decals, tone, report)) continue;
+            targets[s] = SkinTargets(group[0], layers);
+            if (!Paint(rgba, w, h, layers, new Plan(space, spaceW, spaceH, own, caps, maps, records), decals, tone, report, targets[s])) continue;
             report.Texture();
             textures[s] = new DecodedTexture { Rgba = rgba, Width = (uint)w, Height = (uint)h, Mip = baseTexture.Mip, Key = KeyOf(baseTexture.Key, found, s) };
         }
@@ -785,19 +1016,31 @@ public static class DecorationBake
         if (textures.All(t => t is null)) return added;
         if (sides.Count == 1)
         {
-            foreach (var m in group) m.Texture = textures[0];
+            foreach (var m in group)
+            {
+                m.Texture = textures[0];
+                Store(m, targets[0], textures[0]!.Value.Key, gltf: false);
+            }
             return added;
         }
         foreach (var (m, indices) in sides[1])
         {
             if (indices.Count == 0) continue;
             var copy = m.WithIndices(indices);
-            if (textures[1] is { } right) copy.Texture = right;
+            if (textures[1] is { } right)
+            {
+                copy.Texture = right;
+                Store(copy, targets[1], right.Key, gltf: false);
+            }
             added.Add(copy);
         }
         foreach (var (m, indices) in sides[0])
         {
-            if (textures[0] is { } left) m.Texture = left;
+            if (textures[0] is { } left)
+            {
+                m.Texture = left;
+                Store(m, targets[0], left.Key, gltf: false);
+            }
             m.Indices = indices;
         }
         return added;

@@ -22,6 +22,10 @@ public sealed record DecorationLayer(ulong[] Textures, uint ConstDiffuse, uint[]
     float[] Matrix, Vector4[] Makeup, float[] Zone, uint RecordSet)
 {
     public ulong Diffuse => Textures.Length > 0 ? Textures[0] : 0;
+
+    public uint[] ConstExtra { get; init; } = [0, 0, 0, 0];
+
+    public ulong Slot(int i) => i < Textures.Length ? Textures[i] : 0;
 }
 
 public sealed record Decoration(uint Name, uint Category, IReadOnlyList<DecorationLayer> Layers, ulong Projection);
@@ -249,7 +253,10 @@ public sealed class PedDecorations
                     while (tex.Count > 0 && tex[^1] == 0) tex.RemoveAt(tex.Count - 1);
                     list.Add(new DecorationLayer([.. tex], constants is { } co ? pso.U32(p + co) : 0, [pso.U32(p + inks), pso.U32(p + inks + 4), pso.U32(p + inks + 8)],
                         Rows(pso, p + clip, 4), flags is { } f ? pso.U32(p + f) : 0, opacity is { } op ? pso.F32(p + op) : 1f, saturation is { } sa ? pso.F32(p + sa) : 1f,
-                        layerSet is { } ls ? pso.U32(p + ls) : 0, Matrix(pso, p + matrix), makeup is { } mk ? Rows(pso, p + mk, 3) : new Vector4[3], z, rs));
+                        layerSet is { } ls ? pso.U32(p + ls) : 0, Matrix(pso, p + matrix), makeup is { } mk ? Rows(pso, p + mk, 3) : new Vector4[3], z, rs)
+                    {
+                        ConstExtra = constants is { } ce ? [pso.U32(p + ce + 4), pso.U32(p + ce + 8), pso.U32(p + ce + 12), pso.U32(p + ce + 16)] : [0, 0, 0, 0],
+                    });
                 }
             records.TryAdd(pso.U32(o + name), new Decoration(pso.U32(o + name), pso.U32(o + category), list, projection is { } pr ? pso.U64(o + pr) : 0));
         }

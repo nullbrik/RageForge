@@ -10,14 +10,17 @@ public static class SkinOverlayBake
 {
     private const int OverlaySet = 2;
 
-    public static DecodedTexture? Bake(DecodedTexture albedo, IReadOnlyList<DecodedMesh> meshes, IReadOnlyList<OverlayLayer> layers, Vector3 chromophore, SkinAlbedoLut? lut, Func<ulong, DecodedTexture?> load)
+    public static DecodedTexture? Bake(DecodedTexture albedo, IReadOnlyList<DecodedMesh> meshes, IReadOnlyList<OverlayLayer> layers, Vector3 chromophore, SkinAlbedoLut? lut, Func<ulong, DecodedTexture?> load) =>
+        Bake(albedo, null, meshes, layers, chromophore, lut, load).Albedo;
+
+    public static (DecodedTexture? Albedo, DecodedTexture? Normal) Bake(DecodedTexture albedo, DecodedTexture? normal, IReadOnlyList<DecodedMesh> meshes, IReadOnlyList<OverlayLayer> layers, Vector3 chromophore, SkinAlbedoLut? lut, Func<ulong, DecodedTexture?> load)
     {
         int w = (int)albedo.Width, h = (int)albedo.Height;
-        if (layers.Count == 0 || w == 0 || h == 0 || albedo.Rgba.Length < 4 * w * h) return null;
+        if (layers.Count == 0 || w == 0 || h == 0 || albedo.Rgba.Length < 4 * w * h) return (null, null);
         var map = UvRaster.Build(w, h, meshes
             .Where(m => m.Uvs.Count > OverlaySet && m.Uvs[0].Uv.Count == m.Positions.Count && m.Uvs[OverlaySet].Uv.Count == m.Positions.Count)
             .Select(m => ((IReadOnlyList<Vec2>)m.Uvs[0].Uv, (IReadOnlyList<Vec2>)m.Uvs[OverlaySet].Uv, (IReadOnlyList<uint>)m.Indices)));
-        if (map is null) return null;
+        if (map is null) return (null, null);
         var textures = new Dictionary<ulong, DecodedTexture?>();
         DecodedTexture? Texture(ulong hash)
         {
@@ -29,6 +32,7 @@ public static class SkinOverlayBake
         {
             Texture(l.Mask);
             Texture(l.Tile);
+            Texture(l.Normal);
         }
         var linear = new float[3 * w * h];
         for (int o = 0; o < w * h; o++)
@@ -143,13 +147,71 @@ public static class SkinOverlayBake
             });
         }
 
-        if (Array.IndexOf(dirty, true) < 0) return null;
+        var bumped = normal is { } nt ? Bump(nt, map, w, h, layers.Where(l => l.Mode is 1 or 2 or 5 or 6 or 8 && l.Normal != 0 && MathF.Abs(l.NormalStrength) > 1e-4f && l.Opacity > 0).ToArray(), Texture) : null;
+        ulong print = Fingerprint(layers, chromophore);
+        var bumpedTexture = bumped is null ? (DecodedTexture?)null
+            : new DecodedTexture { Rgba = bumped, Width = normal!.Value.Width, Height = normal.Value.Height, Mip = normal.Value.Mip, Key = normal.Value.Key ^ 0x534b_4e4d_0000_0000UL ^ print };
+        if (Array.IndexOf(dirty, true) < 0) return (null, bumpedTexture);
         var rgba = (byte[])albedo.Rgba.Clone();
         for (int o = 0; o < w * h; o++)
             if (dirty[o])
                 for (int c = 0; c < 3; c++)
                     rgba[4 * o + c] = (byte)(UvRaster.ToSrgb(linear[3 * o + c]) * 255f + 0.5f);
-        return new DecodedTexture { Rgba = rgba, Width = albedo.Width, Height = albedo.Height, Mip = albedo.Mip, Key = albedo.Key ^ 0x534b_4f56_0000_0000UL ^ Fingerprint(layers, chromophore) };
+        return (new DecodedTexture { Rgba = rgba, Width = albedo.Width, Height = albedo.Height, Mip = albedo.Mip, Key = albedo.Key ^ 0x534b_4f56_0000_0000UL ^ print }, bumpedTexture);
+    }
+
+    private static byte[]? Bump(DecodedTexture normal, UvRaster map, int w, int h, OverlayLayer[] layers, Func<ulong, DecodedTexture?> texture)
+    {
+        int nw = (int)normal.Width, nh = (int)normal.Height;
+        if (layers.Length == 0 || nw == 0 || nh == 0 || normal.Rgba.Length < 4 * nw * nh) return null;
+        var rgba = (byte[])normal.Rgba.Clone();
+        int changed = 0;
+        Parallel.For(0, nh, y =>
+        {
+            Span<float> s = stackalloc float[4];
+            int sy = Math.Min((int)((long)y * h / nh), h - 1);
+            for (int x = 0; x < nw; x++)
+            {
+                int sx = Math.Min((int)((long)x * w / nw), w - 1);
+                int si = sy * w + sx;
+                if (!map.Set[si]) continue;
+                float u = map.U[si], v = map.V[si];
+                float dx = 0, dy = 0;
+                foreach (var l in layers)
+                {
+                    if (texture(l.Normal) is not { } tile) continue;
+                    float raw = 1f;
+                    if (l.Mask != 0)
+                    {
+                        if (texture(l.Mask) is not { } mask) continue;
+                        UvRaster.Sample(mask, u, v, false, s);
+                        raw = Math.Clamp(s[0], 0f, 1f);
+                    }
+                    float m = Math.Clamp(raw * l.MaskScale, 0f, 1f);
+                    if (m <= 1e-4f) continue;
+                    float weight = Math.Clamp(l.Opacity * m, 0f, 1f);
+                    if (weight <= 1e-4f) continue;
+                    var tuv = TileUv(l, u, v);
+                    UvRaster.Sample(tile, tuv.X, tuv.Y, true, s);
+                    float lx = (s[0] * 2 - 1) * l.NormalStrength * weight, ly = (s[1] * 2 - 1) * l.NormalStrength * weight;
+                    if (l.Scale.X < 0) lx = -lx;
+                    if (l.Scale.Y < 0) ly = -ly;
+                    float angle = l.Rotation * MathF.PI / 180f, sin = MathF.Sin(angle), cos = MathF.Cos(angle);
+                    dx += cos * lx - sin * ly;
+                    dy += sin * lx + cos * ly;
+                }
+                if (MathF.Abs(dx) <= 1e-5f && MathF.Abs(dy) <= 1e-5f) continue;
+                int o = 4 * (y * nw + x);
+                float bx = rgba[o] / 255f * 2 - 1, by = rgba[o + 1] / 255f * 2 - 1;
+                float bz = rgba[o + 2] == 0 ? MathF.Sqrt(MathF.Max(1 - bx * bx - by * by, 0)) : MathF.Max(rgba[o + 2] / 255f * 2 - 1, 0);
+                float nx = bx + dx, ny = by + dy, len = MathF.Max(MathF.Sqrt(nx * nx + ny * ny + bz * bz), 1e-5f);
+                rgba[o] = (byte)(Math.Clamp(nx / len * 0.5f + 0.5f, 0f, 1f) * 255f + 0.5f);
+                rgba[o + 1] = (byte)(Math.Clamp(ny / len * 0.5f + 0.5f, 0f, 1f) * 255f + 0.5f);
+                rgba[o + 2] = (byte)(Math.Clamp(bz / len * 0.5f + 0.5f, 0f, 1f) * 255f + 0.5f);
+                Volatile.Write(ref changed, 1);
+            }
+        });
+        return changed != 0 ? rgba : null;
     }
 
     private static float Ratio(float shifted, float baseline) => baseline > 1e-5f ? Math.Clamp(shifted / baseline, 0f, 4f) : 1f;
@@ -238,6 +300,7 @@ public static class SkinOverlayBake
         {
             Mix(l.Mask);
             Mix(l.Tile);
+            Mix(l.Normal);
             Mix(BitConverter.SingleToUInt32Bits(l.Opacity));
             Mix(l.Mode);
         }
