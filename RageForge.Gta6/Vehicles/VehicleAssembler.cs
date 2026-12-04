@@ -49,27 +49,60 @@ public static class VehicleAssembler
         return result;
     }
 
-    public static int Paint(IReadOnlyList<DecodedMesh> body, string bodyName, VehicleData data, VehiclePaint paint)
+    public const byte PaintedAlpha = 128;
+
+    public static PaintFinish Finish(VehicleSurface? surface, VehicleCoat? coat)
+    {
+        float metal = surface is { } s ? 0.5f * (s.MetalLow + s.MetalHigh) : 0f;
+        float rough = surface is { } t ? 0.5f * (t.RoughLow + t.RoughHigh) : 0.35f;
+        if (coat is not { } c) return new PaintFinish { Metal = metal, Roughness = rough, Label = "plain" };
+        return new PaintFinish
+        {
+            Metal = metal,
+            Roughness = c.OverrideBaseRoughness ? c.BaseRoughness : rough,
+            ClearCoat = c.UseClearCoat ? c.ClearCoatIntensity : 0f,
+            ClearCoatRoughness = c.ClearCoatRoughness,
+            FlakeCoverage = c.UseFlakes ? c.FlakeCoverage : 0f,
+            FlakeSize = c.FlakeSize,
+            FlakeOrientation = c.FlakeOrientation,
+            FilmThickness = c.FilmThickness,
+            FilmIor = c.FilmIor <= 0 ? 1f : c.FilmIor,
+            Sheen = c.SheenIntensity,
+            Label = c.Describe(),
+        };
+    }
+
+    public static VehiclePart[]? PartsOf(string bodyName, VehicleData data, VehiclePaint paint) =>
+        data.Links.TryGetValue(ModelOf(bodyName), out var candidates) ? paint.PartsFor(candidates) : null;
+
+    public static int Paint(IReadOnlyList<DecodedMesh> body, string bodyName, VehicleData data, VehiclePaint paint, uint? bodyColourOverride = null, VehicleCoat? coatOverride = null)
     {
         uint model = ModelOf(bodyName);
-        if (data.For(model) is not { } configuration || !data.Links.TryGetValue(model, out var candidates)) return 0;
-        uint[]? set = null;
-        foreach (ulong c in candidates)
-            if (paint.PartSets.TryGetValue(c, out set)) break;
-        if (set is null) return 0;
-        uint bodyColour = configuration.BodyColour | 0xff00_0000;
+        if (data.For(model) is not { } configuration || PartsOf(bodyName, data, paint) is not { } parts) return 0;
+        uint bodyColour = (bodyColourOverride ?? configuration.BodyColour) | 0xff00_0000;
+        var primary = parts.FirstOrDefault(p => p.Colour == VehiclePaint.PrimaryPaint);
+        VehicleCoat? coat = coatOverride ?? (paint.Coats.TryGetValue(primary.Coat != 0 ? primary.Coat : VehiclePaint.DefaultCoat, out var own) ? own : null);
+        var finish = Finish(paint.Surfaces.TryGetValue(primary.Surface, out var surface) ? surface : null, coat);
         int painted = 0;
         foreach (var m in body)
         {
             if (m.Colors is not { } colors || colors.Length != 4 * m.Positions.Count || !m.TextureParams.Any(p => p.Param == Drawable.PaletteSlot)) continue;
             var tint = new byte[colors.Length];
+            bool any = false;
             for (int v = 0; v < m.Positions.Count; v++)
             {
-                uint record = set[colors[4 * v + 3]];
-                uint colour = paint.Colours.TryGetValue(record, out uint own) && (own & 0x00ff_ffff) != 0 ? own | 0xff00_0000 : bodyColour;
+                var part = parts[colors[4 * v + 3]];
+                bool isPrimary = part.Colour == VehiclePaint.PrimaryPaint;
+                uint colour = !isPrimary && paint.Colours.TryGetValue(part.Colour, out uint stored) && (stored & 0x00ff_ffff) != 0 ? stored | 0xff00_0000 : bodyColour;
+                if (isPrimary)
+                {
+                    colour = (colour & 0x00ff_ffff) | (uint)PaintedAlpha << 24;
+                    any = true;
+                }
                 BitConverter.TryWriteBytes(tint.AsSpan(4 * v, 4), colour);
             }
             m.VertexTint = tint;
+            if (any) m.Paint = finish;
             painted++;
         }
         return painted;

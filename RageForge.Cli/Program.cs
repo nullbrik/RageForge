@@ -36,6 +36,8 @@ if (UserCommands.Run(args) is { } userResult)
 
 if (Gta6ExportCommands.Run(args) is { } exportResult)
     return exportResult;
+if (VehicleCommands.Run(args) is { } vehicleResult)
+    return vehicleResult;
 
 if (args is ["index", var gameRoot])
 {
@@ -178,6 +180,7 @@ if (args is ["info", var path])
 }
 
 UserCommands.PrintUsage();
+VehicleCommands.PrintUsage();
 Console.WriteLine();
 Gta6ExportCommands.PrintUsage();
 Console.WriteLine();

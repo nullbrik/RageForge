@@ -46,7 +46,7 @@ public sealed class PsoFile
             var members = new List<SchemaMember>(count);
             for (int i = 0; i < count && k + MemberSize <= s.Length; i++, k += MemberSize)
                 members.Add(new SchemaMember(BinaryPrimitives.ReadUInt32LittleEndian(s[k..]), (int)BinaryPrimitives.ReadUInt32LittleEndian(s[(k + 4)..]),
-                    s[k + 8], BinaryPrimitives.ReadUInt32LittleEndian(s[(k + 12)..])));
+                    BinaryPrimitives.ReadUInt32LittleEndian(s[(k + 8)..]), BinaryPrimitives.ReadUInt32LittleEndian(s[(k + 12)..])));
             structs.TryAdd(hash, new SchemaStruct(hash, size, members));
         }
 
@@ -81,6 +81,14 @@ public sealed class PsoFile
         long offset = (long)(reference >> 20);
         if (index < 0 || index >= Blocks.Count || Blocks[index].Offset < 0 || offset >= Blocks[index].Size) return null;
         return Blocks[index].Offset + (int)offset;
+    }
+
+    public (uint Struct, int Offset)? Locate(ulong reference)
+    {
+        int index = (int)(reference & 0xfff) - 1;
+        long offset = (long)(reference >> 20);
+        if (index < 0 || index >= Blocks.Count || Blocks[index].Offset < 0 || offset >= Blocks[index].Size) return null;
+        return (Blocks[index].Hash, Blocks[index].Offset + (int)offset);
     }
 
     public IEnumerable<int> Objects(uint hash)

@@ -95,9 +95,37 @@
         <Panel>
 
             <Panel IsVisible="{Binding IsModel}" Background="{DynamicResource RfViewport}">
-                <c:ModelViewport Name="Gpu" Meshes="{Binding Meshes}" Scene="{Binding Scene}" IsVisible="{Binding !UseSoftware}" />
+                <c:ModelViewport Name="Gpu" Meshes="{Binding Meshes}" Scene="{Binding Scene}" IsVisible="{Binding !UseSoftware}" PaintOverride="{Binding Garage.PaintOverride}" />
                 <Border Name="Viewport" IsVisible="{Binding UseSoftware}" Background="Transparent" ClipToBounds="True">
                     <Image Source="{Binding Image}" Stretch="Uniform" IsHitTestVisible="False" />
+                </Border>
+                <Border HorizontalAlignment="Right" VerticalAlignment="Stretch" Width="300" Margin="0,8,8,8" CornerRadius="6"
+                        Background="{DynamicResource RfChrome}" BorderBrush="{DynamicResource RfBorder}" BorderThickness="1"
+                        IsVisible="{Binding Garage.IsVisible, FallbackValue=False}">
+                    <DockPanel Margin="8">
+                        <ToggleButton DockPanel.Dock="Top" IsChecked="{Binding Garage.IsOpen}" Content="Garage" HorizontalAlignment="Stretch" Margin="0,0,0,6" />
+                        <ScrollViewer IsVisible="{Binding Garage.IsOpen, FallbackValue=False}" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel Spacing="6">
+                                <StackPanel Spacing="6" IsVisible="{Binding Garage.IsVehicle, FallbackValue=False}">
+                                    <TextBlock Text="Paint finish" Foreground="{DynamicResource RfSubtle}" />
+                                    <ComboBox ItemsSource="{Binding Garage.Finishes}" SelectedItem="{Binding Garage.SelectedFinish}" HorizontalAlignment="Stretch" />
+                                    <TextBlock Text="Body colour" Foreground="{DynamicResource RfSubtle}" />
+                                    <ComboBox ItemsSource="{Binding Garage.Colours}" SelectedItem="{Binding Garage.SelectedColour}" HorizontalAlignment="Stretch" />
+                                    <TextBlock Text="Wear and dirt" Foreground="{DynamicResource RfSubtle}" />
+                                    <Slider Minimum="0" Maximum="1" Value="{Binding Garage.Wear}" />
+                                    <TextBlock Text="Livery" Foreground="{DynamicResource RfSubtle}" />
+                                    <ComboBox ItemsSource="{Binding Garage.Liveries}" SelectedItem="{Binding Garage.SelectedLivery}" HorizontalAlignment="Stretch" />
+                                    <TextBlock Text="Number plate" Foreground="{DynamicResource RfSubtle}" />
+                                    <ComboBox ItemsSource="{Binding Garage.Plates}" SelectedItem="{Binding Garage.SelectedPlate}" HorizontalAlignment="Stretch" />
+                                </StackPanel>
+                                <StackPanel Spacing="6" IsVisible="{Binding Garage.IsWeapon, FallbackValue=False}">
+                                    <TextBlock Text="Weapon preset" Foreground="{DynamicResource RfSubtle}" />
+                                    <ComboBox ItemsSource="{Binding Garage.Builds}" SelectedItem="{Binding Garage.SelectedBuild}" HorizontalAlignment="Stretch" />
+                                </StackPanel>
+                                <SelectableTextBlock Text="{Binding Garage.Sheet}" FontFamily="{StaticResource RfMono}" FontSize="10" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </ScrollViewer>
+                    </DockPanel>
                 </Border>
                 <TextBlock Text="Left drag: rotate · Right drag: pan · Wheel: zoom · Double-click: reset" Foreground="#80FFFFFF"
                            FontSize="11" Margin="10,8" HorizontalAlignment="Left" VerticalAlignment="Bottom"
