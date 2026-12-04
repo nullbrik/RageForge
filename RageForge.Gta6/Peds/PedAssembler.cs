@@ -38,7 +38,7 @@ public static class PedAssembler
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DecodedTexture Normal, DecodedTexture Control)?> DetailSheets = new();
 
     public static AssembledPed Assemble(string gameRoot, PedCharacter character, TextureCatalog catalog, FacePresets faces, Wardrobe? wardrobe = null, ClothingLibrary? clothing = null,
-        HairLinks? hair = null, SkinMaterials? skinMaterials = null, PedDecorations? decorations = null, SkinOverlays? overlays = null, PedStitches? stitches = null)
+        HairLinks? hair = null, SkinMaterials? skinMaterials = null, PedDecorations? decorations = null, SkinOverlays? overlays = null, PedStitches? stitches = null, PartSkins? partSkins = null)
     {
         var pieces = new IReadOnlyList<DecodedMesh>[character.Pieces.Count];
         var skeletons = new List<Skeleton>[character.Pieces.Count];
@@ -133,6 +133,7 @@ public static class PedAssembler
                 }
             }
         }
+        if (character.Kind == PedKind.Animal) partSkins?.Apply(character, pieces, catalog);
         if (overlays is not null) PaintOverlays(character, pieces, overlays, catalog);
         if (clothing is not null) PaintUnderHair(character, pieces, clothing, catalog);
         var report = decorations is null ? null : Decorate(character, pieces, catalog, decorations);
