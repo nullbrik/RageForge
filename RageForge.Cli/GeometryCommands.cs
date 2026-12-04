@@ -16,6 +16,7 @@ static partial class GeometryCommands
             "grass" when args.Length >= 3 => (root, index) => Grass(root, index, args[2], Area(args, 3), args.Contains("--rebuild")),
             "interiors" when args.Length >= 3 => (root, index) => Interiors(root, index, args[2], args.Length >= 4 && !args[3].StartsWith("--") ? args[3] : null),
             "interior-export" when args.Length >= 4 => (root, index) => InteriorExport(root, index, args[2], args[3], args),
+            "surfaces" when args.Length >= 3 => (root, index) => Surfaces(root, index, args[2], args.Contains("--rebuild")),
             "link-archetypes" => (root, index) => LinkArchetypes(root, index),
             "heightmap-levels" when args.Length >= 3 => (root, index) => LevelsHeightMap(root, index, args[2]),
             _ => null,
