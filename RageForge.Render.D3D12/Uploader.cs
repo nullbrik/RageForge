@@ -115,7 +115,7 @@ public sealed unsafe class Uploader(GraphicsDevice device, UploadRing ring, ID3D
         list.ResourceBarrierTransition(resource, ResourceStates.NonPixelShaderResource, ShaderRead);
     }
 
-    public GpuTexture CreateFloatTexture(ID3D12GraphicsCommandList list, float[] values, int channels, int width, int height, int depth, bool simultaneous)
+    public GpuTexture CreateFloatTexture(ID3D12GraphicsCommandList list, float[] values, int channels, int width, int height, int depth, bool simultaneous, bool volume)
     {
         int outChannels = channels == 1 ? 1 : 4;
         float[] data = values;
@@ -128,7 +128,7 @@ public sealed unsafe class Uploader(GraphicsDevice device, UploadRing ring, ID3D
                     data[4 * i + c] = c < channels && channels * i + c < values.Length ? values[channels * i + c] : c == 3 ? 1f : 0f;
         }
         var format = outChannels == 1 ? Format.R32_Float : Format.R32G32B32A32_Float;
-        var desc = depth > 1
+        var desc = volume
             ? ResourceDescription.Texture3D(format, (uint)width, (uint)height, (ushort)depth, 1)
             : ResourceDescription.Texture2D(format, (uint)width, (uint)height, 1, 1);
         if (simultaneous) desc.Flags |= ResourceFlags.AllowSimultaneousAccess;
@@ -155,10 +155,10 @@ public sealed unsafe class Uploader(GraphicsDevice device, UploadRing ring, ID3D
         var view = new ShaderResourceViewDescription
         {
             Format = format,
-            ViewDimension = depth > 1 ? ShaderResourceViewDimension.Texture3D : ShaderResourceViewDimension.Texture2D,
+            ViewDimension = volume ? ShaderResourceViewDimension.Texture3D : ShaderResourceViewDimension.Texture2D,
             Shader4ComponentMapping = GraphicsDevice.DefaultMapping,
         };
-        if (depth > 1) view.Texture3D = new Texture3DShaderResourceView { MipLevels = 1 };
+        if (volume) view.Texture3D = new Texture3DShaderResourceView { MipLevels = 1 };
         else view.Texture2D = new Texture2DShaderResourceView { MipLevels = 1 };
         device.Device.CreateShaderResourceView(resource, view, device.Resources.Cpu(srv));
         return new GpuTexture(device, resource, srv, source.Length);

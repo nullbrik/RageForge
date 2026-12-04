@@ -371,7 +371,7 @@ public sealed partial class D3D12Renderer : IRenderer
         for (int i = 0; i < tables.Length; i++)
         {
             var t = tables[i];
-            _hair[i] = _uploader.CreateFloatTexture(_list, t.Values, t.Channels, t.Width, t.Height, i == 2 ? 1 : Math.Max(1, t.Depth), false);
+            _hair[i] = _uploader.CreateFloatTexture(_list, t.Values, t.Channels, t.Width, t.Height, i == 2 ? 1 : Math.Max(1, t.Depth), false, i != 2);
         }
     }
 
@@ -382,8 +382,8 @@ public sealed partial class D3D12Renderer : IRenderer
         _lutSource = tables;
         _device.Retire(_transmittance);
         _device.Retire(_multi);
-        _transmittance = _uploader.CreateFloatTexture(_list, tables.Transmittance, 4, tables.TransmittanceWidth, tables.TransmittanceHeight, 1, true);
-        _multi = _uploader.CreateFloatTexture(_list, tables.Multi, 4, tables.MultiSize, tables.MultiSize, 1, true);
+        _transmittance = _uploader.CreateFloatTexture(_list, tables.Transmittance, 4, tables.TransmittanceWidth, tables.TransmittanceHeight, 1, true, false);
+        _multi = _uploader.CreateFloatTexture(_list, tables.Multi, 4, tables.MultiSize, tables.MultiSize, 1, true, false);
         _skyViewKey = null;
         return true;
     }
