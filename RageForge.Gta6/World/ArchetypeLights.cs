@@ -22,7 +22,8 @@ public readonly record struct ArchetypeLight(
     float ConeInner,
     float ConeOuter,
     LightKind Kind,
-    uint Hours)
+    uint Hours,
+    Vector3 ExtensionOffset = default)
 {
     public bool IsOnAt(int hour) => Hours == 0 || (Hours & (1u << (hour % 24))) != 0;
 }
@@ -73,13 +74,13 @@ public static class ArchetypeLights
                     float range = F(l, rangeAt);
                     float intensity = F(l, intensityAt);
                     if (range <= 0 || intensity <= 0 || !float.IsFinite(range + intensity)) continue;
-                    int type = typeAt >= 0 ? (int)r.U32(l + typeAt) : 1;
+                    int type = typeAt >= 0 ? r.Sys[l + typeAt] : 1;
                     var kind = type switch { 2 => LightKind.Spot, 4 => LightKind.Capsule, _ => LightKind.Point };
                     list.Add(new ArchetypeLight(
                         offset + new Vector3(r.F32(l + 0x120), r.F32(l + 0x124), r.F32(l + 0x128)),
                         new Vector3(r.F32(l + 0x1a0), r.F32(l + 0x1a4), r.F32(l + 0x1a8)),
                         rgb, intensity, range, F(l, exponentAt), F(l, innerAt), F(l, outerAt), kind,
-                        r.U32(l + 0x144) & 0xFFFFFF));
+                        r.U32(l + 0x144) & 0xFFFFFF, offset));
                 }
             }
             if (list.Count > 0) result.TryAdd(r.U32(a + 0x74), [.. list]);
@@ -108,7 +109,7 @@ public static class ArchetypeLights
     private static int? Target(RageResource r, List<(uint Hash, uint Size, ulong Ptr)> blocks, ulong v)
     {
         if (r.SysOff(v) is { } direct) return direct;
-        int index = (int)(v & 0xfff) - 1;
+        int index = (int)(v & 0xffff) - 1;
         long offset = (long)(v >> 20);
         if (index < 0 || index >= blocks.Count || offset >= blocks[index].Size || r.SysOff(blocks[index].Ptr) is not { } at) return null;
         return at + (int)offset;

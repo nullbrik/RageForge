@@ -371,6 +371,8 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
 
     public event Action<IReadOnlyList<RageForge.Gta5.Maps.Gta5LodLight>>? LightsChanged;
 
+    public event Action<float[], IReadOnlyList<Vector4>>? WaterReady;
+
     private static Dictionary<uint, ArchetypeLight[]> LoadLights(IReadOnlyList<IndexEntry> index, string root)
     {
         var found = new ConcurrentDictionary<uint, ArchetypeLight[]>();
@@ -441,7 +443,7 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
     private void ApplyWeather()
     {
         if (_timecycles is not { } t) return;
-        WeatherChanged?.Invoke(t.Cycles.GetValueOrDefault(Weather), t.Sunny);
+        WeatherChanged?.Invoke(t.Resolve(Weather) ?? t.Cycles.GetValueOrDefault(Weather), t.Sunny);
     }
 
     public async Task LoadWeatherAsync()
@@ -452,7 +454,9 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
         var loaded = await Task.Run(() => Timecycles.Load(index, root));
         if (loaded.Sunny is null) return;
         _timecycles = loaded;
-        WeatherNames = [.. loaded.Cycles.Keys.Where(IsWeather).Order(StringComparer.OrdinalIgnoreCase)];
+        WeatherNames = loaded.WeatherTypes.Count > 0
+            ? [.. loaded.WeatherTypes.Select(w => w.Name).Where(n => IsWeather(n) && !n.StartsWith("AM_", StringComparison.OrdinalIgnoreCase) && loaded.Resolve(n) is not null).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)]
+            : [.. loaded.Cycles.Keys.Where(IsWeather).Order(StringComparer.OrdinalIgnoreCase)];
         ApplyWeather();
     }
 
@@ -535,6 +539,11 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
                                 _chunkLights[chunk] = LightsOf(entities);
                             PublishLights();
                         });
+                }, TaskScheduler.Default);
+                _ = Task.Run(() => WaterQuads.Load(index, root)).ContinueWith(t =>
+                {
+                    if (t.IsCompletedSuccessfully && t.Result is { } water)
+                        Avalonia.Threading.Dispatcher.UIThread.Post(() => WaterReady?.Invoke(water.Triangles(), []));
                 }, TaskScheduler.Default);
                 _interiorFiles = await Task.Run(() => InteriorFiles(index, root));
                 _gridSource = index;

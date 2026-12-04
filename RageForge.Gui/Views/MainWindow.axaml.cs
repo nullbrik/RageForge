@@ -122,6 +122,7 @@ public partial class MainWindow : Window
             vm.World.ChunkReady += (chunk, scene) => WorldViewport.AddChunk(chunk, scene, chunk.Level);
             vm.World.ChunkDropped += cell => WorldViewport.RemoveChunk(cell);
             vm.World.IsResident = WorldViewport.IsResident;
+            vm.World.WaterReady += (triangles, holes) => WorldViewport.SetWater(triangles, holes);
             vm.World.LightsChanged += lights => Avalonia.Threading.Dispatcher.UIThread.Post(() => WorldViewport.SetLodLights(lights));
             vm.World.WeatherChanged += (cycle, reference) => WorldViewport.AtmosphereSource = cycle is null || reference is null
                 ? null

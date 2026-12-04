@@ -22,6 +22,9 @@ if (args is ["roads", var roadsRoot, var roadsOut])
 if (args is ["heightmap", var heightRoot, var heightOut])
     return WorldDataCommands.HeightMap(heightRoot, heightOut);
 
+if (WorldLayerCommands.Run(args) is { } worldLayerResult)
+    return worldLayerResult;
+
 if (args is ["toc-match", var matchRoot])
     return TocCommand.Match(matchRoot);
 
@@ -183,6 +186,8 @@ UserCommands.PrintUsage();
 VehicleCommands.PrintUsage();
 Console.WriteLine();
 Gta6ExportCommands.PrintUsage();
+Console.WriteLine();
+WorldLayerCommands.PrintUsage();
 Console.WriteLine();
 Gta5Commands.PrintUsage();
 return args.Length == 0 ? 0 : 1;

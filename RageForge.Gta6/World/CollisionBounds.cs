@@ -6,6 +6,16 @@ using RageForge.Gta6.Model;
 
 namespace RageForge.Gta6.World;
 
+public enum CollisionPrimitiveKind : byte
+{
+    Sphere = 1,
+    Capsule = 2,
+    Box = 3,
+    Cylinder = 4,
+}
+
+public readonly record struct CollisionPrimitive(CollisionPrimitiveKind Kind, Vector3 A, Vector3 B, float Radius, ushort Surface);
+
 public sealed class CollisionBounds
 {
     public const byte GeometryType = 5;
@@ -16,6 +26,8 @@ public sealed class CollisionBounds
 
     public required List<Vector3> Positions { get; init; }
     public required List<uint> Indices { get; init; }
+    public List<ushort> Surfaces { get; init; } = [];
+    public List<CollisionPrimitive> Primitives { get; init; } = [];
 
     public static bool Probe(RageResource r) =>
         r.Sys.Length >= 0xa0 && r.Sys[0x10] is GeometryType or CompositeType && MathF.Abs(r.F32(0x2c) - Margin) < 1e-5f;
@@ -25,7 +37,7 @@ public sealed class CollisionBounds
         if (!Probe(r)) return null;
         var result = new CollisionBounds { Positions = [], Indices = [] };
         Read(r, 0, Matrix4x4.Identity, result, 0);
-        return result.Indices.Count > 0 ? result : null;
+        return result.Indices.Count > 0 || result.Primitives.Count > 0 ? result : null;
     }
 
     private static void Read(RageResource r, int at, Matrix4x4 transform, CollisionBounds into, int depth)
@@ -67,22 +79,67 @@ public sealed class CollisionBounds
         if (vertices + 6L * vertexCount > r.Sys.Length || polygons + (long)PolygonSize * polygonCount > r.Sys.Length) return;
         var quantum = new Vector3(r.F32(at + 0x90), r.F32(at + 0x94), r.F32(at + 0x98));
         var centre = new Vector3(r.F32(at + 0xa0), r.F32(at + 0xa4), r.F32(at + 0xa8));
+        int? materials = r.SysOff(r.U64(at + 0xf0));
+        int? materialIndex = r.SysOff(r.U64(at + 0x118));
+        int materialCount = at + 0x120 < r.Sys.Length ? r.Sys[at + 0x120] : 0;
+        ushort SurfaceOf(int polygon)
+        {
+            if (materials is not { } m || materialCount == 0) return 0;
+            int k = materialIndex is { } mi && mi + polygon < r.Sys.Length ? r.Sys[mi + polygon] : 0;
+            if (k >= materialCount) k = 0;
+            return m + 8 * k + 2 <= r.Sys.Length ? r.U16(m + 8 * k) : (ushort)0;
+        }
+        Vector3 Vertex(int index)
+        {
+            index &= 0x7fff;
+            if (index >= vertexCount) return Vector3.Transform(centre, transform);
+            int o = vertices + 6 * index;
+            return Vector3.Transform(new Vector3((short)r.U16(o), (short)r.U16(o + 2), (short)r.U16(o + 4)) * quantum + centre, transform);
+        }
         uint start = (uint)into.Positions.Count;
         for (int i = 0; i < vertexCount; i++)
-        {
-            int o = vertices + 6 * i;
-            var local = new Vector3((short)r.U16(o), (short)r.U16(o + 2), (short)r.U16(o + 4)) * quantum + centre;
-            into.Positions.Add(Vector3.Transform(local, transform));
-        }
+            into.Positions.Add(Vertex(i));
         for (int p = 0; p < polygonCount; p++)
         {
             int o = polygons + PolygonSize * p;
-            if ((r.Sys[o + 3] & 7) != 0) continue;
-            int a = r.U16(o + 4) & 0x7fff, b = r.U16(o + 6) & 0x7fff, c = r.U16(o + 8) & 0x7fff;
-            if (a >= vertexCount || b >= vertexCount || c >= vertexCount) continue;
-            into.Indices.Add(start + (uint)a);
-            into.Indices.Add(start + (uint)b);
-            into.Indices.Add(start + (uint)c);
+            ushort surface = SurfaceOf(p);
+            switch (r.Sys[o + 3] & 7)
+            {
+                case 0:
+                    int a = r.U16(o + 4) & 0x7fff, b = r.U16(o + 6) & 0x7fff, c = r.U16(o + 8) & 0x7fff;
+                    if (a >= vertexCount || b >= vertexCount || c >= vertexCount) continue;
+                    into.Indices.Add(start + (uint)a);
+                    into.Indices.Add(start + (uint)b);
+                    into.Indices.Add(start + (uint)c);
+                    into.Surfaces.Add(surface);
+                    break;
+                case 1:
+                    into.Primitives.Add(new CollisionPrimitive(CollisionPrimitiveKind.Sphere, Vertex(r.U16(o)), Vertex(r.U16(o)), r.F32(o + 4), surface));
+                    break;
+                case 2:
+                case 4:
+                    into.Primitives.Add(new CollisionPrimitive((r.Sys[o + 3] & 7) == 2 ? CollisionPrimitiveKind.Capsule : CollisionPrimitiveKind.Cylinder,
+                        Vertex(r.U16(o)), Vertex(r.U16(o + 8)), r.F32(o + 4), surface));
+                    break;
+                case 3:
+                    var corners = new Vector3[8];
+                    for (int k = 0; k < 4; k++) corners[k] = Vertex(r.U16(o + 4 + 2 * k));
+                    var mid = (corners[0] + corners[1] + corners[2] + corners[3]) * 0.25f;
+                    for (int k = 0; k < 4; k++) corners[4 + k] = 2 * mid - corners[k];
+                    uint first = (uint)into.Positions.Count;
+                    into.Positions.AddRange(corners);
+                    for (int i = 0; i < 4; i++)
+                        for (int j = i + 1; j < 4; j++)
+                        {
+                            int k = Enumerable.Range(0, 4).First(x => x != i && x != j), l = 6 - i - j - k;
+                            into.Indices.AddRange([first + (uint)i, first + 4 + (uint)k, first + (uint)j, first + (uint)i, first + (uint)j, first + 4 + (uint)l]);
+                            into.Surfaces.Add(surface);
+                            into.Surfaces.Add(surface);
+                        }
+                    into.Primitives.Add(new CollisionPrimitive(CollisionPrimitiveKind.Box, Vector3.Min(Vector3.Min(corners[0], corners[1]), Vector3.Min(corners[2], corners[3])),
+                        Vector3.Max(Vector3.Max(corners[0], corners[1]), Vector3.Max(corners[2], corners[3])), 0, surface));
+                    break;
+            }
         }
     }
 
