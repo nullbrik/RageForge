@@ -15,7 +15,7 @@ using RageForge.Gta6.World;
 
 namespace RageForge.Gui.Controls;
 
-public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICustomHitTest
+public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICustomHitTest
 {
     public static readonly StyledProperty<IReadOnlyList<DecodedMesh>?> MeshesProperty =
         AvaloniaProperty.Register<ModelViewport, IReadOnlyList<DecodedMesh>?>(nameof(Meshes));
@@ -235,6 +235,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         public GpuTexture? Mask { get; init; }
         public GpuTexture[] Layers { get; init; } = [];
         public int IndexType { get; init; } = GL_UNSIGNED_INT;
+        public PaintFinish? Paint { get; init; }
     }
 
     private sealed record GpuBatch(GpuMesh Mesh, Vector3 Center, float Radius, bool Small, int Triangles)
@@ -640,6 +641,10 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         {
             _adaptUntil = _clock.Elapsed.TotalSeconds + 3;
             RequestNextFrameRendering();
+        }
+        else if (change.Property == PaintOverrideProperty)
+        {
+            OnPaintOverrideChanged();
         }
         else if (change.Property == MeshesProperty)
         {
@@ -2028,7 +2033,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                 && (extensions.Contains("GL_EXT_color_buffer_half_float") || extensions.Contains("GL_EXT_color_buffer_float") || !es);
             if (_hdr) header += "#define HDR\n";
 
-            _program = Link(gl, header + VertexShader, header + Finish + FragmentShader);
+            _program = Link(gl, header + VertexShader, header + Finish + WithPaint(FragmentShader));
             _gridProgram = Link(gl, header + """
                 layout(location = 0) in vec3 aPos;
                 uniform mat4 uMvp;
@@ -2082,6 +2087,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _uSpecTex = gl.GetUniformLocationString(_program, "uSpecTex");
             _uHasSpec = gl.GetUniformLocationString(_program, "uHasSpec");
             _uSpecIntensity = gl.GetUniformLocationString(_program, "uSpecIntensity");
+            InitPaint(gl, _program);
             _uEyeModel = gl.GetUniformLocationString(_program, "uEyeModel");
             _uAlphaRef = gl.GetUniformLocationString(_program, "uAlphaRef");
             _uVertexAo = gl.GetUniformLocationString(_program, "uVertexAo");
@@ -3022,6 +3028,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             var mesh = UploadGeometry(gl, chunk, verts, [.. m.Indices], tex, nrm, m.TextureCutout, blend, terrain?.Mask, terrain?.Layers, m.Emissive, null, m.Bumpiness, m.Coverage, specular: spec, specularIntensity: spec is null ? 0f : m.SpecularIntensity, decal: m.Pass == MaterialPass.Decal);
             if (m.Strands) mesh = mesh with { Strand = true };
             if (m.Skin) mesh = mesh with { Skin = true };
+            if (m.Paint is { } paint) mesh = mesh with { Paint = paint };
             if (!m.Skin && spec is not null) mesh = mesh with { MetalRough = true };
             if (m.Skin && uv is not null && m.SkinDetail is { } region && m.SkinDetailNormal is { } detailNormal && m.SkinDetailControl is { } detailControl)
                 mesh = mesh with { DetailRegion = AcquireTexture(gl, chunk, region), DetailNormal = AcquireTexture(gl, chunk, detailNormal), DetailControl = AcquireTexture(gl, chunk, detailControl), DetailSettings = m.SkinDetailSettings };
@@ -4424,6 +4431,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
 
     private void Bind(GlInterface gl, GpuMesh m, ref DrawState s)
     {
+        BindPaint(m.Paint);
         int texture = m.IsArray ? 0 : m.Texture?.Name ?? 0, normal = m.Normal?.Name ?? 0;
         int ht = m.Texture is not null ? 1 : 0, hn = normal != 0 ? 1 : 0, ct = m.Cutout ? 1 : 0;
         int ua = m.IsArray ? 1 : 0;
