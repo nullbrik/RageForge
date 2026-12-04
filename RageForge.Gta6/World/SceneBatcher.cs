@@ -27,6 +27,7 @@ public sealed class SceneBatch
     public bool Blend { get; init; }
     public bool Decal { get; init; }
     public bool Small { get; init; }
+    public MaterialLook Look { get; init; } = MaterialLook.None;
     public Vector3 Center { get; init; }
     public float Radius { get; init; }
     public int Triangles { get; init; }
@@ -58,7 +59,10 @@ public static class SceneBatcher
 
     private readonly record struct Key(int CellX, int CellY, bool Small, byte[]? Texture, byte[]? Normal, bool Cutout, bool Blend, bool Decal,
         byte[]? Mask, byte[]? Layer0, byte[]? Layer1, byte[]? Layer2, byte[]? Layer3, byte Emissive = 0,
-        TtpfFormat? ArrayFormat = null, uint ArrayWidth = 0, uint ArrayHeight = 0, int ArrayLevels = 0, float Bumpiness = 0f, bool Coverage = false, bool Billboard = false, byte[]? Specular = null, float SpecularIntensity = 0f);
+        TtpfFormat? ArrayFormat = null, uint ArrayWidth = 0, uint ArrayHeight = 0, int ArrayLevels = 0, float Bumpiness = 0f, bool Coverage = false, bool Billboard = false, byte[]? Specular = null, float SpecularIntensity = 0f)
+    {
+        public MaterialLook Look { get; init; } = MaterialLook.None;
+    }
 
     private sealed class KeyComparer : IEqualityComparer<Key>
     {
@@ -71,10 +75,10 @@ public static class SceneBatcher
             && ReferenceEquals(a.Layer2, b.Layer2) && ReferenceEquals(a.Layer3, b.Layer3) && a.Emissive == b.Emissive
             && a.ArrayFormat == b.ArrayFormat && a.ArrayWidth == b.ArrayWidth && a.ArrayHeight == b.ArrayHeight && a.ArrayLevels == b.ArrayLevels
             && a.Bumpiness == b.Bumpiness && a.Coverage == b.Coverage && a.Billboard == b.Billboard
-            && ReferenceEquals(a.Specular, b.Specular) && a.SpecularIntensity == b.SpecularIntensity;
+            && ReferenceEquals(a.Specular, b.Specular) && a.SpecularIntensity == b.SpecularIntensity && a.Look == b.Look;
 
         public int GetHashCode(Key k) => HashCode.Combine(HashCode.Combine(k.CellX, k.CellY, k.Small, Id(k.Texture), Id(k.Normal), k.Cutout, k.Blend, k.Decal),
-            Id(k.Mask), Id(k.Layer0), Id(k.Layer1), Id(k.Layer2), HashCode.Combine(Id(k.Layer3), k.Emissive, k.ArrayFormat, k.ArrayWidth, k.ArrayHeight, k.ArrayLevels, k.Bumpiness), HashCode.Combine(k.Coverage, k.Billboard, Id(k.Specular), k.SpecularIntensity));
+            Id(k.Mask), Id(k.Layer0), Id(k.Layer1), Id(k.Layer2), HashCode.Combine(Id(k.Layer3), k.Emissive, k.ArrayFormat, k.ArrayWidth, k.ArrayHeight, k.ArrayLevels, k.Bumpiness), HashCode.Combine(k.Coverage, k.Billboard, Id(k.Specular), k.SpecularIntensity, k.Look.Model));
 
         private static int Id(byte[]? a) => a is null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(a);
     }
@@ -138,7 +142,8 @@ public static class SceneBatcher
         var blocks = arrays && nrm is null && spec is null && billboard is null ? tex?.Blocks : null;
         var key = new Key(cellX, cellY, small, blocks is null ? tex?.Rgba : null, nrm?.Rgba, cutout, blend, mesh.Pass == MaterialPass.Decal,
             terrain?.Mask.Rgba, Layer(layers, 0), Layer(layers, 1), Layer(layers, 2), Layer(layers, 3), tex is not null ? mesh.Emissive : (byte)0,
-            blocks?.Format, blocks?.Width ?? 0, blocks?.Height ?? 0, blocks?.Levels.Length ?? 0, nrm is not null ? mesh.Bumpiness : 0f, tex is not null && mesh.Coverage, billboard is not null, spec?.Rgba, spec is null ? 0f : mesh.SpecularIntensity);
+            blocks?.Format, blocks?.Width ?? 0, blocks?.Height ?? 0, blocks?.Levels.Length ?? 0, nrm is not null ? mesh.Bumpiness : 0f, tex is not null && mesh.Coverage, billboard is not null, spec?.Rgba, spec is null ? 0f : mesh.SpecularIntensity)
+        { Look = terrain is null ? ShadingModels.Classify(mesh.Shader, mesh.Constants) : MaterialLook.None };
         return (key, tex, nrm, terrain, uv, terrain?.LayerUv ?? billboard);
     }
 
@@ -342,6 +347,7 @@ public static class SceneBatcher
             Blend = g.Key.Blend,
             Decal = g.Key.Decal,
             Small = g.Key.Small,
+            Look = g.Key.Look,
             Center = (min + max) * 0.5f,
             Radius = (max - min).Length() * 0.5f,
             Triangles = io / 3,
