@@ -67,6 +67,8 @@ public static class PedAssembler
             }
         });
 
+        SkinRegions.Hide(character.Pieces, pieces);
+
         var (face, source) = character.Head is { } head ? faces.For(head.Name) : (null, null);
         var faceTexture = face is { } f ? catalog.Decode(f.Albedo) : null;
         var faceNormal = face is { Normal: not 0 } fn ? catalog.Decode(fn.Normal) : null;

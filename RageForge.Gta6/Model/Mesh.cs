@@ -16,6 +16,7 @@ public sealed class DecodedMesh
     public List<(uint Slot, List<Vec2> Uv)> Uvs { get; init; } = [];
     public byte[]? Colors { get; set; }
     public byte[]? VertexAlpha { get; set; }
+    public byte[]? Regions { get; set; }
 
     public bool IsTranslucent => Pass is MaterialPass.Alpha or MaterialPass.Decal;
 
@@ -316,6 +317,9 @@ public static class MeshDecode
         byte[]? colors = null;
         if (Stream(1) is { Fmt: 0x26 } cs && cs.Off + 4 * v <= blob.Length)
             colors = blob.Slice(cs.Off, 4 * v).ToArray();
+        byte[]? regions = null;
+        if (Stream(13) is { Fmt: 0x26 } rs && rs.Off + 4 * v <= blob.Length)
+            regions = blob.Slice(rs.Off, 4 * v).ToArray();
 
         var (indices, dropped) = DecodeMeshlets(ib, v);
 
@@ -408,6 +412,7 @@ public static class MeshDecode
             Normals = normals,
             Uvs = uvs.Select(x => (x.Item1, x.Item2)).ToList(),
             Colors = colors,
+            Regions = regions,
             Indices = indices,
             Flipped = flipped,
             Dropped = dropped,

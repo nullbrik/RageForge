@@ -8,7 +8,9 @@ using RageForge.Gta6.World;
 
 namespace RageForge.Gta6.Peds;
 
-public readonly record struct WardrobePart(IndexEntry Entry, uint Preset, uint Tone, ulong Albedo = 0, ulong Normal = 0, ulong Material = 0);
+public sealed record PieceLook(uint Layer, IReadOnlyList<(uint Layer, byte[] Mask)> Hides);
+
+public readonly record struct WardrobePart(IndexEntry Entry, uint Preset, uint Tone, ulong Albedo = 0, ulong Normal = 0, ulong Material = 0, PieceLook? Look = null);
 
 public sealed record WardrobeModel(ulong Id, string? Name, IndexEntry Wardrobe)
 {
@@ -36,6 +38,12 @@ public sealed class ModelWardrobes
     public const uint LashTag = 0x2cd31b46;
     public const uint MaterialPreset = 0xe13ebaf8;
     public const uint HairToneTag = 0xf7b14eb8;
+    public const uint StateStruct = 0x37e52277;
+    public const uint StateName = 0x3eaddcd7;
+    public const uint StateLayer = 0x1d52bc91;
+    public const uint StateHides = 0x35ff19d7;
+    public const uint StateHidesByLod = 0x3b7601de;
+    public const int MaskBytes = 32;
     public const int AssetAlbedo = 8;
     public const int AssetNormal = 16;
     public const int AssetMaterial = 24;
@@ -257,15 +265,16 @@ public sealed class ModelWardrobes
             if (_variations.TryGetValue(variation, out var other) && !ReferenceEquals(other, wardrobe)) Collect(other, variation, parts, seen, depth + 1);
             return;
         }
-        foreach (var (link, _) in meta.Array(VariationStruct, v, Links))
+        foreach (var (link, element) in meta.Array(VariationStruct, v, Links))
         {
             uint id = r.U32(link);
+            uint want = meta.Struct(element.Reference) is { } linkDef && MetaReader.Member(linkDef, StateName) is { } wanted ? r.U32(link + wanted.Offset) : 0;
             if (items.TryGetValue(id, out int item))
             {
                 if (Drawable(meta, items, item) is { } part)
                 {
                     var (albedo, normal, material) = SkinOf(meta, items, item);
-                    parts.Add(new(part, PresetOf(meta, items, item), ToneOf(meta, items, item), albedo, normal, material));
+                    parts.Add(new(part, PresetOf(meta, items, item), ToneOf(meta, items, item), albedo, normal, material, LookOf(meta, items, item, want)));
                 }
             }
             else if (_variations.TryGetValue(id, out var other))
@@ -303,6 +312,54 @@ public sealed class ModelWardrobes
         var pick = states.FirstOrDefault(s => s.Normal != 0) is { Albedo: not 0 } withNormal ? withNormal : states[0];
         if (pick.Material == 0) pick.Material = states.FirstOrDefault(s => s.Albedo == pick.Albedo && s.Material != 0).Material;
         return pick;
+    }
+
+    private static PieceLook LookOf(MetaReader meta, Dictionary<uint, int> items, int item, uint want)
+    {
+        var r = meta.Resource;
+        var def = meta.Struct(StateStruct);
+        int nameAt = def is not null && MetaReader.Member(def, StateName) is { } n ? n.Offset : 0;
+        int layerAt = def is not null && MetaReader.Member(def, StateLayer) is { } l ? l.Offset : -1;
+        uint layer = 0;
+        List<(uint, byte[])>? hides = null;
+        for (int guard = 0; guard < 8; guard++)
+        {
+            int? chosen = null;
+            foreach (var (state, _) in meta.Array(ItemStruct, item, States))
+            {
+                chosen ??= state;
+                if (r.U32(state + nameAt) == want)
+                {
+                    chosen = state;
+                    break;
+                }
+            }
+            if (chosen is { } s)
+            {
+                if (layer == 0 && layerAt >= 0) layer = r.U32(s + layerAt);
+                if (hides is null)
+                {
+                    var masks = Masks(meta, s);
+                    if (masks.Count > 0 || meta.Map(StateStruct, s, StateHidesByLod).Any()) hides = masks;
+                }
+            }
+            uint parent = r.U32(item + 4);
+            if (parent == 0 || !items.TryGetValue(parent, out item)) break;
+        }
+        return new PieceLook(layer, hides ?? []);
+    }
+
+    private static List<(uint, byte[])> Masks(MetaReader meta, int state)
+    {
+        var r = meta.Resource;
+        var list = new List<(uint, byte[])>();
+        foreach (var (entry, def) in meta.Map(StateStruct, state, StateHides))
+        {
+            int keyAt = MetaReader.Member(def, TagKey)?.Offset ?? 0;
+            if (MetaReader.Member(def, TagValues) is not { } value || entry + value.Offset + MaskBytes > r.Sys.Length) continue;
+            list.Add((r.U32(entry + keyAt), r.Sys.AsSpan(entry + value.Offset, MaskBytes).ToArray()));
+        }
+        return list;
     }
 
     private static uint ToneOf(MetaReader meta, Dictionary<uint, int> items, int item)
