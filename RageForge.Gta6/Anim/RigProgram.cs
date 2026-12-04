@@ -17,6 +17,8 @@ public sealed class RigProgram
     public const uint ProgramSection = 0xb00f0959;
     public const byte FloatInput = 1;
     public const byte BoneInput = 3;
+    public const byte ControlAxisX = 4;
+    public const byte ControlAxisY = 5;
 
     private static readonly HashSet<byte> KnownBlocks =
     [
@@ -28,6 +30,7 @@ public sealed class RigProgram
     public IReadOnlyDictionary<uint, ushort> Inputs { get; }
     public IReadOnlyList<RigChannel> BoneInputs { get; }
     public IReadOnlyList<RigChannel> BoneOutputs { get; }
+    public IEnumerable<uint> FacialControls => BoneInputs.Where(c => c.Kind is ControlAxisX or ControlAxisY).Select(c => c.Hash).Distinct();
     private readonly byte[] _code;
     private readonly (byte Type, int Start)[] _blocks;
 
@@ -180,7 +183,7 @@ public sealed class RigProgram
         return new Quaternion(q[0], q[1], q[2], q[3]);
     }
 
-    public List<(RigChannel Channel, Vector4 Value)> Run(IReadOnlyDictionary<uint, BoneLocal> locals, IReadOnlyDictionary<uint, float> floats)
+    public List<(RigChannel Channel, Vector4 Value)> Run(IReadOnlyDictionary<uint, BoneLocal> locals, IReadOnlyDictionary<uint, float> floats, IReadOnlyDictionary<uint, Vector2>? controls = null)
     {
         var r = new Regs(Registers + 8);
         foreach (var (h, reg) in Inputs) r.Put(reg, floats.GetValueOrDefault(h));
@@ -190,6 +193,11 @@ public sealed class RigProgram
                 if (c.Kind == 0) r.Put(c.Register, l.Translation);
                 else if (c.Kind == 1) r.Put(c.Register, l.Rotation);
                 else r.Put(c.Register, l.Scale);
+            }
+            else if (c.Kind is ControlAxisX or ControlAxisY)
+            {
+                var v = controls is not null && controls.TryGetValue(c.Hash, out var x) ? x : Vector2.Zero;
+                r.Put(c.Register, c.Kind == ControlAxisX ? v.X : v.Y);
             }
         var p = _code;
         int H(int o) => o >= 0 && o + 2 <= p.Length ? BinaryPrimitives.ReadUInt16LittleEndian(p.AsSpan(o)) : 0;

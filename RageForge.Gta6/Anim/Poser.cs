@@ -1,6 +1,7 @@
 /* RAGEFORGE - Poser */
 
 using System.Numerics;
+using RageForge.Core.Hashing;
 using RageForge.Gta6.Model;
 
 namespace RageForge.Gta6.Anim;
@@ -11,13 +12,17 @@ public sealed class Poser
 
     private readonly Skeleton _rig;
     private readonly Matrix4x4[] _inverseBind;
-    private readonly Matrix4x4[] _rest;
+    private readonly BoneLocal[] _rest;
+    private readonly BoneLocal[] _model;
+    private readonly int[] _parent;
+    private readonly BoneLocal?[] _attached;
     private readonly List<Target> _targets;
     private readonly Matrix4x4[] _world;
     private readonly Matrix4x4[] _skin;
     private SampledChannel?[] _rotation = [];
     private SampledChannel?[] _translation = [];
     private BoneLocal?[] _shape = [];
+    private BoneLocal?[] _face = [];
     private Quaternion?[] _turns = [];
 
     public int SkinnedMeshes => _targets.Count;
@@ -29,21 +34,46 @@ public sealed class Poser
         _targets = targets;
         int n = rig.Bones.Count;
         _inverseBind = new Matrix4x4[n];
-        _rest = new Matrix4x4[n];
+        _rest = new BoneLocal[n];
+        _model = new BoneLocal[n];
         _world = new Matrix4x4[n];
         _skin = new Matrix4x4[n];
         for (int i = 0; i < n; i++)
         {
             var b = rig.Bones[i];
             _inverseBind[i] = Matrix4x4.Invert(b.Bind, out var inv) ? inv : Matrix4x4.Identity;
-            _rest[i] = Local(b, b.Rotation, b.Translation);
+            _rest[i] = new BoneLocal(b.Translation, b.Rotation, b.Scale);
         }
+        (_parent, _attached) = Hierarchy(rig);
     }
 
-    private static Matrix4x4 Local(Bone b, Quaternion rotation, Vector3 translation) => Local(b.Scale, rotation, translation);
+    public static (int[] Parent, BoneLocal?[] Attached) Hierarchy(Skeleton rig)
+    {
+        int n = rig.Bones.Count;
+        var parent = new int[n];
+        var attached = new BoneLocal?[n];
+        for (int i = 0; i < n; i++) parent[i] = rig.Bones[i].Parent;
+        if (rig.IndexOf(Joaat.Hash(HeadScaleBone)) is not { } head) return (parent, attached);
+        foreach (var name in Earrings)
+            if (rig.IndexOf(Joaat.Hash(name)) is { } e && head < e && parent[e] == parent[head]
+                && Matrix4x4.Invert(rig.Bones[head].Bind, out var inv) && Matrix4x4.Decompose(rig.Bones[e].Bind * inv, out var sc, out var q, out var t))
+            {
+                parent[e] = head;
+                attached[e] = new BoneLocal(t, Quaternion.Normalize(q), sc);
+            }
+        return (parent, attached);
+    }
 
-    private static Matrix4x4 Local(Vector3 scale, Quaternion rotation, Vector3 translation) =>
-        Matrix4x4.CreateScale(scale) * Matrix4x4.CreateFromQuaternion(rotation) * Matrix4x4.CreateTranslation(translation);
+    public const string HeadScaleBone = "BM_Head";
+    public static readonly string[] Earrings = ["FB_Earring_L_Root", "FB_Earring_R_Root"];
+
+    public static BoneLocal Compose(BoneLocal parent, BoneLocal local) => new(
+        parent.Translation + RigProgram.Rotate(parent.Rotation, parent.Scale * local.Translation),
+        RigProgram.Mul(parent.Rotation, local.Rotation),
+        parent.Scale * local.Scale);
+
+    public static Matrix4x4 Matrix(BoneLocal m) =>
+        Matrix4x4.CreateScale(m.Scale) * Matrix4x4.CreateFromQuaternion(Quaternion.Normalize(m.Rotation)) * Matrix4x4.CreateTranslation(m.Translation);
 
     public void Shape(IReadOnlyDictionary<int, BoneLocal> locals)
     {
@@ -66,15 +96,37 @@ public sealed class Poser
         Restore();
     }
 
+    public void Face(IReadOnlyDictionary<int, BoneLocal> locals)
+    {
+        _face = new BoneLocal?[_rig.Bones.Count];
+        foreach (var (i, l) in locals)
+            if (i >= 0 && i < _face.Length) _face[i] = l;
+        Restore();
+    }
+
+    private BoneLocal? Layer(int i) => i < _face.Length && _face[i] is { } f ? f : i < _shape.Length ? _shape[i] : null;
+
+    public IReadOnlyDictionary<uint, BoneLocal> Locals()
+    {
+        var map = new Dictionary<uint, BoneLocal>();
+        for (int i = 0; i < _rig.Bones.Count; i++)
+        {
+            var b = _rig.Bones[i];
+            uint h = string.IsNullOrEmpty(b.Name) ? b.NameHash : Joaat.Hash(b.Name);
+            map.TryAdd(h, i < _shape.Length && _shape[i] is { } s ? s : new BoneLocal(b.Translation, b.Rotation, b.Scale));
+        }
+        return map;
+    }
+
     private void Restore()
     {
         for (int i = 0; i < _rig.Bones.Count; i++)
         {
             var b = _rig.Bones[i];
-            var shape = i < _shape.Length ? _shape[i] : null;
+            var shape = Layer(i);
             var rotation = shape?.Rotation ?? b.Rotation;
             if (i < _turns.Length && _turns[i] is { } t) rotation = Quaternion.Normalize(RigProgram.Mul(rotation, t));
-            _rest[i] = Local(shape?.Scale ?? b.Scale, rotation, shape?.Translation ?? b.Translation);
+            _rest[i] = new BoneLocal(shape?.Translation ?? b.Translation, rotation, shape?.Scale ?? b.Scale);
         }
     }
 
@@ -178,11 +230,11 @@ public sealed class Poser
         return (lo, hi, (t - times[lo]) / MathF.Max(times[hi] - times[lo], 1e-6f));
     }
 
-    private Matrix4x4 Animated(int i, float t)
+    private BoneLocal Animated(int i, float t)
     {
         var b = _rig.Bones[i];
         if (t < 0 || (_rotation.Length == 0 || _rotation[i] is null) && (_translation.Length == 0 || _translation[i] is null)) return _rest[i];
-        var shape = i < _shape.Length ? _shape[i] : null;
+        var shape = Layer(i);
         var rotation = shape?.Rotation ?? b.Rotation;
         var translation = shape?.Translation ?? b.Translation;
         if (_rotation[i] is { } r)
@@ -198,7 +250,7 @@ public sealed class Poser
             translation = Vector3.Lerp(new Vector3(tr.Values[a].X, tr.Values[a].Y, tr.Values[a].Z), new Vector3(tr.Values[c].X, tr.Values[c].Y, tr.Values[c].Z), k);
         }
         if (i < _turns.Length && _turns[i] is { } turn) rotation = Quaternion.Normalize(RigProgram.Mul(rotation, turn));
-        return Local(shape?.Scale ?? b.Scale, rotation, translation);
+        return new BoneLocal(translation, rotation, shape?.Scale ?? b.Scale);
     }
 
     public void Apply(float time)
@@ -240,17 +292,19 @@ public sealed class Poser
     private void World(int i, float time, bool[] done)
     {
         if (done[i]) return;
-        int parent = _rig.Bones[i].Parent;
-        var local = Animated(i, time);
+        int parent = _parent[i];
+        var local = _attached[i] is { } a && Layer(i) is null && (_rotation.Length == 0 || _rotation[i] is null) && (_translation.Length == 0 || _translation[i] is null) ? a : Animated(i, time);
         if (parent >= 0 && parent < done.Length && parent != i)
         {
+            done[i] = true;
             World(parent, time, done);
-            _world[i] = local * _world[parent];
+            _model[i] = Compose(_model[parent], local);
         }
         else
         {
-            _world[i] = local;
+            _model[i] = local;
         }
+        _world[i] = Matrix(_model[i]);
         done[i] = true;
     }
 }

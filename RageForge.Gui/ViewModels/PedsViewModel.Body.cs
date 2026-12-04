@@ -20,7 +20,7 @@ public sealed partial class BodyControlItem(BodyControl control, Action changed)
     partial void OnValueChanged(double value) => changed();
 }
 
-public sealed record BodyRigs(RigProgram? FemaleBody, RigProgram? FemaleGarment, RigProgram? MaleBody, RigProgram? MaleGarment, string? Xml, IReadOnlyList<BodyPreset> Presets);
+public sealed record BodyRigs(RigProgram? FemaleBody, RigProgram? FemaleGarment, RigProgram? MaleBody, RigProgram? MaleGarment, string? Xml, IReadOnlyList<BodyPreset> Presets, IReadOnlyDictionary<uint, PresetItem> Items);
 
 public sealed partial class PedsViewModel
 {
@@ -50,7 +50,7 @@ public sealed partial class PedsViewModel
                     RigProgram? Rig(string path) => dict is not null && BodyShapes.DictionaryRig(dict, path) is { } b ? RigProgram.Parse(b) : null;
                     var xml = BodyShapes.BodyTypeXml(root, index);
                     return (BodyRigs?)new BodyRigs(Rig(BodyShapes.FemaleBodyRig), Rig(BodyShapes.FemaleGarmentRig), Rig(BodyShapes.MaleBodyRig), Rig(BodyShapes.MaleGarmentRig),
-                        xml, xml is null ? [] : BodyShapes.Presets(xml));
+                        xml, xml is null ? [] : BodyShapes.Presets(xml), BodyShapes.PresetItems(root, index));
                 }
                 catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
                 {
@@ -71,7 +71,15 @@ public sealed partial class PedsViewModel
         BodyPresets = new ObservableCollection<string>(rigs.Presets.Select(p => p.Label));
         SelectedBodyPreset = null;
         string source = "neutral";
-        if (ped.WardrobeId != 0 && _wardrobes is { } w && rigs.Xml is { } xml)
+        var tagged = ped.WardrobeId != 0 && _wardrobes is { } wi ? BodyShapes.PresetItemKeys.SelectMany(k => wi.VariationTags(ped.WardrobeId, k)).Distinct().ToList() : [];
+        var items = tagged.Where(i => rigs.Items.TryGetValue(i, out var it) && BodyShapes.SetsBody(it)).ToList();
+        SetFaceRigFloats(BodyShapes.RigFloats(rigs.Items, tagged));
+        if (items.Count > 0 && BodyShapes.FromItems(rigs.Items, items) is { } fromItems)
+        {
+            SetBody(fromItems);
+            source = $"wardrobe preset items {string.Join(", ", items.Select(i => i.ToString("x8")))}";
+        }
+        else if (ped.WardrobeId != 0 && _wardrobes is { } w && rigs.Xml is { } xml)
             foreach (uint tag in w.VariationTags(ped.WardrobeId, BodyShapes.ProfileTag))
                 if (BodyShapes.ForProfile(xml, tag) is { } preset)
                 {

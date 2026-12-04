@@ -2,6 +2,7 @@
 
 using System.Numerics;
 using System.Text;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using RageForge.Core.Hashing;
 using RageForge.Gta6.Anim;
@@ -21,8 +22,24 @@ public sealed record BodyPreset(string Key, IReadOnlyList<(string Control, float
     public string Label => string.Join(' ', Key.Split('_', StringSplitOptions.RemoveEmptyEntries).Select(w => char.ToUpperInvariant(w[0]) + w[1..].ToLowerInvariant()));
 }
 
+public sealed record PresetItem(IReadOnlyList<(uint Control, float Value)> Controls, IReadOnlyList<(uint Input, float Value)> RigFloats);
+
 public static partial class BodyShapes
 {
+    public static readonly uint[] PresetItemKeys = [0x36313cc7, 0x02484ea6, 0x6b3fb5a6, 0x179c8d5c, 0x63d3733d];
+    public const uint PresetStruct = 0x890b5009;
+    public const uint PresetMapStruct = 0x101;
+    public const uint PresetMapEntries = 0x93c495af;
+    public const uint PresetMapKey = 0x6098a50e;
+    public const uint PresetMapItem = 0x063fa3f2;
+    public const uint PresetValues = 0x24b9ad8a;
+    public const uint PresetRigInputs = 0xf8586c9e;
+    public const uint PresetFloatValue = 0x6e384cc5;
+    public const uint RigInputType = 0xef3665c9;
+    public const uint RigInputFloat = 0x1856a200;
+    public const uint FieldName = 0xacec22be;
+    public const uint FieldValue = 0xf4e53011;
+
     public const string HeadScale = "gcheadscale";
     public const float HeadScaleMinimum = -0.5f;
     public const string PresetPrefix = "PED_BODYSHAPE_";
@@ -33,6 +50,10 @@ public static partial class BodyShapes
     public const string MaleBodyRig = "anim/rig/generated/source/ped/human/male/body/LOD0_Body_Shapes_Male";
     public const string FemaleGarmentRig = "anim/rig/generated/source/ped/human/female/garment/GarmentSurfaceFemale";
     public const string MaleGarmentRig = "anim/rig/generated/source/ped/human/male/garment/GarmentSurfaceMale";
+    public const string MouthRig = "anim/rig/canonical/source/ped/human/male/body/Mouth_Shapes_Male";
+    public const string TeethRig = "anim/rig/canonical/source/ped/human/male/body/Teeth_Shapes_Male";
+    public const string FemaleFaceRig = "anim/rig/canonical/source/ped/human/female/facial/LOD0_Face_Shapes_Female";
+    public const string MaleFaceRig = "anim/rig/canonical/source/ped/human/male/facial/LOD0_Face_Shapes_Male";
 
     public static IReadOnlyList<BodyControl> Controls { get; } =
     [
@@ -139,6 +160,90 @@ public static partial class BodyShapes
         return result;
     }
 
+    private static JsonNode? Field(JsonNode? o, uint hash, string? name = null) =>
+        o is not JsonObject j ? null : name is not null && j[name] is { } n ? n : j[hash.ToString("x8")] ?? j[World.FieldNames.Of(hash)];
+
+    private static uint? AsU32(JsonNode? n) => n is JsonValue v && v.TryGetValue<long>(out long x) ? (uint)x : n is JsonValue u && u.TryGetValue<uint>(out uint y) ? y : null;
+
+    private static float? AsFloat(JsonNode? n) => n switch
+    {
+        JsonValue v when v.TryGetValue<double>(out double d) => (float)d,
+        JsonValue v when v.TryGetValue<float>(out float f) => f,
+        JsonArray { Count: > 0 } a => AsFloat(a[0]),
+        _ => null,
+    };
+
+    public static void ReadPresetItems(World.PsoFile pso, Dictionary<uint, PresetItem> into)
+    {
+        if (!pso.Structs.ContainsKey(PresetStruct)) return;
+        var json = new World.MetaJson(pso);
+        foreach (var map in json.All(PresetMapStruct))
+            if (Field(map, PresetMapEntries) is JsonArray entries)
+                foreach (var e in entries)
+                {
+                    if (AsU32(Field(e, PresetMapKey)) is not { } key || Field(e, PresetMapItem) is not JsonObject item) continue;
+                    var controls = new List<(uint, float)>();
+                    if (Field(item, PresetValues) is JsonArray values)
+                        foreach (var v in values)
+                            if (v is JsonObject o && o["_struct"]?.GetValue<string>() == PresetFloatValue.ToString("x8")
+                                && AsU32(Field(o, FieldName, "Name")) is { } n && AsFloat(Field(o, FieldValue, "Value")) is { } f)
+                                controls.Add((n, f));
+                    var floats = new List<(uint, float)>();
+                    if (Field(item, PresetRigInputs) is JsonArray inputs)
+                        foreach (var v in inputs)
+                            if (AsU32(Field(v, RigInputType, "Type")) == RigInputFloat && AsU32(Field(v, FieldName, "Name")) is { } n && AsFloat(Field(v, FieldValue, "Value")) is { } f && float.IsFinite(f))
+                                floats.Add((n, f));
+                    into.TryAdd(key, new PresetItem(controls, floats));
+                }
+    }
+
+    public static Dictionary<uint, PresetItem> PresetItems(string root, IReadOnlyList<IndexEntry> index)
+    {
+        var table = new Dictionary<uint, PresetItem>();
+        var marker = BitConverter.GetBytes(PresetStruct);
+        foreach (var e in index.Where(e => e.Kind == ResourceKind.Pso && e.Archive.EndsWith("anim.rpf", StringComparison.OrdinalIgnoreCase)))
+        {
+            try
+            {
+                var data = e.ReadAll(Path.Combine(root, e.Archive));
+                if (data.AsSpan().IndexOf(marker) >= 0 && World.PsoFile.Parse(data) is { } pso) ReadPresetItems(pso, table);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException)
+            {
+            }
+        }
+        return table;
+    }
+
+    public static bool SetsBody(PresetItem item) => item.Controls.Any(c => Controls.Any(k => Joaat.Hash(k.Name) == c.Control));
+
+    public static BodyPreset? FromItems(IReadOnlyDictionary<uint, PresetItem> table, IEnumerable<uint> items, string key = "wardrobe")
+    {
+        var values = new List<(string Control, float Value)>();
+        bool found = false;
+        foreach (uint it in items)
+        {
+            if (!table.TryGetValue(it, out var item)) continue;
+            found = true;
+            foreach (var (n, v) in item.Controls)
+                if (Controls.FirstOrDefault(c => Joaat.Hash(c.Name) == n) is { } c)
+                {
+                    values.RemoveAll(x => x.Control == c.Name);
+                    values.Add((c.Name, v));
+                }
+        }
+        return found ? new BodyPreset(key, values) : null;
+    }
+
+    public static Dictionary<uint, float> RigFloats(IReadOnlyDictionary<uint, PresetItem> table, IEnumerable<uint> items)
+    {
+        var result = new Dictionary<uint, float>();
+        foreach (uint it in items)
+            if (table.TryGetValue(it, out var item))
+                foreach (var (n, v) in item.RigFloats) result[n] = v;
+        return result;
+    }
+
     public static BodyPreset? ForProfile(string xml, uint profileHash)
     {
         foreach (var (word, preset) in Profiles(xml))
@@ -188,10 +293,16 @@ public static partial class BodyShapes
         return null;
     }
 
-    public static RageResource? RigDictionary(string root, IReadOnlyList<IndexEntry> index, string cacheDir)
+    public static RageResource? RigDictionary(string root, IReadOnlyList<IndexEntry> index, string cacheDir) =>
+        RigDictionary(root, index, cacheDir, FemaleBodyRig, "rigdictionary.txt", 1 << 20);
+
+    public static RageResource? FaceRigDictionary(string root, IReadOnlyList<IndexEntry> index, string cacheDir) =>
+        RigDictionary(root, index, cacheDir, MouthRig, "facerigdictionary.txt", 512 << 10);
+
+    private static RageResource? RigDictionary(string root, IReadOnlyList<IndexEntry> index, string cacheDir, string probe, string cacheName, ulong minSize)
     {
-        string cache = Path.Combine(cacheDir, "rigdictionary.txt");
-        var candidates = index.Where(e => e.Archive.EndsWith("anim.rpf", StringComparison.OrdinalIgnoreCase) && e.Size >= 1 << 20 && e.Kind is ResourceKind.RageObj or ResourceKind.Resource)
+        string cache = Path.Combine(cacheDir, cacheName);
+        var candidates = index.Where(e => e.Archive.EndsWith("anim.rpf", StringComparison.OrdinalIgnoreCase) && e.Size >= minSize && e.Kind is ResourceKind.RageObj or ResourceKind.Resource)
             .OrderByDescending(e => e.Size).ToList();
         if (File.Exists(cache) && ulong.TryParse(File.ReadAllText(cache).Trim(), out ulong known) && candidates.FirstOrDefault(e => e.Offset == known) is { } cached)
             candidates.Insert(0, cached);
@@ -200,7 +311,7 @@ public static partial class BodyShapes
             try
             {
                 var r = e.Load(Path.Combine(root, e.Archive), withGfx: false);
-                if (DictionaryRig(r, FemaleBodyRig) is null) continue;
+                if (DictionaryRig(r, probe) is null) continue;
                 Directory.CreateDirectory(cacheDir);
                 File.WriteAllText(cache, e.Offset.ToString());
                 return r;
@@ -214,7 +325,11 @@ public static partial class BodyShapes
 
     public static uint BoneHash(Bone b) => string.IsNullOrEmpty(b.Name) ? b.NameHash : Joaat.Hash(b.Name);
 
-    public static Dictionary<int, BoneLocal> Shape(Skeleton skeleton, IEnumerable<RigProgram> rigs, IReadOnlyDictionary<uint, float> inputs)
+    public static Dictionary<int, BoneLocal> Shape(Skeleton skeleton, IEnumerable<RigProgram> rigs, IReadOnlyDictionary<uint, float> inputs) =>
+        Shape(skeleton, rigs, inputs, null, null);
+
+    public static Dictionary<int, BoneLocal> Shape(Skeleton skeleton, IEnumerable<RigProgram> rigs, IReadOnlyDictionary<uint, float> inputs,
+        IReadOnlyDictionary<uint, Vector2>? controls, IReadOnlyDictionary<uint, BoneLocal>? start)
     {
         var byHash = new Dictionary<uint, int>();
         for (int i = 0; i < skeleton.Bones.Count; i++) byHash.TryAdd(BoneHash(skeleton.Bones[i]), i);
@@ -222,11 +337,11 @@ public static partial class BodyShapes
         foreach (var (h, i) in byHash)
         {
             var b = skeleton.Bones[i];
-            locals[h] = new BoneLocal(b.Translation, b.Rotation, b.Scale);
+            locals[h] = start is not null && start.TryGetValue(h, out var s) ? s : new BoneLocal(b.Translation, b.Rotation, b.Scale);
         }
         var changed = new Dictionary<int, BoneLocal>();
         foreach (var rig in rigs)
-            foreach (var (c, v) in rig.Run(locals, inputs))
+            foreach (var (c, v) in rig.Run(locals, inputs, controls))
             {
                 var cur = locals.TryGetValue(c.Hash, out var l) ? l : new BoneLocal(Vector3.Zero, Quaternion.Identity, Vector3.One);
                 var next = c.Kind switch
@@ -237,10 +352,14 @@ public static partial class BodyShapes
                     _ => cur,
                 };
                 locals[c.Hash] = next;
-                if (byHash.TryGetValue(c.Hash, out int bi) && !Same(next, skeleton.Bones[bi])) changed[bi] = next;
+                if (byHash.TryGetValue(c.Hash, out int bi) && (start is not null && start.TryGetValue(c.Hash, out var was) ? !Same(next, was) : !Same(next, skeleton.Bones[bi]))) changed[bi] = next;
             }
         return changed;
     }
+
+    private static bool Same(BoneLocal l, BoneLocal b) =>
+        Vector3.DistanceSquared(l.Translation, b.Translation) < 1e-12f && Vector3.DistanceSquared(l.Scale, b.Scale) < 1e-12f
+        && MathF.Abs(MathF.Abs(Quaternion.Dot(l.Rotation, b.Rotation)) - 1) < 1e-6f;
 
     private static bool Same(BoneLocal l, Bone b) =>
         Vector3.DistanceSquared(l.Translation, b.Translation) < 1e-12f && Vector3.DistanceSquared(l.Scale, b.Scale) < 1e-12f

@@ -178,17 +178,20 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
         StopAnimation();
         if (name is null || _poser is null || _clipDictionary?.Clips.FirstOrDefault(c => c.Name == name) is not { } clip) return;
         _poser.Play(clip);
-        if (_poser.Duration <= 0)
+        float duration = MathF.Max(_poser.Duration, SetClipFace(clip));
+        if (duration <= 0)
         {
             AnimationInfo = $"{name}: no track drives this skeleton";
             return;
         }
-        AnimationInfo = $"{name}: {_poser.Duration:F2} s on {_poser.SkinnedMeshes} meshes";
+        AnimationInfo = $"{name}: {duration:F2} s on {_poser.SkinnedMeshes} meshes" + ClipFaceInfo;
         _playClock.Restart();
         _timer = new Avalonia.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(33), Avalonia.Threading.DispatcherPriority.Render, (_, _) =>
         {
-            if (_poser is not { Duration: > 0 } poser) return;
-            poser.Apply((float)(_playClock.Elapsed.TotalSeconds % poser.Duration));
+            if (_poser is not { } poser) return;
+            float time = (float)(_playClock.Elapsed.TotalSeconds % duration);
+            DriveFace(time);
+            poser.Apply(time);
             PoseChanged?.Invoke();
         });
         _timer.Start();
@@ -213,6 +216,7 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
     {
         _timer?.Stop();
         _timer = null;
+        SetClipFace(null);
         if (_poser is not null)
         {
             _poser.Rest();
