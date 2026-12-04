@@ -26,7 +26,7 @@ public static class Rpf8Bands
         ? (compressed ? CompressedResourceChunk : outputSize)
         : (compressed ? CompressedBinaryChunk : PlainBinaryChunk);
 
-    public static List<(long Start, long End)> Ranges(byte config, long size, long chunkSize)
+    public static List<(long Start, long End)> Ranges(byte config, long size, long chunkSize, long chunkShift = 0)
     {
         var layout = Unpack(config);
         var ranges = new List<(long, long)>();
@@ -52,7 +52,7 @@ public static class Rpf8Bands
         {
             if (layout.Stride == chunkSize && tail < layout.Stride && layout.Stride < size)
             {
-                cursor = layout.Stride;
+                cursor = layout.Stride - chunkShift;
             }
             else
             {
@@ -66,10 +66,10 @@ public static class Rpf8Bands
         return ranges;
     }
 
-    public static void Decrypt(Rpf8BlockCipher cipher, Span<byte> data, byte config, long chunkSize)
+    public static void Decrypt(Rpf8BlockCipher cipher, Span<byte> data, byte config, long chunkSize, long chunkShift = 0)
     {
         var chain = cipher.InitialIv;
-        foreach (var (start, end) in Ranges(config, data.Length, chunkSize))
+        foreach (var (start, end) in Ranges(config, data.Length, chunkSize, chunkShift))
             cipher.Decrypt(data[(int)start..(int)end], ref chain);
     }
 }

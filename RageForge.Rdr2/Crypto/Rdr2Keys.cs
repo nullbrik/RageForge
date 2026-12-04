@@ -1,5 +1,6 @@
 /* RAGEFORGE - RDR2 Keys */
 
+using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Security.Cryptography;
 
@@ -131,10 +132,10 @@ public sealed class Rdr2Keys
             throw new InvalidDataException($"RDR2 key data is {plain.Length} bytes, expected {PlainSize}.");
         var keySets = new ulong[KeySetCount * KeySetWords];
         for (int i = 0; i < keySets.Length; i++)
-            keySets[i] = BitConverter.ToUInt64(plain.Slice(i * 8, 8));
+            keySets[i] = BinaryPrimitives.ReadUInt64LittleEndian(plain.Slice(i * 8, 8));
         int ivAt = KeySetCount * KeySetBytes;
-        ulong ivLow = BitConverter.ToUInt64(plain.Slice(ivAt, 8));
-        ulong ivHigh = BitConverter.ToUInt64(plain.Slice(ivAt + 8, 8));
+        ulong ivLow = BinaryPrimitives.ReadUInt64LittleEndian(plain.Slice(ivAt, 8));
+        ulong ivHigh = BinaryPrimitives.ReadUInt64LittleEndian(plain.Slice(ivAt + 8, 8));
         var tables = Rpf8TableSet.Read(plain.Slice(KeyBlockBytes, Rpf8TableSet.Size));
         return new Rdr2Keys(aesKey, keySets, ivLow, ivHigh, tables);
     }

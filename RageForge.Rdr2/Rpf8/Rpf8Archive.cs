@@ -166,7 +166,8 @@ public sealed class Rpf8Archive : IDisposable
             if (entry.IsSignatureProtected && stored.Length > SignatureSize)
                 Array.Resize(ref stored, stored.Length - SignatureSize);
             var cipher = RequireKeys().Cipher(Platform, entry.KeyId);
-            Rpf8Bands.Decrypt(cipher, stored, entry.Config, Rpf8Bands.ChunkSize(entry.IsResource, entry.IsCompressed, output));
+            Rpf8Bands.Decrypt(cipher, stored, entry.Config, Rpf8Bands.ChunkSize(entry.IsResource, entry.IsCompressed, output),
+                entry.IsResource ? Rsc8Header.Size : 0);
         }
         return entry.Compressor switch
         {
