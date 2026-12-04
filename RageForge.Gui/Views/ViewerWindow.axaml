@@ -77,6 +77,8 @@
                     </Button>
 
                     <CheckBox IsVisible="{Binding IsShader}" IsChecked="{Binding ShowHlsl}" Content="Pseudo-HLSL" Margin="6,0" />
+                    <CheckBox Name="ViewerD3D12Toggle" IsVisible="{Binding IsModel}" Content="D3D12 (preview)" Margin="6,0"
+                              ToolTip.Tip="Draw the model with the new Direct3D 12 renderer instead of the OpenGL viewport" />
                 </StackPanel>
             </DockPanel>
         </Border>
@@ -95,7 +97,12 @@
         <Panel>
 
             <Panel IsVisible="{Binding IsModel}" Background="{DynamicResource RfViewport}">
-                <c:ModelViewport Name="Gpu" Meshes="{Binding Meshes}" Scene="{Binding Scene}" IsVisible="{Binding !UseSoftware}" PaintOverride="{Binding Garage.PaintOverride}" />
+                <Panel IsVisible="{Binding !UseSoftware}">
+                    <c:ModelViewport Name="Gpu" Meshes="{Binding Meshes}" Scene="{Binding Scene}" IsVisible="{Binding !#ViewerD3D12Toggle.IsChecked}" PaintOverride="{Binding Garage.PaintOverride}" />
+                    <c:D3D12Viewport Name="GpuD3D12" IsVisible="{Binding #ViewerD3D12Toggle.IsChecked}" Meshes="{Binding Meshes}"
+                                     ViewMode="{Binding #Gpu.ViewMode}" LightingPreset="{Binding #Gpu.LightingPreset}" PhysicalSky="{Binding #Gpu.PhysicalSky}"
+                                     ScreenOcclusion="{Binding #Gpu.ScreenOcclusion}" GameMaterials="{Binding #Gpu.GameMaterials}" />
+                </Panel>
                 <c:ViewportLookMenu Target="{Binding #Gpu}" IsVisible="{Binding !UseSoftware}" />
                 <Border Name="Viewport" IsVisible="{Binding UseSoftware}" Background="Transparent" ClipToBounds="True">
                     <Image Source="{Binding Image}" Stretch="Uniform" IsHitTestVisible="False" />

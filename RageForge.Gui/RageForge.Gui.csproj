@@ -38,6 +38,8 @@
     <ProjectReference Include="..\RageForge.Gta6.Export\RageForge.Gta6.Export.csproj" />
     <ProjectReference Include="..\RageForge.Rdr2\RageForge.Rdr2.csproj" />
     <ProjectReference Include="..\RageForge.Rdr2.Export\RageForge.Rdr2.Export.csproj" />
+    <ProjectReference Include="..\RageForge.Render\RageForge.Render.csproj" />
+    <ProjectReference Include="..\RageForge.Render.D3D12\RageForge.Render.D3D12.csproj" />
   </ItemGroup>
 
 </Project>

@@ -28,6 +28,7 @@ public partial class ViewerWindow : Window
         ResetViewButton.Click += (_, _) =>
         {
             Gpu.ResetView();
+            GpuD3D12.ResetView();
             Vm?.ResetView();
         };
         Gpu.SceneLost += () => Avalonia.Threading.Dispatcher.UIThread.Post(() => Vm?.ReloadScene());
@@ -39,7 +40,7 @@ public partial class ViewerWindow : Window
             {
                 if (e.PropertyName != nameof(PreviewViewModel.IsModel) || !vm.IsModel) return;
                 await Task.Delay(2000);
-                if (!Gpu.IsReady)
+                if (!Gpu.IsReady && ViewerD3D12Toggle.IsChecked != true)
                     vm.UseSoftware = true;
             };
         };

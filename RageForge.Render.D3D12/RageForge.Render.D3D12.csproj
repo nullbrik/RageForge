@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>RageForge.Render.D3D12</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Shaders\*.hlsl;Shaders\*.hlsli" LogicalName="Shaders.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Vortice.Direct3D12" />
+    <PackageReference Include="Vortice.DXGI" />
+    <PackageReference Include="Vortice.Dxc" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\RageForge.Render\RageForge.Render.csproj" />
+  </ItemGroup>
+
+</Project>

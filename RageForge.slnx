@@ -8,4 +8,6 @@
   <Project Path="RageForge.Rdr2.Export/RageForge.Rdr2.Export.csproj" />
   <Project Path="RageForge.Gta6.Export/RageForge.Gta6.Export.csproj" />
   <Project Path="RageForge.Gui/RageForge.Gui.csproj" />
+  <Project Path="RageForge.Render/RageForge.Render.csproj" />
+  <Project Path="RageForge.Render.D3D12/RageForge.Render.D3D12.csproj" />
 </Solution>

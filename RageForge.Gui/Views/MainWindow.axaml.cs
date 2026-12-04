@@ -84,11 +84,13 @@ public partial class MainWindow : Window
         DataContextChanged += (_, _) =>
         {
             if (Vm is { } model) model.Peds.PoseChanged += PedViewport.RefreshPose;
+            if (Vm is { } posed) posed.Peds.PoseChanged += PedD3D12Viewport.RefreshPose;
         };
         DataContextChanged += (_, _) =>
         {
             if (Vm is not { } lookVm) return;
             PedViewport.WeatherAtmosphere = lookVm.World.AtmosphereFor;
+            PedD3D12Viewport.WeatherAtmosphere = lookVm.World.AtmosphereFor;
             PedViewport.PropertyChanged += (_, e) =>
             {
                 if (e.Property == RageForge.Gui.Controls.ModelViewport.LightingPresetProperty) _ = lookVm.World.LoadWeatherAsync();
@@ -166,6 +168,7 @@ public partial class MainWindow : Window
             GameWorldViewport.StartView = value;
             WorldViewport.StartView = value;
             PedViewport.StartView = value;
+            PedD3D12Viewport.StartView = value;
         }
     }
 
