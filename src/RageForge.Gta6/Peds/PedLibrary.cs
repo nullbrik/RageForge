@@ -30,7 +30,7 @@ public sealed record PedPiece(IndexEntry Entry, PedSlot Slot)
     public string Name => Entry.Name;
 }
 
-public sealed record PedCharacter(string Name, PedKind Kind, string Body, IReadOnlyList<PedPiece> Pieces)
+public sealed record PedCharacter(string Name, PedKind Kind, string Body, IReadOnlyList<PedPiece> Pieces, ulong WardrobeId = 0)
 {
     public string KindLabel => Kind switch
     {
@@ -84,6 +84,45 @@ public static partial class PedLibrary
         result.AddRange(WorldPeds(drawables));
         result.AddRange(Animals(drawables));
         return [.. result.OrderBy(c => c.Kind).ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase)];
+    }
+
+    public static List<PedCharacter> Build(IReadOnlyList<IndexEntry> index, ModelWardrobes wardrobes)
+    {
+        var dressed = new List<PedCharacter>();
+        foreach (var model in wardrobes.Models)
+        {
+            if (wardrobes.Parts(model.Id) is not { Count: > 0 } parts) continue;
+            dressed.Add(FromParts(Label(model, parts), model.Name, parts, model.Id));
+        }
+        var known = dressed.Select(c => c.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var rest = Build(index).Where(c => !known.Contains(c.Name));
+        return [.. dressed.Concat(rest).OrderBy(c => c.Kind).ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase)];
+    }
+
+    public static PedCharacter FromParts(string label, string? name, IReadOnlyList<IndexEntry> parts, ulong wardrobeId)
+    {
+        var kind = name is null ? PedKind.World
+            : name.StartsWith("cr", StringComparison.Ordinal) && name.Length > 3 && name[3] == '_' ? PedKind.Animal
+            : KindOf(name) ?? PedKind.World;
+        string body = parts.Select(p => Split(p.Name)?.Body).FirstOrDefault(b => b is not null) ?? string.Empty;
+        return new PedCharacter(label, kind, body,
+            [.. parts.Select(p => new PedPiece(p, SlotOf(p.Name)))], wardrobeId);
+    }
+
+    private static PedSlot SlotOf(string name)
+    {
+        if (ModelWardrobes.IsEyes(name)) return PedSlot.Eyes;
+        if (ModelWardrobes.IsHead(name)) return PedSlot.Head;
+        if (ModelWardrobes.IsSkin(name)) return PedSlot.Skin;
+        return ModelWardrobes.IsGarment(name) ? PedSlot.Clothing : PedSlot.Part;
+    }
+
+    private static string Label(WardrobeModel model, IReadOnlyList<IndexEntry> parts)
+    {
+        if (model.Name is { } name) return name;
+        var garment = parts.Select(p => p.Name).Where(ModelWardrobes.IsGarment).OrderByDescending(n => n.Length).FirstOrDefault();
+        string hint = garment is null ? "body" : string.Join('_', garment.Split('_').Take(3));
+        return $"{hint} #{model.Id >> 48:x4}";
     }
 
     public static (string Owner, string Type, string Body, string Tail)? Split(string name)

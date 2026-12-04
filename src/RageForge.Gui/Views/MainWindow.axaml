@@ -307,6 +307,9 @@
                 <Border HorizontalAlignment="Right" VerticalAlignment="Top" Width="300" Margin="8" Padding="8" CornerRadius="4"
                         Background="#CC1E1E22">
                     <StackPanel Spacing="6">
+                        <TextBlock Text="Outfit" FontWeight="SemiBold" Foreground="White" IsVisible="{Binding HasOutfits}" />
+                        <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding Outfits}" SelectedIndex="{Binding SelectedOutfit}"
+                                  PlaceholderText="Default outfit" IsVisible="{Binding HasOutfits}" />
                         <TextBlock Text="Animation" FontWeight="SemiBold" Foreground="White" />
                         <TextBox Text="{Binding AnimationSearch}" PlaceholderText="Dictionary (idle, walk, fast_rope...)" />
                         <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding AnimationDictionaries}" SelectedItem="{Binding SelectedDictionary}"

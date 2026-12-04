@@ -8,6 +8,11 @@ using RageForge.Gta6.World;
 
 namespace RageForge.Gta6.Peds;
 
+public sealed record WardrobeModel(ulong Id, string? Name, IndexEntry Wardrobe)
+{
+    public string Label => Name ?? $"ped_{Id:x16}";
+}
+
 public sealed class ModelWardrobes
 {
     public const uint ItemStruct = 0xf795e8ba;
@@ -20,26 +25,98 @@ public sealed class ModelWardrobes
     public const uint AssetGuid = 0x41acf8eb;
     public const uint Links = 0xfb5bb20d;
     public const uint OutfitVariation = 0xfc7eaa76;
+    public const uint Tags = 0x12f85293;
+    public const uint TagKey = 0x6098a50e;
+    public const uint TagValues = 0x063fa3f2;
+    public const uint HeadTag = 0x4bfd27dd;
+    public const uint HairTag = 0x023e5a2f;
+    public const uint GarmentTag = 0x2a8cdb1d;
+    public const uint LashTag = 0x2cd31b46;
+    public const uint MaterialPreset = 0xe13ebaf8;
     private const string Archive = "packs.rpf";
     private const int CacheVersion = 1;
 
     private readonly string _root;
     private readonly Dictionary<ulong, IndexEntry> _byFileId;
     private readonly Dictionary<ulong, IndexEntry> _models;
+    private readonly Dictionary<uint, IndexEntry> _prefixes;
     private readonly List<uint[]> _outfits;
     private readonly Dictionary<uint, IndexEntry> _variations;
     private readonly ConcurrentDictionary<IndexEntry, MetaReader?> _metas = new(ReferenceEqualityComparer.Instance);
 
-    private ModelWardrobes(string root, Dictionary<ulong, IndexEntry> byFileId, Dictionary<ulong, IndexEntry> models, List<uint[]> outfits, Dictionary<uint, IndexEntry> variations)
+    public IReadOnlyList<WardrobeModel> Models { get; }
+
+    private ModelWardrobes(string root, Dictionary<ulong, IndexEntry> byFileId, Dictionary<ulong, IndexEntry> models, List<uint[]> outfits, Dictionary<uint, IndexEntry> variations,
+        IEnumerable<string> candidateNames)
     {
         _root = root;
         _byFileId = byFileId;
         _models = models;
         _outfits = outfits;
         _variations = variations;
+        _prefixes = Prefixes(models.Values.Where(e => e.Archive == Archive));
+        var wardrobes = variations.Values.Distinct().ToHashSet(ReferenceEqualityComparer.Instance);
+        var ids = byFileId.Where(x => wardrobes.Contains(x.Value)).ToDictionary(x => x.Key, x => x.Value);
+        var names = new Dictionary<ulong, string>();
+        foreach (var candidate in candidateNames)
+        {
+            ulong id = Murmur3.NameId(candidate);
+            if (ids.ContainsKey(id)) names.TryAdd(id, candidate);
+        }
+        Models = [.. ids.Select(x => new WardrobeModel(x.Key, names.GetValueOrDefault(x.Key), x.Value))
+            .OrderBy(m => m.Name is null ? 1 : 0).ThenBy(m => m.Label, StringComparer.Ordinal)];
     }
 
-    public static ModelWardrobes Load(string root, IReadOnlyList<IndexEntry> index, string cacheDir)
+    public static Dictionary<uint, IndexEntry> Prefixes(IEnumerable<IndexEntry> drawables)
+    {
+        var best = new Dictionary<uint, IndexEntry>();
+        var exact = new Dictionary<uint, IndexEntry>();
+        foreach (var e in drawables)
+        {
+            string name = e.Name.ToLowerInvariant();
+            exact.TryAdd(Joaat.Hash(name), e);
+            if (name.EndsWith("_full", StringComparison.Ordinal)) exact.TryAdd(Joaat.Hash(name[..^5]), e);
+            for (int cut = name.IndexOf('_'); cut > 0; cut = name.IndexOf('_', cut + 1))
+            {
+                uint key = Joaat.Hash(name[..cut]);
+                if (!best.TryGetValue(key, out var current) || Better(e.Name, current.Name)) best[key] = e;
+            }
+        }
+        foreach (var (key, e) in exact) best[key] = e;
+        return best;
+    }
+
+    private static bool Better(string candidate, string current)
+    {
+        bool full = candidate.EndsWith("_full", StringComparison.OrdinalIgnoreCase), currentFull = current.EndsWith("_full", StringComparison.OrdinalIgnoreCase);
+        if (full != currentFull) return full;
+        bool fp = IsFirstPerson(candidate), currentFp = IsFirstPerson(current);
+        if (fp != currentFp) return !fp;
+        return candidate.Length < current.Length || candidate.Length == current.Length && string.CompareOrdinal(candidate, current) < 0;
+    }
+
+    public static bool IsFirstPerson(string name) => name.EndsWith("_fp", StringComparison.OrdinalIgnoreCase) || name.Contains("_fp_", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsHidden(string name) => name.StartsWith("invisible_", StringComparison.OrdinalIgnoreCase) || name.StartsWith("eyecaps", StringComparison.OrdinalIgnoreCase)
+        || name.Contains("hiddenpoly", StringComparison.OrdinalIgnoreCase) || IsFirstPerson(name);
+
+    public static IEnumerable<string> CandidateNames(IEnumerable<string> names)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var raw in names)
+        {
+            string name = raw.ToLowerInvariant();
+            for (int cut = name.IndexOf('_'); cut > 0; cut = name.IndexOf('_', cut + 1))
+            {
+                string prefix = name[..cut];
+                if (seen.Add(prefix)) yield return prefix;
+                if (!prefix.StartsWith("cs_", StringComparison.Ordinal) && seen.Add("cs_" + prefix)) yield return "cs_" + prefix;
+            }
+            if (seen.Add(name)) yield return name;
+        }
+    }
+
+    public static ModelWardrobes Load(string root, IReadOnlyList<IndexEntry> index, string cacheDir, IEnumerable<string>? extraNames = null)
     {
         var packs = index.Where(e => e.Archive == Archive).GroupBy(e => e.Offset).ToDictionary(g => g.Key, g => g.First());
         var byFileId = new Dictionary<ulong, IndexEntry>();
@@ -53,7 +130,9 @@ public sealed class ModelWardrobes
         var outfits = new List<uint[]>();
         foreach (var e in packs.Values.Where(e => e.Kind == ResourceKind.Pso))
         {
-            var data = e.ReadAll(Path.Combine(root, e.Archive));
+            byte[] data;
+            try { data = e.ReadAll(Path.Combine(root, e.Archive)); }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or ArgumentException) { continue; }
             if (data.AsSpan().IndexOf(BitConverter.GetBytes(OutfitStruct)) < 0 || PsoFile.Parse(data) is not { } pso) continue;
             if (!pso.Structs.TryGetValue(OutfitStruct, out var outfit) || MetaReader.Member(outfit, OutfitVariation) is not { } variation) continue;
             foreach (var entry in pso.Structs.Values.Where(s => s.Members.Any(m => m.Name == 0x063fa3f2 && (m.Type & 0xff) == 0x5c)))
@@ -67,7 +146,8 @@ public sealed class ModelWardrobes
                 }
             }
         }
-        return new ModelWardrobes(root, byFileId, models, outfits, VariationIndex(root, packs.Values, cacheDir));
+        var candidates = CandidateNames(index.Where(e => e.Tag is "dr" or "ft").Select(e => e.Name).Concat(extraNames ?? []));
+        return new ModelWardrobes(root, byFileId, models, outfits, VariationIndex(root, packs.Values, cacheDir), candidates);
     }
 
     private static Dictionary<uint, IndexEntry> VariationIndex(string root, IEnumerable<IndexEntry> packs, string cacheDir)
@@ -111,6 +191,13 @@ public sealed class ModelWardrobes
 
     public bool HasVariation(uint variation) => _variations.ContainsKey(variation);
 
+    public IReadOnlyList<uint> Outfits(ulong modelId)
+    {
+        if (!_byFileId.TryGetValue(modelId, out var wardrobe) || Meta(wardrobe) is not { } meta || !meta.Has(VariationStruct)) return [];
+        var own = meta.Objects(VariationStruct).Select(o => meta.Resource.U32(o)).ToHashSet();
+        return _outfits.FirstOrDefault(l => l.Length > 0 && own.Contains(l[0])) is { } list ? list : [];
+    }
+
     public List<IndexEntry>? Parts(ulong modelId, uint variation = 0)
     {
         if (_models.TryGetValue(modelId, out var direct)) return [direct];
@@ -135,6 +222,15 @@ public sealed class ModelWardrobes
         }
         return first;
     }
+
+    public static bool IsHeadTemplate(string name) => name.StartsWith("head_", StringComparison.OrdinalIgnoreCase) && name.Contains("_base_", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsEyes(string name) => name.Contains("_eyes", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsHead(string name) => !IsEyes(name) && !IsHeadTemplate(name) && (name.StartsWith("head_", StringComparison.OrdinalIgnoreCase) || name.Contains("_head_", StringComparison.OrdinalIgnoreCase));
+
+    public static bool IsSkin(string name) => name.StartsWith("hand_", StringComparison.OrdinalIgnoreCase) || name.StartsWith("feet_", StringComparison.OrdinalIgnoreCase)
+        || name.StartsWith("body", StringComparison.OrdinalIgnoreCase);
 
     private static readonly string[] BodyWords = ["head_", "hand_", "feet_", "eyecaps", "teeth", "lashes", "brows", "bodyhair", "bodygenitals", "bodynipples", "invisible_", "hair", "beard", "leghair", "_eyes"];
 
@@ -170,19 +266,34 @@ public sealed class ModelWardrobes
     private IndexEntry? Drawable(MetaReader meta, Dictionary<uint, int> items, int item)
     {
         var r = meta.Resource;
-        for (int guard = 0; guard < 8; guard++)
+        var chain = new List<int> { item };
+        while (chain.Count < 8)
         {
-            if (meta.Struct(ItemStruct) is not { } def || MetaReader.Member(def, States) is null) return null;
-            foreach (var (state, _) in meta.Array(ItemStruct, item, States))
-            {
-                var stateDef = meta.Struct(0x37e52277);
-                int asset = stateDef is not null && MetaReader.Member(stateDef, StateAsset) is { } a ? a.Offset : 8;
-                ulong guid = r.U64(state + asset);
-                if (guid != 0 && _models.TryGetValue(guid, out var model)) return model;
-            }
-            uint parent = r.U32(item + 4);
-            if (parent == 0 || !items.TryGetValue(parent, out item)) return null;
+            int last = chain[^1];
+            int next = -1;
+            foreach (uint link in new[] { r.U32(last + 4), meta.U32(ItemStruct, last, MaterialPreset) ?? 0 })
+                if (link != 0 && items.TryGetValue(link, out int found) && !chain.Contains(found)) { next = found; break; }
+            if (next < 0) break;
+            chain.Add(next);
         }
-        return null;
+        IndexEntry? byGuid = null;
+        int asset = meta.Struct(0x37e52277) is { } stateDef && MetaReader.Member(stateDef, StateAsset) is { } a ? a.Offset : 8;
+        foreach (int link in chain)
+        {
+            foreach (var (state, _) in meta.Array(ItemStruct, link, States))
+                if (r.U64(state + asset) is var guid and not 0 && _models.TryGetValue(guid, out var model)) { byGuid = model; break; }
+            if (byGuid is not null) break;
+        }
+        if (byGuid is not null && IsFirstPerson(byGuid.Name)) return null;
+        if (byGuid is not null && !IsHeadTemplate(byGuid.Name)) return IsHidden(byGuid.Name) ? null : byGuid;
+        foreach (uint key in new[] { HeadTag, HairTag, GarmentTag, LashTag })
+            foreach (int link in chain)
+                foreach (var (entry, def) in meta.Map(ItemStruct, link, Tags))
+                {
+                    if (r.U32(entry + (MetaReader.Member(def, TagKey)?.Offset ?? 0)) != key) continue;
+                    foreach (uint value in meta.U32Array(def, entry, TagValues))
+                        if (_prefixes.TryGetValue(value, out var named) && !IsHidden(named.Name)) return named;
+                }
+        return byGuid is not null && !IsHidden(byGuid.Name) ? byGuid : null;
     }
 }

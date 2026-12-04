@@ -68,6 +68,25 @@ public sealed class MetaReader
     public ulong? U64(uint structName, int obj, uint member) =>
         Struct(structName) is { } def && Member(def, member) is { } m ? Resource.U64(obj + m.Offset) : null;
 
+    public IEnumerable<(int Offset, SchemaStruct Entry)> Map(uint structName, int obj, uint member)
+    {
+        if (Struct(structName) is not { } def || Member(def, member) is not { } m || (m.Type & 0xff) != 0x71) yield break;
+        int p = obj + m.Offset;
+        int count = Resource.U16(p + 16);
+        if (count is <= 0 or > 100_000 || TypedTarget(Resource.U64(p + 8)) is not var (entryName, at) || Struct(entryName) is not { Size: > 0 } entry) yield break;
+        for (int k = 0; k < count && at + (long)(k + 1) * entry.Size <= Resource.Sys.Length; k++)
+            yield return (at + k * entry.Size, entry);
+    }
+
+    public IEnumerable<uint> U32Array(SchemaStruct def, int obj, uint member)
+    {
+        if (Member(def, member) is not { } m || (m.Type & 0xff) != 0x5c) yield break;
+        int p = obj + m.Offset;
+        int count = (int)Resource.U32(p);
+        if (count is <= 0 or > 100_000 || Target(Resource.U64(p + 8)) is not { } at || at + 4L * count > Resource.Sys.Length) yield break;
+        for (int k = 0; k < count; k++) yield return Resource.U32(at + 4 * k);
+    }
+
     public IEnumerable<(int Offset, SchemaMember Element)> Array(uint structName, int obj, uint member)
     {
         if (Struct(structName) is not { } def || Member(def, member) is not { } m) yield break;
