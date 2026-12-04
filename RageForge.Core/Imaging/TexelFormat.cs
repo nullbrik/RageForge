@@ -22,6 +22,12 @@ public enum TexelFormat
     A8,
     Bgr5A1,
     B5G6R5,
+    R16,
+    R32F,
+    Rg16F,
+    Rgb10A2,
+    R11G11B10F,
+    Rgba32F,
     Unknown,
 }
 
@@ -38,10 +44,20 @@ public static class TexelFormats
     {
         TexelFormat.Bc1 or TexelFormat.Bc4 => 8,
         TexelFormat.Bc2 or TexelFormat.Bc3 or TexelFormat.Bc5 or TexelFormat.Bc6U or TexelFormat.Bc6S or TexelFormat.Bc7 => 16,
-        TexelFormat.Rgba8 or TexelFormat.Bgra8 => 4,
-        TexelFormat.Rg8 or TexelFormat.R16F or TexelFormat.Bgr5A1 or TexelFormat.B5G6R5 => 2,
+        TexelFormat.Rgba8 or TexelFormat.Bgra8 or TexelFormat.R32F or TexelFormat.Rg16F or TexelFormat.Rgb10A2 or TexelFormat.R11G11B10F => 4,
+        TexelFormat.Rg8 or TexelFormat.R16F or TexelFormat.R16 or TexelFormat.Bgr5A1 or TexelFormat.B5G6R5 => 2,
+        TexelFormat.Rgba32F => 16,
         TexelFormat.Rgba16F or TexelFormat.Rgba16 => 8,
         TexelFormat.R8 or TexelFormat.A8 => 1,
+        _ => 0,
+    };
+
+    public static int FloatChannels(this TexelFormat f) => f switch
+    {
+        TexelFormat.R16F or TexelFormat.R32F => 1,
+        TexelFormat.Rg16F => 2,
+        TexelFormat.R11G11B10F => 3,
+        TexelFormat.Rgba16F or TexelFormat.Rgba32F => 4,
         _ => 0,
     };
 

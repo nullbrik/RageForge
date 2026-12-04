@@ -52,31 +52,54 @@ public static class DdsWriter
         return file;
     }
 
-    public static byte[] WriteDxgi(uint dxgi, uint width, uint height, IReadOnlyList<byte[]> levels)
+    public static byte[] WriteDxgi(uint dxgi, uint width, uint height, IReadOnlyList<byte[]> levels) =>
+        WriteDxgi(dxgi, width, height, levels.Select(l => (IReadOnlyList<byte[]>)[l]).ToList(), DdsShape.Texture2D);
+
+    public static byte[] WriteDxgi(uint dxgi, uint width, uint height, IReadOnlyList<IReadOnlyList<byte[]>> levels, DdsShape shape)
     {
-        if (levels.Count == 0) throw new InvalidDataException("no mip level to write.");
-        long size = HeaderSize + Dx10Size + levels.Sum(l => (long)l.Length);
+        if (levels.Count == 0 || levels[0].Count == 0) throw new InvalidDataException("no mip level to write.");
+        int mips = levels.Count;
+        uint slices = (uint)levels[0].Count;
+        bool volume = shape == DdsShape.Volume;
+        bool cube = shape == DdsShape.Cube && slices % 6 == 0;
+        bool complex = mips > 1 || slices > 1;
+        long size = HeaderSize + Dx10Size + levels.Sum(l => l.Sum(s => (long)s.Length));
         var file = new byte[size];
         var h = file.AsSpan();
         BinaryPrimitives.WriteUInt32LittleEndian(h, 0x20534444);
         BinaryPrimitives.WriteUInt32LittleEndian(h[4..], 124);
-        BinaryPrimitives.WriteUInt32LittleEndian(h[8..], 0x1u | 0x2 | 0x4 | 0x1000 | 0x20000 | 0x80000);
+        BinaryPrimitives.WriteUInt32LittleEndian(h[8..], 0x1u | 0x2 | 0x4 | 0x1000 | 0x80000 | (mips > 1 ? 0x20000u : 0) | (volume ? 0x800000u : 0));
         BinaryPrimitives.WriteUInt32LittleEndian(h[12..], height);
         BinaryPrimitives.WriteUInt32LittleEndian(h[16..], width);
-        BinaryPrimitives.WriteUInt32LittleEndian(h[20..], (uint)levels[0].Length);
-        BinaryPrimitives.WriteUInt32LittleEndian(h[28..], (uint)levels.Count);
+        BinaryPrimitives.WriteUInt32LittleEndian(h[20..], (uint)levels[0][0].Length);
+        BinaryPrimitives.WriteUInt32LittleEndian(h[24..], volume ? slices : 0);
+        BinaryPrimitives.WriteUInt32LittleEndian(h[28..], (uint)mips);
         BinaryPrimitives.WriteUInt32LittleEndian(h[76..], 32);
         BinaryPrimitives.WriteUInt32LittleEndian(h[80..], 0x4);
         BinaryPrimitives.WriteUInt32LittleEndian(h[84..], Dx10FourCc);
-        BinaryPrimitives.WriteUInt32LittleEndian(h[108..], levels.Count > 1 ? 0x401008u : 0x1000u);
+        BinaryPrimitives.WriteUInt32LittleEndian(h[108..], 0x1000u | (mips > 1 ? 0x400000u : 0) | (complex ? 0x8u : 0));
+        BinaryPrimitives.WriteUInt32LittleEndian(h[112..], volume ? 0x200000u : cube ? 0xFE00u : 0);
         BinaryPrimitives.WriteUInt32LittleEndian(h[128..], dxgi);
-        BinaryPrimitives.WriteUInt32LittleEndian(h[132..], 3);
-        BinaryPrimitives.WriteUInt32LittleEndian(h[140..], 1);
+        BinaryPrimitives.WriteUInt32LittleEndian(h[132..], volume ? 4u : 3u);
+        BinaryPrimitives.WriteUInt32LittleEndian(h[136..], cube ? 0x4u : 0);
+        BinaryPrimitives.WriteUInt32LittleEndian(h[140..], volume ? 1 : cube ? slices / 6 : slices);
         int offset = HeaderSize + Dx10Size;
-        foreach (var level in levels)
+        void Put(byte[] data)
         {
-            level.CopyTo(file, offset);
-            offset += level.Length;
+            data.CopyTo(file, offset);
+            offset += data.Length;
+        }
+        if (volume)
+        {
+            foreach (var level in levels)
+                foreach (var slice in level)
+                    Put(slice);
+        }
+        else
+        {
+            for (int s = 0; s < slices; s++)
+                foreach (var level in levels)
+                    Put(level[s]);
         }
         return file;
     }
@@ -96,4 +119,11 @@ public static class DdsWriter
         Gta5TextureFormats.L8 => new Pixel(0x20000, 0, 8, 0xFF, 0, 0, 0),
         _ => null,
     };
+}
+
+public enum DdsShape
+{
+    Texture2D,
+    Cube,
+    Volume,
 }
