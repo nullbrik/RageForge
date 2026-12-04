@@ -31,6 +31,9 @@ if (args is ["toc", var tocRoot, var tocArchive, ..])
 if (TextCommands.Run(args) is { } textResult)
     return textResult;
 
+if (MediaCommands.Run(args) is { } mediaResult)
+    return mediaResult;
+
 if (Gta5Commands.Run(args) is { } gta5Result)
     return gta5Result;
 
@@ -180,6 +183,8 @@ if (args is ["info", var path])
 UserCommands.PrintUsage();
 Console.WriteLine();
 TextCommands.PrintUsage();
+Console.WriteLine();
+MediaCommands.PrintUsage();
 Console.WriteLine();
 Gta5Commands.PrintUsage();
 return args.Length == 0 ? 0 : 1;
