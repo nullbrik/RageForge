@@ -21,6 +21,61 @@ public sealed class AwcFile
 
     public static bool HasMagic(ReadOnlySpan<byte> b) => b.Length >= 16 && b[..4].SequenceEqual("ADAT"u8);
 
+    public static int HeaderLength(ReadOnlySpan<byte> b) => HasMagic(b) ? (int)Math.Min(BinaryPrimitives.ReadUInt32LittleEndian(b[12..]), int.MaxValue) : 0;
+
+    public static AwcFile? ParseStrict(ReadOnlySpan<byte> h)
+    {
+        if (!HasMagic(h)) return null;
+        uint flags = BinaryPrimitives.ReadUInt32LittleEndian(h[4..]);
+        int n = (int)Math.Min(BinaryPrimitives.ReadUInt32LittleEndian(h[8..]), int.MaxValue);
+        int hl = HeaderLength(h);
+        if (flags >> 24 != 0xFF || (flags & 0xFFFF) != 1 || n <= 0 || n > 20000 || hl < 16 || hl > 4 << 20 || h.Length < hl)
+            return null;
+        int p = 16;
+        if ((flags & 0x0040_0000) != 0) p += 4;
+        int first = -1;
+        if ((flags & 0x0001_0000) != 0) { first = p; p += 2 * n; }
+        if ((flags & 0x0020_0000) != 0) p += 4 * (n + 1);
+        if (p + 4L * n > hl) return null;
+        var ids = new uint[n];
+        var counts = new int[n];
+        long total = 0;
+        for (int i = 0; i < n; i++)
+        {
+            uint v = BinaryPrimitives.ReadUInt32LittleEndian(h[(p + 4 * i)..]);
+            ids[i] = v & 0x1FFF_FFFF;
+            counts[i] = (int)(v >> 29);
+            total += counts[i];
+        }
+        if (first >= 0)
+        {
+            int acc = 0;
+            for (int i = 0; i < n; i++)
+            {
+                if (BinaryPrimitives.ReadUInt16LittleEndian(h[(first + 2 * i)..]) != acc) return null;
+                acc += counts[i];
+            }
+        }
+        p += 4 * n;
+        if (p + 8 * total != hl) return null;
+        long extent = hl;
+        var streams = new List<List<AwcChunk>>(n);
+        foreach (int count in counts)
+        {
+            var chunks = new List<AwcChunk>(count);
+            for (int k = 0; k < count; k++, p += 8)
+            {
+                ulong v = BinaryPrimitives.ReadUInt64LittleEndian(h[p..]);
+                var c = new AwcChunk((byte)(v >> 56), (int)(v & 0x0FFF_FFFF), (int)((v >> 28) & 0x0FFF_FFFF));
+                if (c.Size > 0 && c.Offset < hl) return null;
+                extent = Math.Max(extent, (long)c.Offset + c.Size);
+                chunks.Add(c);
+            }
+            streams.Add(chunks);
+        }
+        return new AwcFile { Flags = (ushort)(flags >> 16), Streams = streams, Extent = (int)extent, Ids = ids };
+    }
+
     public static AwcFile? Parse(ReadOnlySpan<byte> b, long available = long.MaxValue)
     {
         if (!HasMagic(b))
