@@ -14,6 +14,9 @@ static partial class WorldLayerCommands
         {
             "water" => Water,
             "paths" => Paths,
+            "timecycle" => Timecycle,
+            "world" => (root, index, output) => World(root, index, output, Area(args, 3)),
+            "records" => (root, index, output) => Records(root, index, output, Area(args, 3)),
             "lights" => (root, index, output) => Lights(root, index, output, Area(args, 3)),
             "placements" => (root, index, output) => Placements(root, index, output, Area(args, 3)),
             "collision" => (root, index, output) => Collision(root, index, output, Area(args, 3)),
@@ -453,6 +456,287 @@ static partial class WorldLayerCommands
         }
         Console.WriteLine($"{files.Count:N0} light files ({files.Count(f => f.IsDistant):N0} distant), {pairs.Count:N0} distant lights, {paired:N0} paired with a LOD light shape, {written:N0} written{check} -> {output}");
         return 0;
+    }
+
+    public static int Timecycle(string root, IReadOnlyList<IndexEntry> index, string output)
+    {
+        var t = Timecycles.Load(index, root);
+        var weathers = t.Weathers();
+        using (var json = new System.Text.Json.Utf8JsonWriter(File.Create(Path.Combine(output, "timecycle.json")), new System.Text.Json.JsonWriterOptions { Indented = true }))
+        {
+            json.WriteStartObject();
+            json.WriteStartArray("samples");
+            foreach (var (hour, easing) in t.Samples)
+            {
+                json.WriteStartObject();
+                json.WriteNumber("hour", hour);
+                json.WriteString("easing", easing);
+                json.WriteEndObject();
+            }
+            json.WriteEndArray();
+            json.WriteStartArray("cycles");
+            foreach (var name in t.Cycles.Keys.Order(StringComparer.OrdinalIgnoreCase)) json.WriteStringValue(name);
+            json.WriteEndArray();
+            json.WriteStartObject("indirection");
+            foreach (var (from, to) in t.Indirection) json.WriteString(from, to);
+            json.WriteEndObject();
+            json.WriteStartArray("weathers");
+            foreach (var w in t.WeatherTypes)
+            {
+                json.WriteStartObject();
+                json.WriteString("name", w.Name);
+                if (w.DataName is { } d) json.WriteString("cycle", d);
+                json.WriteStartArray("modifiers");
+                foreach (var m in w.Modifiers) json.WriteStringValue(m);
+                json.WriteEndArray();
+                if (weathers.TryGetValue(w.Name, out var cycle))
+                {
+                    if (cycle.HighLevel("cloud_cover") is { } cloud) WorldLayer.Number(json, "cloud_cover", cloud);
+                    json.WriteStartObject("variables");
+                    foreach (var v in cycle.Variables.Order(StringComparer.Ordinal))
+                    {
+                        json.WriteStartArray(v);
+                        foreach (float h in cycle.Hours) json.WriteNumberValue(float.IsFinite(cycle.Value(v, h)) ? cycle.Value(v, h) : 0f);
+                        json.WriteEndArray();
+                    }
+                    json.WriteEndObject();
+                }
+                json.WriteEndObject();
+            }
+            json.WriteEndArray();
+            json.WriteStartArray("modifiers");
+            foreach (var m in t.Modifiers.Values.OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                json.WriteStartObject();
+                json.WriteString("name", m.Name);
+                json.WriteStartObject("values");
+                foreach (var (k, v) in m.Values) WorldLayer.Number(json, k, v);
+                json.WriteEndObject();
+                json.WriteStartArray("submodifiers");
+                foreach (var sub in m.Submodifiers) json.WriteStringValue(sub);
+                json.WriteEndArray();
+                json.WriteNumber("axes", m.Axes.Count);
+                if (m.CloudCover is { } c) WorldLayer.Number(json, "cloud_cover", c);
+                json.WriteEndObject();
+            }
+            json.WriteEndArray();
+            json.WriteEndObject();
+        }
+        int variables = t.Cycles.Values.SelectMany(c => c.Variables).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        Console.WriteLine($"{t.Samples.Count} time samples, {t.Cycles.Count} cycles with {variables} variables, {t.Modifiers.Count:N0} modifiers, {t.WeatherTypes.Count} weather types ({weathers.Count} resolved: {string.Join(", ", weathers.Keys)}) -> {output}");
+        return 0;
+    }
+
+    private sealed class RecordSet
+    {
+        public List<BoxOccluder> Boxes = [];
+        public List<OccludeModel> Models = [];
+        public List<ReflectionProbe> Probes = [];
+        public List<ScenarioPoint> Points = [];
+        public List<ScenarioCluster> Clusters = [];
+        public List<CoverPoint> Cover = [];
+    }
+
+    public static int Records(string root, IReadOnlyList<IndexEntry> index, string output, (Vector2 Centre, float Radius)? area)
+    {
+        bool Inside(Vector3 p) => area is not { } a || Vector2.Distance(new Vector2(p.X, p.Y), a.Centre) <= a.Radius;
+        uint[] wanted = [WorldRecords.BoxOccluderStruct, WorldRecords.OccludeModelStruct, WorldRecords.ProbeStruct, WorldRecords.ScenarioPointStruct, WorldRecords.ScenarioClusterStruct, WorldRecords.CoverPointStruct];
+        var metas = index.Where(e => e.Kind == RageForge.Gta6.Carve.ResourceKind.Resource && e.Sub == "7a"
+            && (e.Archive.Equals("levels.rpf", StringComparison.OrdinalIgnoreCase) || e.Archive.Equals("navmeshes.rpf", StringComparison.OrdinalIgnoreCase)));
+        var sets = Scan(root, metas, r =>
+        {
+            var blocks = MapPlacement.Blocks(r);
+            if (!blocks.Exists(b => wanted.Contains(b.Hash))) return null;
+            return new RecordSet
+            {
+                Boxes = WorldRecords.BoxOccluders(r), Models = WorldRecords.OccludeModels(r), Probes = WorldRecords.Probes(r),
+                Points = WorldRecords.ScenarioPoints(r), Clusters = WorldRecords.ScenarioClusters(r), Cover = WorldRecords.CoverPoints(r),
+            };
+        }).Select(s => s.Value).ToList();
+        var elevators = new List<ElevatorStop>();
+        var carParks = new List<CarPark>();
+        foreach (var e in index.Where(e => e.Kind == RageForge.Gta6.Carve.ResourceKind.Pso && e.Archive.Equals("levels.rpf", StringComparison.OrdinalIgnoreCase)))
+        {
+            try
+            {
+                var data = e.ReadAll(Path.Combine(root, e.Archive));
+                bool lift = data.AsSpan().IndexOf(BitConverter.GetBytes(WorldRecords.ElevatorManagerStruct)) >= 0, park = data.AsSpan().IndexOf(BitConverter.GetBytes(WorldRecords.CarParkManagerStruct)) >= 0;
+                if (!lift && !park || PsoFile.Parse(data) is not { } pso) continue;
+                if (lift) elevators.AddRange(WorldRecords.Elevators(pso));
+                if (park) carParks.AddRange(WorldRecords.CarParks(pso));
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or ArgumentException or IndexOutOfRangeException)
+            {
+            }
+        }
+        var meshes = new WorldMeshes();
+        var counts = new Dictionary<string, int>();
+        void Count(string layer) => counts[layer] = counts.GetValueOrDefault(layer) + 1;
+        using (var layer = new WorldLayer(output, "occluders"))
+            foreach (var set in sets)
+            {
+                foreach (var box in set.Boxes)
+                {
+                    var corners = box.Corners();
+                    var centre = box.Transform((box.LocalMin + box.LocalMax) / 2);
+                    if (!Inside(centre)) continue;
+                    Count("box_occluders");
+                    layer.Polygon(corners[..4], w =>
+                    {
+                        w.WriteString("kind", "box_occluder");
+                        WorldLayer.Number(w, "z_min", corners.Min(c => c.Z));
+                        WorldLayer.Number(w, "z_max", corners.Max(c => c.Z));
+                    });
+                    foreach (var (a, b, c, d) in new[] { (0, 1, 2, 3), (4, 7, 6, 5), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0) })
+                        meshes.Polygon("box_occluder", (40, 140, 240), [corners[a], corners[b], corners[c], corners[d]]);
+                }
+                foreach (var model in set.Models)
+                {
+                    if (!Inside((model.Min + model.Max) / 2)) continue;
+                    Count("occlude_models");
+                    layer.Box(model.Min, model.Max, w =>
+                    {
+                        w.WriteString("kind", "occlude_model");
+                        WorldLayer.Number(w, "z_min", model.Min.Z);
+                        WorldLayer.Number(w, "z_max", model.Max.Z);
+                        w.WriteNumber("vertices", model.Vertices.Length);
+                        w.WriteNumber("triangles", model.Indices.Length / 3);
+                        w.WriteString("flags", model.Flags.ToString("x8"));
+                    });
+                    for (int k = 0; k + 2 < model.Indices.Length; k += 3)
+                        meshes.Polygon("occlude_model", (240, 115, 40), [model.Vertices[model.Indices[k]], model.Vertices[model.Indices[k + 1]], model.Vertices[model.Indices[k + 2]]]);
+                }
+            }
+        using (var layer = new WorldLayer(output, "reflection_probes"))
+            foreach (var p in sets.SelectMany(s => s.Probes))
+            {
+                if (p.InteriorLocal || !Inside(p.Centre)) continue;
+                Count("reflection_probes");
+                var h = p.HalfExtents;
+                layer.Polygon([.. new[] { new Vector3(-h.X, -h.Y, -h.Z), new Vector3(h.X, -h.Y, -h.Z), new Vector3(h.X, h.Y, -h.Z), new Vector3(-h.X, h.Y, -h.Z) }.Select(c => p.Centre + Vector3.Transform(c, p.Rotation))], w =>
+                {
+                    w.WriteString("kind", "reflection_probe");
+                    WorldLayer.Vector(w, "centre", p.Centre);
+                    WorldLayer.Vector(w, "half_extents", p.HalfExtents);
+                    WorldLayer.Vector(w, "influence", p.Influence);
+                    w.WriteNumber("priority", p.Priority);
+                    w.WriteString("guid", p.Guid.ToString("x16"));
+                });
+                meshes.Solid("reflection_probe", (40, 200, 240), Matrix4x4.CreateFromQuaternion(p.Rotation) * Matrix4x4.CreateTranslation(p.Centre), -h, h);
+            }
+        using (var layer = new WorldLayer(output, "scenario_points"))
+            foreach (var s in sets.SelectMany(s => s.Points))
+            {
+                if (!Inside(s.Position)) continue;
+                Count("scenario_points");
+                layer.Point(s.Position, w =>
+                {
+                    w.WriteString("kind", "scenario_point");
+                    w.WriteString("guid", s.Guid.ToString("x16"));
+                    WorldLayer.Hash(w, "scenario_type", s.Type);
+                    if (s.ModelSet != 0) WorldLayer.Hash(w, "model_set", s.ModelSet);
+                    WorldLayer.Number(w, "heading", s.Heading);
+                    w.WriteString("flags", s.Flags0.ToString("x16"));
+                });
+                meshes.Marker("scenario_point", (240, 220, 40), s.Position + new Vector3(0, 0, 0.5f), 0.4f);
+            }
+        using (var layer = new WorldLayer(output, "scenario_clusters"))
+            foreach (var c in sets.SelectMany(s => s.Clusters))
+            {
+                if (!Inside(c.Centre)) continue;
+                Count("scenario_clusters");
+                layer.Point(c.Centre, w =>
+                {
+                    w.WriteString("kind", "scenario_cluster");
+                    w.WriteString("guid", c.Guid.ToString("x16"));
+                    WorldLayer.Number(w, "radius", c.Radius);
+                });
+            }
+        using (var layer = new WorldLayer(output, "cover_points"))
+            foreach (var c in sets.SelectMany(s => s.Cover))
+            {
+                if (!Inside(c.Position)) continue;
+                Count("cover_points");
+                layer.Point(c.Position, w =>
+                {
+                    w.WriteString("kind", "cover_point");
+                    WorldLayer.Number(w, "direction", c.Direction);
+                    WorldLayer.Number(w, "height", c.Height);
+                    w.WriteString("usage", c.Usage switch { 0 => "wall_to_left", 1 => "wall_to_right", 2 => "wall_to_neither", 3 => "wall_to_both", _ => $"usage{c.Usage}" });
+                    w.WriteString("height_class", c.HeightClass switch { 0 => "very_low", 1 => "low", 2 => "crouch", 3 => "standing", _ => $"class{c.HeightClass}" });
+                });
+            }
+        using (var layer = new WorldLayer(output, "elevators"))
+            foreach (var stop in elevators)
+            {
+                if (!Inside(stop.Position)) continue;
+                Count("elevator_stops");
+                layer.Point(stop.Position, w =>
+                {
+                    w.WriteString("kind", "elevator_stop");
+                    w.WriteNumber("shaft", stop.Shaft);
+                    WorldLayer.Hash(w, "shaft_name", stop.ShaftName);
+                    WorldLayer.Hash(w, "name", stop.Name);
+                    w.WriteNumber("floor", stop.Floor);
+                    w.WriteBoolean("disabled", stop.Disabled);
+                });
+                meshes.Box("elevator_stop", (250, 110, 40), stop.Position - new Vector3(1.6f, 1.6f, 0), stop.Position + new Vector3(1.6f, 1.6f, 0.35f));
+            }
+        using (var layer = new WorldLayer(output, "car_parks"))
+            foreach (var c in carParks)
+            {
+                if (!Inside(c.Position)) continue;
+                Count("car_parks");
+                var half = Vector2.Max(new Vector2(c.Size.X, c.Size.Y), Vector2.One) / 2;
+                float cos = MathF.Cos(c.Yaw), sin = MathF.Sin(c.Yaw);
+                var ring = new[] { new Vector2(-half.X, -half.Y), new Vector2(half.X, -half.Y), new Vector2(half.X, half.Y), new Vector2(-half.X, half.Y) }
+                    .Select(v => new Vector3(c.Position.X + v.X * cos - v.Y * sin, c.Position.Y + v.X * sin + v.Y * cos, c.Position.Z)).ToArray();
+                layer.Polygon(ring, w =>
+                {
+                    w.WriteString("kind", "car_park");
+                    WorldLayer.Hash(w, "name", c.Name);
+                    w.WriteNumber("spaces", c.Spaces);
+                    WorldLayer.Number(w, "yaw", c.Yaw);
+                });
+                meshes.Polygon("car_park", (60, 120, 220), ring);
+            }
+        meshes.Write(Path.Combine(output, "records.glb"));
+        Console.WriteLine($"{sets.Count:N0} meta files with records; written: {string.Join(", ", counts.Select(kv => $"{kv.Value:N0} {kv.Key}"))}; in all: {sets.Sum(s => s.Boxes.Count):N0} box occluders, {sets.Sum(s => s.Models.Count):N0} occlude models, "
+            + $"{sets.Sum(s => s.Probes.Count):N0} probes, {sets.Sum(s => s.Points.Count):N0} scenario points, {sets.Sum(s => s.Cover.Count):N0} cover points, {elevators.Count:N0} elevator stops, {carParks.Count:N0} car parks -> {output}");
+        return 0;
+    }
+
+    public static void PrintUsage()
+    {
+        Console.WriteLine("World data (GTA VI, GeoJSON + JSONL + GLB, optional area = centre x, centre y, radius in metres):");
+        Console.WriteLine("  rageforge water <game> <out>                  water quads (sea, inland), sea level");
+        Console.WriteLine("  rageforge paths <game> <out>                  road nodes with flags, links, junctions with light phases, street labels");
+        Console.WriteLine("  rageforge collision <game> <out> [x y r]      surface names and counts, collision GLB coloured by surface category");
+        Console.WriteLine("  rageforge placements <game> <out> [x y r]     entities with LOD parents, time flags, interiors placed in the world");
+        Console.WriteLine("  rageforge lights <game> <out> [x y r]         distant and LOD lights, placed archetype lights (with an area)");
+        Console.WriteLine("  rageforge records <game> <out> [x y r]        occluders, reflection probes, scenarios, cover points, elevators, car parks");
+        Console.WriteLine("  rageforge timecycle <game> <out>              weather types resolved with their modifiers, time samples");
+        Console.WriteLine("  rageforge world <game> <out> [x y r]          all of the above, one folder per layer");
+    }
+
+    public static int World(string root, IReadOnlyList<IndexEntry> index, string output, (Vector2 Centre, float Radius)? area)
+    {
+        int failed = 0;
+        void Step(string name, Func<string, int> run)
+        {
+            string folder = Path.Combine(output, name);
+            Directory.CreateDirectory(folder);
+            Console.Write(name + ": ");
+            if (run(folder) != 0) failed++;
+        }
+        Step("water", f => Water(root, index, f));
+        Step("paths", f => Paths(root, index, f));
+        Step("timecycle", f => Timecycle(root, index, f));
+        Step("lights", f => Lights(root, index, f, area));
+        Step("records", f => Records(root, index, f, area));
+        Step("placements", f => Placements(root, index, f, area));
+        Step("collision", f => Collision(root, index, f, area));
+        return failed == 0 ? 0 : 1;
     }
 
     private static readonly (string Name, (byte, byte, byte) Colour)[] WaterClasses =

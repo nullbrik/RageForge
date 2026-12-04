@@ -179,6 +179,8 @@ if (args is ["info", var path])
 
 UserCommands.PrintUsage();
 Console.WriteLine();
+WorldLayerCommands.PrintUsage();
+Console.WriteLine();
 Gta5Commands.PrintUsage();
 return args.Length == 0 ? 0 : 1;
 
