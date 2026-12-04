@@ -154,6 +154,32 @@ public sealed partial class MainViewModel
         });
     }
 
+    public event Action? CutscenesRequested;
+
+    public void RequestCutscenes() => CutscenesRequested?.Invoke();
+
+    public async Task<RageForge.Gta6.Anim.Cutscenes?> CutsceneCatalogAsync()
+    {
+        if (WorldDataSource() is not { } gta6) return null;
+        try
+        {
+            return await Cutscenes(gta6);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            Status = $"Cannot list the cutscenes: {ex.Message}";
+            return null;
+        }
+    }
+
+    public async Task PlayCutsceneClipAsync(SceneChoice choice)
+    {
+        if (choice.Clip is null || choice.Character is null) return;
+        IsPedsMode = true;
+        Status = $"Playing {choice.Clip} of {choice.Scene} on {choice.Character}...";
+        await Peds.ShowByNameAsync(choice.Character, $"{choice.Scene}:{choice.Clip}");
+    }
+
     private void DisposePages()
     {
         Library.Dispose();

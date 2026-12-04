@@ -45,14 +45,7 @@ public partial class MainWindow : Window
             if (Vm is { } vm && await SaveAsync("Export road network", "gta6_roads.glb", "glTF binary", "*.glb") is { } path)
                 await vm.ExportRoadsAsync(path);
         };
-        MenuExportCutscene.Click += async (_, _) =>
-        {
-            if (Vm is not { } vm) return;
-            var scenes = await vm.CutsceneNamesAsync();
-            if (scenes.Count == 0) return;
-            if (await CutsceneWindow.AskAsync(this, scenes) is { } choice)
-                await vm.ExportCutsceneAsync(choice.Scene, choice.Folder);
-        };
+        MenuExportCutscene.Click += async (_, _) => await CutscenesAsync();
         PedExportButton.Click += async (_, _) =>
         {
             if (Vm?.Peds is not { ExportName: { } name } peds) return;
@@ -123,6 +116,7 @@ public partial class MainWindow : Window
         {
             if (Vm is not { } vm) return;
             vm.ViewerRequested += ShowViewer;
+            vm.CutscenesRequested += () => _ = CutscenesAsync();
             vm.ModelExportRequested += async row =>
             {
                 if (await ExportModelWindow.AskAsync(this, row.Name, vm.Source.ExportHasParts(row)) is { } choice)
@@ -224,6 +218,18 @@ public partial class MainWindow : Window
             SearchBox.SelectAll();
             e.Handled = true;
         }
+    }
+
+    private async Task CutscenesAsync()
+    {
+        if (Vm is not { } vm) return;
+        var scenes = await vm.CutsceneNamesAsync();
+        if (scenes.Count == 0) return;
+        if (await CutsceneWindow.AskAsync(this, new ScenesViewModel(vm, scenes)) is not { } result) return;
+        if (result.Folder is { } folder)
+            await vm.ExportCutsceneAsync(result.Choice.Scene, folder);
+        else
+            await vm.PlayCutsceneClipAsync(result.Choice);
     }
 
     private void ShowViewer(PreviewViewModel vm)

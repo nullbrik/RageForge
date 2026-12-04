@@ -87,6 +87,7 @@ public sealed partial class PaletteViewModel : ViewModelBase
         {
             yield return new PaletteHit("Load index", "Index menu", "command", "", () => _main.LoadIndexCommand.Execute(null));
             yield return new PaletteHit("Build / update index", "Index menu", "command", "", () => _main.BuildIndexCommand.Execute(null));
+            yield return new PaletteHit("Cutscenes", "Search by name or cast, play a clip, export", "command", "", _main.RequestCutscenes);
             yield return new PaletteHit("Build the texture users index", "For Used by on the Textures page", "command", "", () =>
             {
                 if (_main.BuildTextureUsers() is not null) _main.ShowPage(MainViewModel.JobsPage);
