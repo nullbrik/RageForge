@@ -3,6 +3,7 @@
         xmlns:vm="using:RageForge.Gui.ViewModels"
         xmlns:m="using:RageForge.Gui.Models"
         xmlns:c="using:RageForge.Gui.Controls"
+        xmlns:peds="using:RageForge.Gta6.Peds"
         x:Class="RageForge.Gui.Views.MainWindow"
         x:DataType="vm:MainViewModel"
         Icon="/Assets/rageforge.ico"
@@ -434,6 +435,26 @@
                                                 </ItemsControl>
                                             </ScrollViewer>
                                             <TextBlock Text="{Binding BodyInfo}" Foreground="#9A9A9A" FontSize="11" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                                <StackPanel IsVisible="{Binding HasDirtPresets}">
+                                    <ToggleButton Name="DirtSection" Classes="section" IsChecked="False">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <TextBlock Classes="arrow" />
+                                            <TextBlock Text="Dirt and blood" FontWeight="SemiBold" />
+                                        </StackPanel>
+                                    </ToggleButton>
+                                    <Border Classes="sectionBody" IsVisible="{Binding #DirtSection.IsChecked}">
+                                        <StackPanel Spacing="4">
+                                            <ListBox ItemsSource="{Binding DirtPresets}" SelectedItem="{Binding SelectedDirtPreset}" MaxHeight="200" Background="#262626" FontSize="12">
+                                                <ListBox.ItemTemplate>
+                                                    <DataTemplate x:DataType="peds:DirtPreset">
+                                                        <TextBlock Text="{Binding Name}" />
+                                                    </DataTemplate>
+                                                </ListBox.ItemTemplate>
+                                            </ListBox>
+                                            <TextBlock Text="{Binding DirtInfo}" Foreground="#9A9A9A" FontSize="11" TextWrapping="Wrap" />
                                         </StackPanel>
                                     </Border>
                                 </StackPanel>

@@ -422,6 +422,7 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
             Meshes = assembled.Meshes;
             _ = BuildExpressionsAsync(assembled, [.. bodies.Select(b => Skeleton.Compose(assembled.Skeletons ?? [], b))]);
             _ = PrepareBodyAsync(ped);
+            _ = ListDirtAsync();
             _ = FitHeelsAsync(assembled);
             if (SelectedClip is { } clip) PlayClip(clip);
             long verts = assembled.Meshes.Sum(m => (long)m.Positions.Count);
