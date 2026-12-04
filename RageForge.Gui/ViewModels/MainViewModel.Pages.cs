@@ -20,6 +20,8 @@ public sealed partial class MainViewModel
 
     public PaletteViewModel Palette { get; private set; } = null!;
 
+    public CharactersViewModel Characters { get; private set; } = null!;
+
     public MapViewModel Map { get; private set; } = null!;
 
     public TexturesViewModel Textures { get; private set; } = null!;
@@ -122,6 +124,7 @@ public sealed partial class MainViewModel
         Textures = new TexturesViewModel(this);
         Map = new MapViewModel(this);
         Palette = new PaletteViewModel(this);
+        Characters = new CharactersViewModel(this);
         Jobs.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(JobsViewModel.ActiveCount)) OnPropertyChanged(nameof(JobsBadge));

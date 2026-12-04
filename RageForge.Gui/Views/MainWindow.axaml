@@ -414,6 +414,70 @@
                                         </StackPanel>
                                     </Border>
                                 </StackPanel>
+                                <StackPanel DataContext="{Binding $parent[Window].((vm:MainViewModel)DataContext).Characters}" x:DataType="vm:CharactersViewModel">
+                                    <ToggleButton Classes="section" IsChecked="{Binding IsExpanded}">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <TextBlock Classes="arrow" />
+                                            <TextBlock Text="{Binding Summary}" FontWeight="SemiBold" />
+                                        </StackPanel>
+                                    </ToggleButton>
+                                    <Border Classes="sectionBody" IsVisible="{Binding IsExpanded}">
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="{Binding Info}" Foreground="#9A9A9A" FontSize="11" TextWrapping="Wrap" />
+                                            <TextBlock Text="{Binding Missing}" Foreground="#9A9A9A" FontSize="11" TextWrapping="Wrap"
+                                                       IsVisible="{Binding Missing, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <Button Name="CopySetNames" Content="Copy names" FontSize="12" Padding="10,3" ToolTip.Tip="The drawable names, one per line" />
+                                                <Button Name="CopySetJson" Content="Copy as JSON" FontSize="12" Padding="10,3" ToolTip.Tip="Parts, variants and the outfits that wear them" />
+                                            </StackPanel>
+                                            <ScrollViewer MaxHeight="360" HorizontalScrollBarVisibility="Disabled">
+                                                <ItemsControl ItemsSource="{Binding Groups}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate x:DataType="vm:SetGroup">
+                                                            <StackPanel Margin="0,4,0,0">
+                                                                <TextBlock Text="{Binding Header}" FontSize="12" FontWeight="SemiBold" Foreground="#E6E6E6" />
+                                                                <ItemsControl ItemsSource="{Binding Parts}">
+                                                                    <ItemsControl.ItemTemplate>
+                                                                        <DataTemplate x:DataType="vm:SetPart">
+                                                                            <StackPanel Margin="6,2,0,2">
+                                                                                <Grid ColumnDefinitions="*,Auto">
+                                                                                    <TextBlock Text="{Binding Drawable}" FontFamily="{StaticResource RfMono}" FontSize="11" Foreground="#C8C8C8" TextTrimming="CharacterEllipsis" />
+                                                                                    <TextBlock Grid.Column="1" Text="{Binding VariantsText}" FontSize="10" Foreground="#9A9A9A" />
+                                                                                </Grid>
+                                                                                <ItemsControl ItemsSource="{Binding Variants}">
+                                                                                    <ItemsControl.ItemTemplate>
+                                                                                        <DataTemplate x:DataType="vm:PartVariant">
+                                                                                            <StackPanel Orientation="Horizontal" Spacing="2" ToolTip.Tip="{Binding Tip}">
+                                                                                                <TextBlock Text="{Binding Label}" FontSize="10" Foreground="#808080" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                                                                                <ItemsControl ItemsSource="{Binding Outfits}">
+                                                                                                    <ItemsControl.ItemsPanel>
+                                                                                                        <ItemsPanelTemplate>
+                                                                                                            <WrapPanel />
+                                                                                                        </ItemsPanelTemplate>
+                                                                                                    </ItemsControl.ItemsPanel>
+                                                                                                    <ItemsControl.ItemTemplate>
+                                                                                                        <DataTemplate x:DataType="vm:OutfitChip">
+                                                                                                            <ToggleButton Content="{Binding Label}" IsChecked="{Binding IsCurrent, Mode=OneWay}" FontSize="10" Padding="5,0" MinWidth="0" MinHeight="0" Margin="0,0,2,2"
+                                                                                                                          Command="{Binding $parent[ItemsControl;4].((vm:CharactersViewModel)DataContext).ShowOutfitCommand}" CommandParameter="{Binding}" />
+                                                                                                        </DataTemplate>
+                                                                                                    </ItemsControl.ItemTemplate>
+                                                                                                </ItemsControl>
+                                                                                            </StackPanel>
+                                                                                        </DataTemplate>
+                                                                                    </ItemsControl.ItemTemplate>
+                                                                                </ItemsControl>
+                                                                            </StackPanel>
+                                                                        </DataTemplate>
+                                                                    </ItemsControl.ItemTemplate>
+                                                                </ItemsControl>
+                                                            </StackPanel>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </ScrollViewer>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
                                 <StackPanel>
                                     <ToggleButton Name="AnimationSection" Classes="section" IsChecked="True">
                                         <StackPanel Orientation="Horizontal" Spacing="6">

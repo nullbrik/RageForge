@@ -66,6 +66,14 @@ public partial class MainWindow : Window
             if (folders.FirstOrDefault()?.TryGetLocalPath() is { } folder)
                 await peds.ExportClipsAsync(folder);
         };
+        CopySetNames.Click += async (_, _) =>
+        {
+            if (Vm is { } vm && Clipboard is { } clip) await clip.SetTextAsync(vm.Characters.NamesText);
+        };
+        CopySetJson.Click += async (_, _) =>
+        {
+            if (Vm is { } vm && Clipboard is { } clip) await clip.SetTextAsync(vm.Characters.JsonText);
+        };
         CtxExportModel.Click += (_, _) => Vm?.RequestModelExport(List.SelectedItem as RowItem);
         List.ContextRequested += (_, _) =>
             CtxExportModel.IsVisible = Vm is { } v && List.SelectedItem is RowItem r && v.Source.CanExportModel(r);
