@@ -23,12 +23,23 @@ public sealed class ExpressionRig
 
     private readonly List<Target> _targets;
     private readonly List<HairBind> _hair;
+    private Target? _head;
+    private int[]? _headMap;
 
     public IReadOnlyList<Target> Targets => _targets;
     public IReadOnlyList<string> Controls { get; }
     public IReadOnlyList<string> PoseControls { get; }
     public IReadOnlyList<JawKey> Jaw { get; }
     public int BoundHairMeshes => _hair.Count;
+    public FaceSolver? Solver { get; private set; }
+    public MlpSolver? Neural { get; private set; }
+
+    public IReadOnlyList<uint> ControlHashes =>
+        [.. (Solver?.Scheme.FacialControlHashes ?? []).Concat(Neural?.Scheme.FacialControlHashes ?? []).Distinct()];
+
+    public IReadOnlyList<(uint Control, int Axes)> FacialControlAxes =>
+        [.. new[] { Solver?.Scheme, Neural?.Scheme }.OfType<ComputeScheme>().SelectMany(s => s.FacialInputs)
+            .Where(i => i.Track == FacialControls.FacialTranslation).GroupBy(i => i.Hash).Select(g => (g.Key, g.Max(i => i.Slots.Length)))];
 
     private ExpressionRig(List<Target> targets, List<HairBind> hair, IReadOnlyList<JawKey> jaw)
     {
@@ -56,6 +67,11 @@ public sealed class ExpressionRig
             return t;
         }
         List<FaceNetwork>? pose = null;
+        string model = ped.Character.Name;
+        Target? head = null;
+        int[]? headMap = null;
+        FaceSolver? solver = null;
+        MlpSolver? neural = null;
         for (int i = 0; i < ped.Pieces.Count && i < ped.Character.Pieces.Count; i++)
         {
             var piece = ped.Character.Pieces[i];
@@ -64,10 +80,22 @@ public sealed class ExpressionRig
                 if (m.Strands || m.Links is not { } links) continue;
                 if (piece.Slot == PedSlot.Head && FaceGraphs.VertexMap(links, m.Positions.Count) is { } map)
                 {
-                    var keys = FaceGraphs.MorphTargets(store.ForHead(piece.Name), map);
-                    if (keys.Count == 0) continue;
+                    var nets = store.ForHead(piece.Name, model);
+                    int top = map.Length == 0 ? -1 : map.Max();
+                    if (top < 0) continue;
+                    bool lod1 = nets.Count > 1 && nets.FirstOrDefault(n => n.Vertices > top) is { } used && !ReferenceEquals(used, nets[^1]);
+                    var keys = FaceGraphs.MorphTargets(nets, map);
+                    var mlp = store.NeuralForHead(piece.Name, lod1) is { } nn && nn.Mlp.Vertices > top ? nn : null;
+                    if (keys.Count == 0 && mlp is null) continue;
                     var t = Of(m);
                     foreach (var k in keys) t.Keys[k.Name] = k.Offsets;
+                    if (head is null || m.Positions.Count > head.Rest.Length)
+                    {
+                        head = t;
+                        headMap = map;
+                        solver = keys.Count > 0 ? store.SolverForHead(piece.Name, lod1, model) : null;
+                        neural = mlp;
+                    }
                 }
                 else if (FaceGraphs.SurfaceMap(links, m.Positions.Count) is { } surface)
                 {
@@ -82,8 +110,10 @@ public sealed class ExpressionRig
         }
         if (targets.Count == 0) return null;
         var jaw = rig is null ? [] : FollowJaw(ped, rig, targets, Of);
-        var hair = BindFacialHair(ped, targets.Where(t => t.Keys.Keys.Any(k => k.StartsWith("face_", StringComparison.Ordinal))).ToList(), Of);
-        return new ExpressionRig(targets, hair, jaw);
+        var faces = targets.Where(t => t.Keys.Keys.Any(k => k.StartsWith("face_", StringComparison.Ordinal))).ToList();
+        if (head is not null && !faces.Contains(head)) faces.Add(head);
+        var hair = BindFacialHair(ped, faces, Of);
+        return new ExpressionRig(targets, hair, jaw) { _head = head, _headMap = headMap, Solver = solver, Neural = neural };
     }
 
     private static float[]? JawWeights(DecodedMesh m, Skeleton rig, bool[] under)
@@ -173,6 +203,7 @@ public sealed class ExpressionRig
         foreach (var k in head.Keys.Values)
             for (int v = 0; v < driven.Length; v++)
                 driven[v] |= k[v] != Vector3.Zero;
+        if (head.Keys.Count == 0) Array.Fill(driven, true);
         for (int v = 0; v < head.Rest.Length; v++)
         {
             if (!driven[v]) continue;
@@ -213,16 +244,36 @@ public sealed class ExpressionRig
         return binds;
     }
 
-    public IEnumerable<(DecodedMesh Mesh, Vec3[] Positions)> Evaluate(IReadOnlyDictionary<string, float> weights)
+    public Dictionary<string, float> Weights(IReadOnlyDictionary<uint, Vector2> controls)
     {
+        var result = new Dictionary<string, float>(StringComparer.Ordinal);
+        if (Solver is null) return result;
+        var w = Solver.Evaluate(controls);
+        for (int i = 0; i < w.Length; i++)
+            if (w[i] != 0) result[FaceGraphs.ControlName(i)] = w[i];
+        return result;
+    }
+
+    public IEnumerable<(DecodedMesh Mesh, Vec3[] Positions)> Evaluate(IReadOnlyDictionary<string, float> weights, IReadOnlyDictionary<uint, Vector2>? controls = null)
+    {
+        var all = new Dictionary<string, float>(weights, StringComparer.Ordinal);
+        if (controls is { Count: > 0 })
+            foreach (var (name, w) in Weights(controls)) all[name] = all.GetValueOrDefault(name) + w;
         var offsets = new Dictionary<Target, Vector3[]>(ReferenceEqualityComparer.Instance);
         foreach (var t in _targets)
         {
             var d = new Vector3[t.Rest.Length];
-            foreach (var (name, w) in weights)
+            foreach (var (name, w) in all)
                 if (w != 0 && t.Keys.TryGetValue(name, out var key))
                     for (int v = 0; v < d.Length; v++) d[v] += w * key[v];
             offsets[t] = d;
+        }
+        if (controls is { Count: > 0 } && Neural is { } mlp && _head is { } head && _headMap is { } map)
+        {
+            var moved = mlp.Evaluate(controls);
+            var d = offsets[head];
+            for (int v = 0; v < d.Length && v < map.Length; v++)
+                if (map[v] >= 0 && map[v] < moved.Length) d[v] += moved[map[v]];
         }
         foreach (var b in _hair)
         {
