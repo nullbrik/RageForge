@@ -304,13 +304,13 @@
             <GridSplitter Grid.Column="1" Width="1" Background="{DynamicResource RfBorder}" ResizeDirection="Columns" />
             <Panel Grid.Column="2" Background="{DynamicResource RfViewport}">
                 <c:ModelViewport Name="PedViewport" Meshes="{Binding Meshes}" HairLighting="{Binding HairLighting}" />
-                <DockPanel HorizontalAlignment="Right" VerticalAlignment="Stretch" Margin="0,0,0,44">
+                <DockPanel HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,12,0,12">
                     <DockPanel.Styles>
                         <Style Selector="ToggleButton.ntab">
                             <Setter Property="Background" Value="#2B2B2B" />
                             <Setter Property="Foreground" Value="#B8B8B8" />
                             <Setter Property="BorderThickness" Value="0" />
-                            <Setter Property="CornerRadius" Value="0,4,4,0" />
+                            <Setter Property="CornerRadius" Value="6,0,0,6" />
                             <Setter Property="Padding" Value="4,10" />
                             <Setter Property="FontSize" Value="12" />
                             <Setter Property="Margin" Value="0,0,0,2" />
@@ -346,7 +346,7 @@
                         </Style>
                     </DockPanel.Styles>
                     <StackPanel DockPanel.Dock="Right" VerticalAlignment="Top" Margin="0,8,0,0">
-                        <ToggleButton Name="PedSidebarTab" Classes="ntab" IsChecked="True" ToolTip.Tip="Show or hide the sidebar">
+                        <ToggleButton Name="PedSidebarTab" Classes="ntab" IsChecked="False" ToolTip.Tip="Show or hide the sidebar">
                             <LayoutTransformControl>
                                 <LayoutTransformControl.LayoutTransform>
                                     <RotateTransform Angle="90" />
@@ -355,8 +355,8 @@
                             </LayoutTransformControl>
                         </ToggleButton>
                     </StackPanel>
-                    <Border Width="280" Background="#E0252525" BorderBrush="#151515" BorderThickness="1,0,0,0" Padding="6"
-                            IsVisible="{Binding #PedSidebarTab.IsChecked}">
+                    <Border Width="280" Background="#252525" BorderBrush="#151515" BorderThickness="1" CornerRadius="6,0,0,6" Padding="6"
+                            MaxHeight="{Binding $parent[Panel].Bounds.Height}" IsVisible="{Binding #PedSidebarTab.IsChecked}">
                         <ScrollViewer VerticalScrollBarVisibility="Auto">
                             <StackPanel Spacing="6">
                                 <StackPanel IsVisible="{Binding HasOutfits}">
@@ -398,15 +398,6 @@
                         </ScrollViewer>
                     </Border>
                 </DockPanel>
-                <Border VerticalAlignment="Bottom" HorizontalAlignment="Stretch" Background="#99000000" Padding="10,5" IsHitTestVisible="False">
-                    <Grid ColumnDefinitions="*,Auto">
-                        <StackPanel>
-                            <TextBlock Text="{Binding Info}" Foreground="White" TextTrimming="CharacterEllipsis" />
-                            <TextBlock Text="Left drag: rotate · Right drag: pan · Wheel: zoom · Double-click: reset"
-                                       Foreground="#B0FFFFFF" FontSize="11" />
-                        </StackPanel>
-                    </Grid>
-                </Border>
             </Panel>
         </Grid>
         </Grid>
