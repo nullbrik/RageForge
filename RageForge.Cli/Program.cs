@@ -22,6 +22,9 @@ if (args is ["roads", var roadsRoot, var roadsOut])
 if (args is ["heightmap", var heightRoot, var heightOut])
     return WorldDataCommands.HeightMap(heightRoot, heightOut);
 
+if (EnvironmentCommands.Run(args) is { } environmentResult)
+    return environmentResult;
+
 if (WorldLayerCommands.Run(args) is { } worldLayerResult)
     return worldLayerResult;
 
@@ -217,6 +220,8 @@ Console.WriteLine();
 Gta6ExportCommands.PrintUsage();
 Console.WriteLine();
 WorldLayerCommands.PrintUsage();
+Console.WriteLine();
+EnvironmentCommands.PrintUsage();
 Console.WriteLine();
 TextCommands.PrintUsage();
 Console.WriteLine();
