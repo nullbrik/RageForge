@@ -15,7 +15,7 @@ using RageForge.Gta6.World;
 
 namespace RageForge.Gui.Controls;
 
-public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICustomHitTest
+public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICustomHitTest
 {
     public static readonly StyledProperty<IReadOnlyList<DecodedMesh>?> MeshesProperty =
         AvaloniaProperty.Register<ModelViewport, IReadOnlyList<DecodedMesh>?>(nameof(Meshes));
@@ -1774,6 +1774,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         uniform highp sampler2D uSrc;
         uniform highp sampler2D uLum;
         uniform highp sampler2D uBloom;
+        uniform int uEncode;
         out vec4 fragColor;
         void main() {
             vec3 c = texelFetch(uSrc, ivec2(gl_FragCoord.xy), 0).rgb;
@@ -1783,6 +1784,9 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             c *= (1.0 + c / 1.5);
             c /= (1.0 + c);
             c += 0.6 * bloom;
+            if (uEncode == 1) c = mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
+            float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+            c += (noise - 0.5) / 255.0;
             fragColor = vec4(c, 1.0);
         }
         """;
@@ -2193,6 +2197,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                             uniform1fv(gl.GetUniformLocationString(_bloomBlurProgram, "uWeights"), weights.Length, (IntPtr)w);
                     }
                 _finalProgram = PostProgram(gl, header, FinalPassShader);
+                _fEncode = gl.GetUniformLocationString(_finalProgram, "uEncode");
                 (_sphereVao, _sphereCount) = BuildVolume(gl, 0, LightSphere(3));
                 (_coneVao, _coneCount) = BuildVolume(gl, 1, LightCone(24));
                 gl.UseProgram(0);
@@ -3725,11 +3730,14 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         gl.Uniform1i(_sLodOn, _lodTex != 0 && LodTree is not null ? 1 : 0);
         gl.Uniform1f(_sAlphaRef, (float)AlphaReference);
         int boundTexture = -1, boundArray = -1, cutout = -1, useArray = -1;
+        float alphaRef = (float)AlphaReference;
         void Material(GpuMesh m)
         {
-            int c = m.Cutout && m.Texture is not null ? 1 : 0;
+            int c = (m.Cutout || m.Coverage) && m.Texture is not null ? 1 : 0;
             if (c != cutout) { gl.Uniform1i(_sCutout, c); cutout = c; }
             if (c == 0) return;
+            float r = m.Coverage && !m.Cutout ? CoverageShadowAlpha : (float)AlphaReference;
+            if (r != alphaRef) { gl.Uniform1f(_sAlphaRef, r); alphaRef = r; }
             int a = m.IsArray ? 1 : 0;
             if (a != useArray) { gl.Uniform1i(_sUseArray, a); useArray = a; }
             int t = m.Texture!.Name;
@@ -3768,7 +3776,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             foreach (var chunk in _chunks.Values)
                 foreach (var b in chunk.Batches)
                 {
-                    if (b.Mesh.Blend || b.Mesh.Coverage || !Caster(b.Center, b.Radius) || LodHidden(b)) continue;
+                    if (b.Mesh.Blend || b.Mesh.Billboard || b.Mesh.Strand || !Caster(b.Center, b.Radius) || LodHidden(b)) continue;
                     Material(b.Mesh);
                     gl.BindVertexArray(b.Mesh.Vao);
                     gl.DrawElements(GL_TRIANGLES, b.Mesh.Count, b.Mesh.IndexType, IntPtr.Zero);
@@ -3781,7 +3789,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                     if (g.TooFar(eye) || !Caster(g.Center, g.Radius) || LodHidden(g)) continue;
                     foreach (var (vao, m) in g.Meshes)
                     {
-                        if (m.Blend || m.Coverage) continue;
+                        if (m.Blend || m.Billboard || m.Strand) continue;
                         Material(m);
                         gl.BindVertexArray(vao);
                         drawInstanced(GL_TRIANGLES, m.Count, m.IndexType, IntPtr.Zero, g.Count);
@@ -4353,6 +4361,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         gl.DrawArrays(GL_TRIANGLES, 0, (IntPtr)3);
 
         Pass(fb, w, h, _finalProgram);
+        gl.Uniform1i(_fEncode, LinearAlbedo ? 1 : 0);
         Input(gl, 0, _resolveTex[0]);
         Input(gl, 1, lum);
         Input(gl, 2, _bloomTex[0]);
