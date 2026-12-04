@@ -13,6 +13,7 @@ static partial class GeometryCommands
         if (args.Length < 2) return null;
         Func<string, IReadOnlyList<IndexEntry>, int>? command = args[0] switch
         {
+            "grass" when args.Length >= 3 => (root, index) => Grass(root, index, args[2], Area(args, 3), args.Contains("--rebuild")),
             "heightmap-levels" when args.Length >= 3 => (root, index) => LevelsHeightMap(root, index, args[2]),
             _ => null,
         };
