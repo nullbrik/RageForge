@@ -35,6 +35,12 @@ public sealed class ClothingLibrary
     public const uint HairSetStruct = 0xcb8380c7;
     public const uint HairRoot = 0x143a8221;
     public const uint HairTip = 0x88466a37;
+    public const uint HairFlag = 0xe7dff641;
+    public const uint UnderStruct = 0x7fc56571;
+    public const uint UnderSetStruct = 0x1e875c1c;
+    public const uint Name = 0xe6e17f14;
+    public const uint Enable = 0x91053a31;
+    public const uint Zone = 0x229ac1bf;
     private static readonly uint[] HairSlots = [0x115ff942, 0xb308b4a8, 0xc13c74b5, 0xeda9786c];
 
     private sealed record Param(uint Name, uint Value, byte Index, byte Sub);
@@ -46,6 +52,8 @@ public sealed class ClothingLibrary
     private readonly Dictionary<uint, Record> _tiles;
     private readonly Dictionary<uint, (uint Root, uint Tip)> _hairPresets;
     private readonly Dictionary<uint, uint[]> _hairSets;
+    private readonly HashSet<uint> _hairFlags = [];
+    private readonly Dictionary<uint, HairUnderLayer?[]> _underSets = [];
 
     private ClothingLibrary(Dictionary<uint, Record> bases, Dictionary<uint, Record> presets, Dictionary<uint, Record> tiles, Dictionary<uint, (uint, uint)> hairPresets, Dictionary<uint, uint[]> hairSets)
     {
@@ -67,6 +75,8 @@ public sealed class ClothingLibrary
         var tiles = new Dictionary<uint, Record>();
         var hairPresets = new Dictionary<uint, (uint, uint)>();
         var hairSets = new Dictionary<uint, uint[]>();
+        var flags = new HashSet<uint>();
+        var underSets = new Dictionary<uint, HairUnderLayer?[]>();
         foreach (var e in index.Where(e => e.Archive == "data.rpf" && e.Kind == ResourceKind.Pso))
         {
             byte[] data;
@@ -75,6 +85,7 @@ public sealed class ClothingLibrary
             bool clothing = data.AsSpan().IndexOf(BitConverter.GetBytes(Root)) >= 0, hair = data.AsSpan().IndexOf(BitConverter.GetBytes(HairPresetStruct)) >= 0;
             if (!clothing && !hair || PsoFile.Parse(data) is not { } pso) continue;
             ReadHair(pso, hairPresets, hairSets);
+            ReadUnder(pso, flags, underSets);
             if (!pso.Structs.ContainsKey(Root)) continue;
             foreach (var bucket in pso.Structs.Values)
             {
@@ -92,8 +103,66 @@ public sealed class ClothingLibrary
                     }
             }
         }
-        return new ClothingLibrary(bases, presets, tiles, hairPresets, hairSets);
+        var library = new ClothingLibrary(bases, presets, tiles, hairPresets, hairSets);
+        library._hairFlags.UnionWith(flags);
+        foreach (var (k, v) in underSets) library._underSets.TryAdd(k, v);
+        return library;
     }
+
+    private static int Offset(SchemaStruct def, uint member) => MetaReader.Member(def, member)?.Offset ?? -1;
+
+    public static ulong TextureRef(PsoFile pso, SchemaStruct owner, int at, uint member)
+    {
+        if (MetaReader.Member(owner, member) is not { } m || !pso.Structs.TryGetValue(m.Reference, out var reference)) return 0;
+        int hash = Offset(reference, Name), enable = Offset(reference, Enable);
+        if (hash < 0 || enable < 0 || pso.Data[at + m.Offset + enable] == 0) return 0;
+        return pso.U64(at + m.Offset + hash);
+    }
+
+    private static void ReadUnder(PsoFile pso, HashSet<uint> flags, Dictionary<uint, HairUnderLayer?[]> sets)
+    {
+        if (pso.Structs.TryGetValue(HairPresetStruct, out var preset) && Offset(preset, HairFlag) is >= 0 and var flag)
+            foreach (int o in pso.Objects(HairPresetStruct))
+                if (pso.Data[o + flag] != 0) flags.Add(pso.U32(o));
+        if (!pso.Structs.TryGetValue(UnderStruct, out var under) || !pso.Structs.TryGetValue(UnderSetStruct, out var set)) return;
+        float F(int o, uint member, float fallback) => Offset(under, member) is >= 0 and var at ? pso.F32(o + at) : fallback;
+        bool B(int o, uint member) => Offset(under, member) is >= 0 and var at && pso.Data[o + at] != 0;
+        var layers = new Dictionary<uint, (int Object, ulong Mask, ulong Direction, ulong Detail)>();
+        foreach (int o in pso.Objects(UnderStruct))
+            layers.TryAdd(pso.U32(o), (o, TextureRef(pso, under, o, 0xfaf8f32f), TextureRef(pso, under, o, 0x3395c260), TextureRef(pso, under, o, 0x38049c16)));
+        int setZone = Offset(set, Zone);
+        foreach (int o in pso.Objects(UnderSetStruct))
+        {
+            var slots = new HairUnderLayer?[HairSlots.Length];
+            for (int i = 0; i < HairSlots.Length; i++)
+            {
+                if (MetaReader.Member(set, HairSlots[i]) is not { } slot || !pso.Structs.TryGetValue(slot.Reference, out var slotDef) || Offset(slotDef, Name) is not (>= 0 and var nameAt)) continue;
+                if (!layers.TryGetValue(pso.U32(o + slot.Offset + nameAt), out var l) || l.Mask == 0 || l.Direction == 0 || l.Detail == 0) continue;
+                int lo = l.Object;
+                byte zone = Offset(under, Zone) is >= 0 and var z ? pso.Data[lo + z] : setZone >= 0 ? pso.Data[o + setZone] : (byte)0;
+                slots[i] = new HairUnderLayer(i, zone, l.Mask, l.Direction, l.Detail, F(lo, 0x03a9e780, 0.1f), F(lo, 0x0a43bed0, 0.9f), F(lo, 0xef2774fe, 1f), F(lo, 0xa025b3e6, 20f),
+                    F(lo, 0x83916844, 10f), F(lo, 0xdc786517, 1f), B(lo, 0xe7b37fd7), B(lo, 0xd7096b7a), B(lo, 0xbc503608));
+            }
+            if (slots.Any(s => s is not null)) sets.TryAdd(pso.U32(o), slots);
+        }
+    }
+
+    public IReadOnlyList<HairPaint> UnderPaints(uint layerSet, uint presetSet, byte zone)
+    {
+        var result = new List<HairPaint>();
+        if (!_underSets.TryGetValue(layerSet, out var slots)) return result;
+        var set = _hairSets.GetValueOrDefault(presetSet);
+        foreach (var layer in slots)
+        {
+            if (layer is null || layer.Zone != zone) continue;
+            uint name = set is not null && _hairPresets.ContainsKey(set[layer.Slot]) ? set[layer.Slot] : presetSet;
+            if (!_hairPresets.TryGetValue(name, out var colours) || _hairFlags.Contains(name)) continue;
+            result.Add(new HairPaint(layer, Channels(colours.Root), Channels(colours.Tip)));
+        }
+        return result;
+    }
+
+    private static System.Numerics.Vector3 Channels(uint rgb) => new((rgb & 0xff) / 255f, ((rgb >> 8) & 0xff) / 255f, ((rgb >> 16) & 0xff) / 255f);
 
     private static Record Read(PsoFile pso, SchemaStruct def, int at)
     {

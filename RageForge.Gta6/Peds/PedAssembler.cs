@@ -38,7 +38,7 @@ public static class PedAssembler
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DecodedTexture Normal, DecodedTexture Control)?> DetailSheets = new();
 
     public static AssembledPed Assemble(string gameRoot, PedCharacter character, TextureCatalog catalog, FacePresets faces, Wardrobe? wardrobe = null, ClothingLibrary? clothing = null,
-        HairLinks? hair = null, SkinMaterials? skinMaterials = null, PedDecorations? decorations = null)
+        HairLinks? hair = null, SkinMaterials? skinMaterials = null, PedDecorations? decorations = null, SkinOverlays? overlays = null)
     {
         var pieces = new IReadOnlyList<DecodedMesh>[character.Pieces.Count];
         var skeletons = new List<Skeleton>[character.Pieces.Count];
@@ -69,6 +69,8 @@ public static class PedAssembler
             }
         });
 
+        SkinRegions.Hide(character.Pieces, pieces);
+
         var (face, source) = character.Head is { } head ? faces.For(head.Name) : (null, null);
         var faceTexture = face is { } f ? catalog.Decode(f.Albedo) : null;
         var faceNormal = face is { Normal: not 0 } fn ? catalog.Decode(fn.Normal) : null;
@@ -97,6 +99,12 @@ public static class PedAssembler
                         (m.SkinDetailNormal, m.SkinDetailControl) = sheets;
                     }
                 }
+                if (slot == PedSlot.Eyes && !m.Strands && m.Pass is not (MaterialPass.Alpha or MaterialPass.Decal))
+                {
+                    m.Cornea = true;
+                    m.TextureCutout = false;
+                    if (m.TextureParams.FirstOrDefault(p => p.Param == SpecularParam) is { Hash: not 0 } eyeSpec && catalog.Decode(eyeSpec.Hash) is { } eyeRough) m.SpecularMap = eyeRough;
+                }
                 if (m.Texture is not null) continue;
                 if (slot == PedSlot.Head && faceTexture is { } tex)
                 {
@@ -123,6 +131,8 @@ public static class PedAssembler
                 }
             }
         }
+        if (overlays is not null) PaintOverlays(character, pieces, overlays, catalog);
+        if (clothing is not null) PaintUnderHair(character, pieces, clothing, catalog);
         var report = decorations is null ? null : Decorate(character, pieces, catalog, decorations);
         return new AssembledPed(character, pieces, source, [.. skeletons.SelectMany(s => s)]) { Decorations = report };
     }
@@ -191,6 +201,64 @@ public static class PedAssembler
             if (added.Count > 0) pieces[i] = [.. pieces[i], .. added];
         }
         return report;
+    }
+
+    public static byte? SkinZone(PedPiece piece)
+    {
+        if (piece.Slot == PedSlot.Head) return 0;
+        if (piece.Slot != PedSlot.Skin) return null;
+        string name = piece.Name;
+        if (name.StartsWith("hand_", StringComparison.OrdinalIgnoreCase) || name.StartsWith("bodynipples", StringComparison.OrdinalIgnoreCase)) return 1;
+        if (name.StartsWith("feet_", StringComparison.OrdinalIgnoreCase) || name.StartsWith("bodygenitals", StringComparison.OrdinalIgnoreCase)) return 2;
+        return null;
+    }
+
+    private static void PaintOverlays(PedCharacter character, IReadOnlyList<DecodedMesh>[] pieces, SkinOverlays overlays, TextureCatalog catalog)
+    {
+        var seen = new HashSet<uint>();
+        var zones = new Dictionary<byte, List<OverlayLayer>>();
+        foreach (var piece in character.Pieces)
+            foreach (var (preset, opacity) in piece.Look?.Overlays ?? [])
+                if (seen.Add(preset))
+                    foreach (var (zone, layer) in overlays.Resolve(preset, opacity))
+                    {
+                        if (!zones.TryGetValue(zone, out var list)) zones[zone] = list = [];
+                        list.Add(layer);
+                    }
+        if (zones.Count == 0) return;
+        uint tone = character.Pieces.Select(p => p.Look?.SkinTone ?? 0).FirstOrDefault(t => t != 0);
+        var chromophore = overlays.Chromophore(tone);
+        foreach (var (zone, layers) in zones)
+        {
+            var groups = Enumerable.Range(0, pieces.Length).Where(i => SkinZone(character.Pieces[i]) == zone).SelectMany(i => pieces[i])
+                .Where(m => !m.Strands && m.Texture is not null).GroupBy(m => m.Texture!.Value.Key);
+            foreach (var group in groups)
+                if (SkinOverlayBake.Bake(group.First().Texture!.Value, [.. group], layers, chromophore, overlays.Lut, catalog.Decode) is { } painted)
+                    foreach (var m in group)
+                        Apply(m, painted, painted.Key);
+        }
+    }
+
+    private static readonly string[] BodyHair = ["bodyhair", "genital", "armpit", "leghair", "chesthair"];
+
+    private static void PaintUnderHair(PedCharacter character, IReadOnlyList<DecodedMesh>[] pieces, ClothingLibrary clothing, TextureCatalog catalog)
+    {
+        var paints = new List<HairPaint>();
+        foreach (var piece in character.Pieces)
+        {
+            if (piece.Tone == 0 || BodyHair.Any(w => piece.Name.Contains(w, StringComparison.OrdinalIgnoreCase))) continue;
+            string name = piece.Name.ToLowerInvariant();
+            if (name.EndsWith("_full", StringComparison.Ordinal)) name = name[..^5];
+            uint set = piece.Look is { LayerSet: not 0 } look ? look.LayerSet : RageForge.Core.Hashing.Joaat.Hash(name);
+            paints.AddRange(clothing.UnderPaints(set, piece.Tone, 0));
+        }
+        if (paints.Count == 0) return;
+        var heads = Enumerable.Range(0, pieces.Length).Where(i => character.Pieces[i].Slot == PedSlot.Head).SelectMany(i => pieces[i])
+            .Where(m => !m.Strands && m.Texture is not null).GroupBy(m => m.Texture!.Value.Key);
+        foreach (var group in heads)
+            if (HairUnderPaint.Bake(group.First().Texture!.Value, [.. group], paints, catalog.Decode) is { } painted)
+                foreach (var m in group)
+                    Apply(m, painted, painted.Key);
     }
 
     private static (DecodedTexture Normal, DecodedTexture Control)? SkinDetail(DecodedMesh m, TextureCatalog catalog)
