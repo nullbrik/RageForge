@@ -3,6 +3,7 @@
         xmlns:vm="using:RageForge.Gui.ViewModels"
         xmlns:m="using:RageForge.Gui.Models"
         xmlns:c="using:RageForge.Gui.Controls"
+        xmlns:v="using:RageForge.Gui.Views"
         xmlns:peds="using:RageForge.Gta6.Peds"
         x:Class="RageForge.Gui.Views.MainWindow"
         x:DataType="vm:MainViewModel"
@@ -119,6 +120,13 @@
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <TextBlock Classes="icon" Text="&#xE77B;" />
                         <TextBlock Text="Peds" VerticalAlignment="Center" />
+                    </StackPanel>
+                </ToggleButton>
+                <Border Width="1" Background="{DynamicResource RfBorder}" Margin="6,3" />
+                <ToggleButton Classes="mode" IsChecked="{Binding IsJobsPage}" ToolTip.Tip="Long tasks with their progress and log">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <TextBlock Classes="icon" Text="&#xE9F5;" />
+                        <TextBlock Text="{Binding JobsBadge}" VerticalAlignment="Center" />
                     </StackPanel>
                 </ToggleButton>
             </StackPanel>
@@ -515,6 +523,8 @@
         </Grid>
         </Grid>
         </Panel>
+
+        <v:JobsView DataContext="{Binding Jobs}" IsVisible="{Binding $parent[Window].((vm:MainViewModel)DataContext).IsJobsPage}" />
 
         <Grid ColumnDefinitions="290,Auto,*" IsVisible="{Binding IsExplorerMode}">
 

@@ -66,6 +66,7 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
         }
         ApplyTheme(_isDark);
         source.Attach(this);
+        InitializePages();
     }
 
     public IGameSource Source { get; }
@@ -152,7 +153,7 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
 
     public bool IsExplorerMode
     {
-        get => !IsWorldMode && !IsPedsMode;
+        get => !IsWorldMode && !IsPedsMode && Page is null;
         set
         {
             if (!value)
@@ -162,6 +163,7 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
             }
             IsWorldMode = false;
             IsPedsMode = false;
+            Page = null;
         }
     }
 
@@ -174,6 +176,7 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
         }
         if (!value) return;
         IsPedsMode = false;
+        Page = null;
         if (!IsNativeWorld)
             GameWorld.Activate();
     }
@@ -187,6 +190,7 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
             return;
         }
         IsWorldMode = false;
+        Page = null;
         Peds.Activate();
     }
 
@@ -256,14 +260,14 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
         try
         {
             bool finished = false;
-            var progress = new Progress<string>(s =>
-            {
-                if (!finished) Status = s;
-            });
             Status = $"{label}...";
-            var result = await Task.Run(() => work(progress));
+            var result = await Jobs.RunAsync(label, (job, _) => work(new Progress<string>(s =>
+            {
+                job.Report(s);
+                if (!finished) Avalonia.Threading.Dispatcher.UIThread.Post(() => { if (!finished) Status = s; });
+            })));
             finished = true;
-            Status = result;
+            Status = result ?? $"{label} cancelled.";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException or ArgumentException or IndexOutOfRangeException)
         {
@@ -688,6 +692,7 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
 
     public void Dispose()
     {
+        DisposePages();
         World.Dispose();
         Peds.Dispose();
         _rowsCts?.Cancel();
