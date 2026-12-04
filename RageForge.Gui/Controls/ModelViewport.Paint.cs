@@ -123,10 +123,14 @@ public sealed partial class ModelViewport
         if (!fragment.Contains(uniformAnchor, StringComparison.Ordinal) || !fragment.Contains(functionAnchor, StringComparison.Ordinal)
             || !fragment.Contains(surfaceAnchor, StringComparison.Ordinal) || !fragment.Contains(layerAnchor, StringComparison.Ordinal))
             return fragment;
+        const string lookAnchor = "if (uLookOn == 1 && uLookModel >= 0 && uSkin == 0 && uStrand == 0)";
         int closeAt = fragment.IndexOf(layerAnchor, StringComparison.Ordinal);
+        int lookAt = fragment.IndexOf(lookAnchor, StringComparison.Ordinal);
+        if (lookAt >= 0 && lookAt < closeAt) closeAt = lookAt;
         int blockEnd = fragment.LastIndexOf('}', closeAt);
         if (blockEnd < 0) return fragment;
         fragment = fragment.Insert(blockEnd, PaintLayers + "\n            ");
+        fragment = fragment.Replace(lookAnchor, "if (uLookOn == 1 && uLookModel >= 0 && uSkin == 0 && uStrand == 0 && uPaintBase.x < 0.5)", StringComparison.Ordinal);
         fragment = fragment.Replace(surfaceAnchor, surfaceAnchor + "\n" + PaintSurface, StringComparison.Ordinal);
         fragment = fragment.Replace(functionAnchor, PaintFunctions + "\n\n        " + functionAnchor, StringComparison.Ordinal);
         return fragment.Replace(uniformAnchor, uniformAnchor + "\n" + PaintUniforms, StringComparison.Ordinal);
