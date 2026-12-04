@@ -36,6 +36,7 @@ public sealed record Groom(Vector3[] Points, int Strands, int PointsPerStrand, i
     public GroomSimulation? Simulation { get; init; }
 }
 
+public sealed record StrandLook(StrandColourSet? Colours, StrandParameterSet? Parameters);
 
 public sealed record GroomSimulation(float[] PointW, float[] Compliance, float[] Bend, float[] Rest, float[] Leash, byte LeashExponent, bool BendOn, float Damping);
 
@@ -180,12 +181,14 @@ public static class Grooms
         return new GroomSimulation(pointW, c, bend, rest, leash, (byte)(leashWord >> 16), (flags & 0x80) != 0, MathF.Max(damping, 0));
     }
 
-    public static DecodedMesh Ribbons(Groom groom, (uint Root, uint Tip)[] tone, int perTriangle, float minWidth, int seed)
+    public static DecodedMesh Ribbons(Groom groom, (uint Root, uint Tip)[] tone, int perTriangle, float minWidth, int seed, StrandLook? look = null)
     {
         int k = groom.PointsPerStrand;
         if (HairGrowth.Settle(groom) is { } settled) groom = groom with { Points = settled };
         float share = MathF.Min(1f, CoatBudget / (float)Math.Max(1, HairGrowth.FullCount(groom) * k));
         var strands = HairGrowth.Coat(groom, share) ?? Interpolated(groom, perTriangle, seed);
+        var parameters = look?.Parameters;
+        var colourSet = look?.Colours;
         var positions = new List<Vec3>(strands.Count * k * 2);
         var normals = new List<Vec3>(strands.Count * k * 2);
         var uvs = new List<Vec2>(strands.Count * k * 2);
@@ -208,10 +211,13 @@ public static class Grooms
             }
         }
         var rootNormals = RootNormals(groom);
+        int drawn = 0;
         foreach (var strand in strands)
         {
             var (a, b, c) = (strand.A, strand.B, strand.C);
             if (!valid[a] || !valid[b] || !valid[c]) continue;
+            drawn++;
+            int variant = strand.Variant & 3;
             var (rootColour, tipColour) = tone[strand.Variant % tone.Length];
             float wa = strand.Weights.X, wb = strand.Weights.Y, wc = strand.Weights.Z;
             var rootNormal = rootNormals[a] * wa + rootNormals[b] * wb + rootNormals[c] * wc;
@@ -225,19 +231,23 @@ public static class Grooms
                 var p = line[i];
                 var step = i + 1 < k ? line[i + 1] - p : p - line[i - 1];
                 if (step.LengthSquared() > 1e-12f) tangent = Vector3.Normalize(step);
-                var side = Vector3.Cross(tangent, rootNormal);
-                if (side.LengthSquared() < 1e-8f) side = Vector3.Cross(tangent, Vector3.UnitX);
                 float along = i / (float)Math.Max(1, k - 1);
                 float taper = flatTaper ? 1 - 0.6f * along : MathF.Max(groom.Taper[Math.Min((int)(along * 15), 15)] / 255f, 0.15f);
-                float half = width * 0.5f * taper / share;
-                var colour = Ramp(rootColour, tipColour, along);
+                float half = parameters is not null ? 0.5f * parameters.Ramps[variant].Width(along) : width * 0.5f * taper / share;
+                var colour = colourSet is not null ? Linear(colourSet.Ramps[variant].At(along)) : Ramp(rootColour, tipColour, along);
                 colour[3] = (byte)Math.Clamp(MathF.Round(half / MaxHalfWidth * 255), 1, 255);
-                foreach (var (v, across) in new[] { (p, 0f), (p, 1f) })
+                float packed = along;
+                if (parameters is not null)
+                {
+                    var v = parameters.Ramps[variant].At(along);
+                    packed = -(1 + Quantise(v.G0, 255) + 256f * Quantise(v.Fill, 255) + 65536f * Quantise(v.Profile, 254));
+                }
+                foreach (float across in (ReadOnlySpan<float>)[0f, 1f])
                 {
                     colours.AddRange(colour);
-                    uvs.Add(new Vec2(across, along));
+                    uvs.Add(new Vec2(across, packed));
                     roots.Add(Octahedral(rootNormal));
-                    positions.Add(new Vec3(v.X, v.Y, v.Z));
+                    positions.Add(new Vec3(p.X, p.Y, p.Z));
                     normals.Add(new Vec3(tangent.X, tangent.Y, tangent.Z));
                     joints.AddRange(sj);
                     weights.AddRange(sw);
@@ -260,7 +270,21 @@ public static class Grooms
             BonePalette = groom.Bones,
             VertexTint = [.. colours],
             Texture = Solid(),
+            StrandPiece = new StrandPiece(drawn, HairGrowth.FullCount(groom), parameters is not null, parameters?.StandardBsdf ?? false, parameters?.FresnelScale ?? 1f),
         };
+    }
+
+    private static float Quantise(float v, int top) => MathF.Round(Math.Clamp(v, 0f, 1f) * top);
+
+    private static byte[] Linear(Vector3 srgb)
+    {
+        static byte Decode(float c)
+        {
+            c = Math.Clamp(c, 0f, 1f);
+            float l = c < 0.04045f ? c / 12.92f : MathF.Pow((c + 0.055f) / 1.055f, 2.4f);
+            return (byte)(l * 255 + 0.5f);
+        }
+        return [Decode(srgb.X), Decode(srgb.Y), Decode(srgb.Z), 255];
     }
 
     private const float CoatBudget = 750_000f;

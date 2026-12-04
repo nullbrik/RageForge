@@ -328,6 +328,44 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
         return _hair;
     }
 
+    private Task<HairStrandTables?>? _strandTables;
+    private object? _strandTablesFrom;
+
+    private Task<HairStrandTables?> StrandTablesAsync()
+    {
+        var index = _index();
+        var root = _gameRoot();
+        if (_strandTables is null || !ReferenceEquals(_strandTablesFrom, index))
+        {
+            _strandTablesFrom = index;
+            _strandTables = Task.Run(() =>
+            {
+                try { return (HairStrandTables?)HairStrandTables.Load(root, index); }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException) { return null; }
+            });
+        }
+        return _strandTables;
+    }
+
+    private Task<HairAssetSets?>? _hairSets;
+    private object? _hairSetsFrom;
+
+    private Task<HairAssetSets?> HairSetsAsync()
+    {
+        var index = _index();
+        var root = _gameRoot();
+        if (_hairSets is null || !ReferenceEquals(_hairSetsFrom, index))
+        {
+            _hairSetsFrom = index;
+            _hairSets = Task.Run(() =>
+            {
+                try { return (HairAssetSets?)HairAssetSets.Load(root, index, RageForge.Gta6.Index.GameIndexer.DefaultIndexDir); }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException) { return null; }
+            });
+        }
+        return _hairSets;
+    }
+
     private Task<SkinMaterials?>? _skinMaterials;
     private object? _skinMaterialsFrom;
 
@@ -464,8 +502,10 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
         var decorations = await DecorationsAsync();
         var overlays = await Overlays();
         var stitches = await Stitches();
+        var strandTables = hair is null ? null : await StrandTablesAsync();
+        var hairSets = hair is null ? null : await HairSetsAsync();
         ct.ThrowIfCancellationRequested();
-        return await Task.Run(() => PedAssembler.Assemble(root, ped, catalog, faces, wardrobe, clothing, hair, skin, decorations, overlays, stitches), ct);
+        return await Task.Run(() => PedAssembler.Assemble(root, ped, catalog, faces, wardrobe, clothing, hair, skin, decorations, overlays, stitches, strandTables, hairSets), ct);
     }
 
     private async Task ShowAsync(PedCharacter ped)

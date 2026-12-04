@@ -38,11 +38,13 @@ public static class PedAssembler
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DecodedTexture Normal, DecodedTexture Control)?> DetailSheets = new();
 
     public static AssembledPed Assemble(string gameRoot, PedCharacter character, TextureCatalog catalog, FacePresets faces, Wardrobe? wardrobe = null, ClothingLibrary? clothing = null,
-        HairLinks? hair = null, SkinMaterials? skinMaterials = null, PedDecorations? decorations = null, SkinOverlays? overlays = null, PedStitches? stitches = null)
+        HairLinks? hair = null, SkinMaterials? skinMaterials = null, PedDecorations? decorations = null, SkinOverlays? overlays = null, PedStitches? stitches = null,
+        HairStrandTables? strandTables = null, HairAssetSets? hairSets = null)
     {
         var pieces = new IReadOnlyList<DecodedMesh>[character.Pieces.Count];
         var skeletons = new List<Skeleton>[character.Pieces.Count];
         var linked = LinkedHairTone(character, clothing);
+        uint linkedSet = strandTables is null ? 0 : character.Pieces.Where(p => p.Entry.Name.Contains("_hair", StringComparison.OrdinalIgnoreCase) && strandTables.ColourSet(p.Tone) is not null).Select(p => p.Tone).FirstOrDefault();
         Parallel.For(0, pieces.Length, i =>
         {
             var e = character.Pieces[i].Entry;
@@ -59,7 +61,8 @@ public static class PedAssembler
                     var strands = new List<DecodedMesh>();
                     foreach (var g in grooms)
                         if (Grooms.Parse(g.Load(Path.Combine(gameRoot, g.Archive), withGfx: true)) is { } groom)
-                            strands.Add(Grooms.Ribbons(groom, tone, groom.PointsPerStrand > 6 ? 6 : 1, 0.0012f, (int)(g.Offset & 0x7fffffff)));
+                            strands.Add(Grooms.Ribbons(groom, tone, groom.PointsPerStrand > 6 ? 6 : 1, 0.0012f, (int)(g.Offset & 0x7fffffff),
+                                StrandLookOf(strandTables, hairSets, character.Pieces[i], e.Name, groom, linkedSet)));
                     if (strands.Count > 0) pieces[i] = strands;
                 }
             }
@@ -301,6 +304,18 @@ public static class PedAssembler
                 Array.Copy(tile.Rgba, y * w * 4, sheet, ((cy * h + y) * 4 * w + cx * w) * 4, w * 4);
         }
         return sheet is null ? null : new DecodedTexture { Rgba = sheet, Width = 4 * w, Height = 4 * h, Mip = 0, Key = key };
+    }
+
+    public static StrandLook? StrandLookOf(HairStrandTables? tables, HairAssetSets? sets, PedPiece piece, string placeholder, Groom groom, uint linkedSet = 0)
+    {
+        if (tables is null) return null;
+        string name = placeholder.ToLowerInvariant();
+        var asset = sets?.Of(RageForge.Core.Hashing.Murmur3.NameId(name));
+        string slot = name.Contains("eyebrow") || name.Contains("brows") ? "Brows" : name.Contains("lash") ? "Lashes" : name.Contains("beard") ? "Beard" : name.Contains("bodyhair") ? "BodyHair" : "Default";
+        var colours = tables.ColourSet(piece.Tone) ?? (asset is { Colour: not 0 } a ? tables.ColourSet(a.Colour) : null) ?? (linkedSet != 0 ? tables.ColourSet(linkedSet) : null);
+        string? fallback = slot switch { "Brows" => "Eyebrows_MidGloss_000", "Lashes" => "Eyelashes_HighGloss_002", "Default" => "Long_HighGloss_000", _ => null };
+        var parameters = (asset is { Parameter: not 0 } p ? tables.ParameterSet(p.Parameter) : null) ?? (fallback is null ? null : tables.ParameterSet(HairStrandTables.NameHash(fallback)));
+        return colours is null && parameters is null ? null : new StrandLook(colours, parameters);
     }
 
     private static (uint Root, uint Tip)[] LinkedHairTone(PedCharacter character, ClothingLibrary? clothing)

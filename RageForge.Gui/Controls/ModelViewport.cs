@@ -226,6 +226,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         public float SpecularIntensity { get; init; }
         public bool Decal { get; init; }
         public bool Strand { get; init; }
+        public StrandPiece? StrandPiece { get; init; }
         public bool Skin { get; init; }
         public bool Cornea { get; init; }
         public bool MetalRough { get; init; }
@@ -476,7 +477,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
     private DrawArraysInstancedFn? _drawArraysInstanced;
     private VertexAttribDivisorFn? _attribDivisor;
     private int _program, _gridProgram, _gridVao, _gridVbo, _gridCount;
-    private int _uMvp, _uModel, _uInstanced, _uTex, _uNormalTex, _uHasTex, _uHasNormal, _uCutout, _uBlend, _uLight, _uEye, _gMvp, _uEmissive, _uSkin, _uMetalRough, _uSkinDetail, _uDetailSettings, _uModelSky, _uStrand, _uPixelAngle, _sStrand, _sLightModel, _uHairTables, _uModelNormal, _uHairM, _uHairN, _uHairA, _uHairP, _uBumpiness, _uCoverage, _uAlphaRef, _sAlphaRef, _uBillboard, _uEyeModel, _uSpecTex, _uHasSpec, _uSpecIntensity, _uCornea, _uWeave, _uSheen, _uSheenRoughness;
+    private int _uMvp, _uModel, _uInstanced, _uTex, _uNormalTex, _uHasTex, _uHasNormal, _uCutout, _uBlend, _uLight, _uEye, _gMvp, _uEmissive, _uSkin, _uMetalRough, _uSkinDetail, _uDetailSettings, _uModelSky, _uStrand, _uPixelAngle, _sStrand, _sLightModel, _uHairTables, _uModelNormal, _uHairM, _uHairN, _uHairA, _uHairP, _uBumpiness, _uCoverage, _uAlphaRef, _sAlphaRef, _uBillboard, _uEyeModel, _uSpecTex, _uHasSpec, _uSpecIntensity, _uCornea, _uWeave, _uSheen, _uSheenRoughness, _uStrandPiece;
     private float _emissiveAlways, _emissiveNight;
     private int _uVertexAo;
     private int _uLightColor, _uFill, _uSkyAmbient, _uGroundAmbient, _uFog, _uDirAmbient, _uArtificialUp, _uArtificialDown;
@@ -775,6 +776,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         uniform highp sampler2D uLodVis;
         uniform int uLodOn;
         uniform highp int uStrand;
+        uniform highp vec4 uStrandPiece;
         uniform float uPixelAngle;
         out vec3 vWorld;
         out vec3 vNormal;
@@ -783,8 +785,11 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         out float vAlpha;
         out vec4 vTint;
         out float vCover;
+        out vec3 vRamp;
         void main() {
             vCover = 1.0;
+            vRamp = vec3(-1.0);
+            vUv = aUv;
             vec4 local = vec4(aPos, 1.0);
             vec3 n = aNormal.xyz;
             vec3 instTint = vec3(1.0);
@@ -817,14 +822,21 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
                 vec3 side = cross(t, toEye / dist);
                 float sl = length(side);
                 side = sl > 1e-5 ? side / sl : vec3(0.0);
-                float own = aTint.a * 0.001;
+                float own = aTint.a * 0.001 * max(uStrandPiece.x, 1.0);
                 float hw = min(max(own, dist * uPixelAngle), 0.005);
                 vCover = clamp(own / max(hw, 1e-9), 0.0, 1.0);
                 local.xyz += side * hw * (aUv.x * 2.0 - 1.0);
+                if (aUv.y < 0.0) {
+                    float packed = -aUv.y - 1.0;
+                    float pz = floor(packed / 65536.0);
+                    float rest = packed - pz * 65536.0;
+                    float py = floor(rest / 256.0);
+                    vRamp = vec3((rest - py * 256.0) / 255.0, py / 255.0, pz / 254.0);
+                }
+                vUv = vec2(aUv.x, 0.5);
             }
             vWorld = (uModel * local).xyz;
             vNormal = mat3(uModel) * n;
-            vUv = aUv;
             vUv1 = aUv1;
             vAlpha = aNormal.w;
             vTint = vec4(aTint.rgb * instTint, aTint.a);
@@ -861,6 +873,8 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         in float vAlpha;
         in vec4 vTint;
         in float vCover;
+        in vec3 vRamp;
+        uniform highp vec4 uStrandPiece;
         uniform float uFrameIndex;
         uniform sampler2D uTex;
         uniform sampler2D uNormalTex;
@@ -1438,25 +1452,45 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         }
 
         vec3 strandLight(vec3 colour, vec3 t, vec3 v, vec3 l, vec3 sun, float shadow) {
+            bool ramped = vRamp.x >= 0.0;
+            float g0 = ramped ? clamp(vRamp.x, 0.0, 1.0) : 0.33;
+            float e = ramped ? clamp(vRamp.y, 0.0, 1.0) : 0.5;
+            float profile = ramped ? clamp(vRamp.z, 0.0, 1.0) : 1.0;
             if (uHairTables == 0)
-                return hairLight(colour, t, v, l, 0.33, 0.5) * sun * shadow + sqrt(colour) * 0.4 * uSkyAmbient.rgb;
+                return hairLight(colour, t, v, l, ramped ? clamp(1.0 - g0, 0.12, 0.85) : 0.33, ramped ? clamp(e, 0.15, 0.9) : 0.5) * sun * shadow
+                    + sqrt(colour) * 0.4 * uSkyAmbient.rgb * (ramped ? 0.65 + 0.35 * profile : 1.0);
             vec3 side = normalize(cross(t, v));
-            float u = clamp(vUv.x * 2.0 - 1.0, -1.0, 1.0);
+            vec2 q = floor(gl_FragCoord.xy) + vec2(5.58824 * mod(uFrameIndex, 64.0));
+            float u = 2.0 * fract(52.9829 * fract(0.0671106 * q.x + 0.00583715 * q.y)) - 1.0;
             vec3 tube = normalize(side * u + cross(side, t) * sqrt(max(1.0 - u * u, 0.0)));
             vec3 root = octahedral(vUv1);
             root = normalize(mat3(uModelNormal) * root);
-            float g0 = 0.33;
-            float e = 0.5;
-            float y = 0.6067;
-            vec3 direct = hairGame(colour, t, tube, root, v, l, g0, y, e) * sun;
+            float y = ramped ? 0.5 + 0.4 * profile : 0.6067;
             vec3 sky = skyAround(t);
-            float o = strandOpenness();
+            if (uStrandPiece.y > 0.5) {
+                float rs = clamp(g0, 0.05, 1.0);
+                vec3 f0s = vec3(0.046461 * clamp(uStrandPiece.z, 0.0, 1.0));
+                float nls = max(dot(tube, l), 0.0);
+                float nvs = max(dot(tube, v), 0.001);
+                vec3 hs = normalize(v + l);
+                float nhs = max(dot(tube, hs), 0.0);
+                float a2s = rs * rs * rs * rs;
+                float dds = nhs * nhs * (a2s - 1.0) + 1.0;
+                float ks = (rs + 1.0) * (rs + 1.0) / 8.0;
+                float gs = (nls / (nls * (1.0 - ks) + ks)) * (nvs / (nvs * (1.0 - ks) + ks));
+                vec3 frs = f0s + (1.0 - f0s) * pow(1.0 - max(dot(hs, v), 0.0), 5.0);
+                vec3 specs = a2s / (3.14159 * dds * dds) * gs * frs / max(4.0 * nls * nvs, 0.001);
+                float shade = uShadowOn > 0.5 ? shadow : smoothstep(-0.35, 0.35, dot(root, l));
+                return ((1.0 - frs) * colour / 3.14159 + specs) * sun * nls * shade + sky * (colour + f0s);
+            }
+            vec3 direct = hairGame(colour, t, tube, root, v, l, g0, y, e) * sun;
+            float o = sqrt((ramped ? floor(15.0 * profile + 0.5) / 15.0 : 1.0) * strandOpenness());
             float m = max(0.001, (1.0 - g0) * (1.0 - g0));
             float nv = max(abs(dot(v, tube)), 0.0001);
             float rg = 1.0 - g0;
             vec2 env = envTable(nv, 0.5 + 0.5 * rg);
             float eg = max(env.y, 0.001);
-            float f0 = 0.046461;
+            float f0 = 0.046461 * (ramped ? max(0.5, uStrandPiece.z) : 1.0);
             float fenv = clamp((0.3 + 1.4 * o) * mix(0.55 + 0.65 * m, 1.4 + 0.16 * m, m) * (env.x * (1.0 - f0) + eg * f0), 0.0, 1.0);
             vec3 spec = environmentAround(reflect(-v, tube), clamp(rg, 0.0, 1.0)) * ModelAmbient * fenv * (1.0 + (1.0 / eg - 1.0) * f0);
             vec3 ambient = sky * colour * hairAmbient(t, v, g0, o) * (1.0 - fenv) + spec;
@@ -2189,6 +2223,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
             _uSpecIntensity = gl.GetUniformLocationString(_program, "uSpecIntensity");
             InitPaint(gl, _program);
             _uEyeModel = gl.GetUniformLocationString(_program, "uEyeModel");
+            _uStrandPiece = gl.GetUniformLocationString(_program, "uStrandPiece");
             _uAlphaRef = gl.GetUniformLocationString(_program, "uAlphaRef");
             _uVertexAo = gl.GetUniformLocationString(_program, "uVertexAo");
             _uBlend = gl.GetUniformLocationString(_program, "uBlend");
@@ -3130,7 +3165,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
             bool blend = tex is not null && !m.TextureCutout && m.Pass is MaterialPass.Alpha or MaterialPass.Decal;
             var spec = uv is null ? null : m.Skin || m.Cornea ? m.SpecularMap : m.MetalRoughness;
             var mesh = UploadGeometry(gl, chunk, verts, [.. m.Indices], tex, nrm, m.TextureCutout, blend, terrain?.Mask, terrain?.Layers, m.Emissive, null, m.Bumpiness, m.Coverage, specular: spec, specularIntensity: spec is null ? 0f : m.SpecularIntensity, decal: m.Pass == MaterialPass.Decal);
-            if (m.Strands) mesh = mesh with { Strand = true };
+            if (m.Strands) mesh = mesh with { Strand = true, StrandPiece = m.StrandPiece };
             if (m.Skin) mesh = mesh with { Skin = true };
             if (m.Cornea) mesh = mesh with { Cornea = true };
             if (m.Paint is { } paint) mesh = mesh with { Paint = paint };
@@ -3165,6 +3200,17 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
     }
 
     private static Vector3 ToYUp(Vector3 zUp) => new(zUp.X, zUp.Z, -zUp.Y);
+
+    private int StrandDraw(GlInterface gl, GpuMesh m, Vector3 eye)
+    {
+        if (m.StrandPiece is not { } piece)
+        {
+            _uniform4f?.Invoke(_uStrandPiece, 1f, 0f, 1f, 0f);
+            return m.Count;
+        }
+        _uniform4f?.Invoke(_uStrandPiece, 1f, piece.StandardBsdf ? 1f : 0f, piece.FresnelScale, piece.Ramped ? 1f : 0f);
+        return m.Count;
+    }
 
     protected override unsafe void OnOpenGlRender(GlInterface gl, int fb)
     {
@@ -4063,9 +4109,11 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
                 foreach (var b in chunk.Batches)
                 {
                     if (!InPass(b.Mesh, pass) || !InView(planes, eye, b.Center, b.Radius, b.Small) || LodHidden(b) || !SlotShown(b.Mesh)) continue;
+                    int count = b.Mesh.Strand ? StrandDraw(gl, b.Mesh, eye) : b.Mesh.Count;
+                    if (count <= 0) continue;
                     Bind(gl, b.Mesh, ref state);
                     gl.BindVertexArray(b.Mesh.Vao);
-                    gl.DrawElements(GL_TRIANGLES, b.Mesh.Count, b.Mesh.IndexType, IntPtr.Zero);
+                    gl.DrawElements(GL_TRIANGLES, count, b.Mesh.IndexType, IntPtr.Zero);
                     _drawCalls++;
                     _triangles += b.Triangles;
                 }
