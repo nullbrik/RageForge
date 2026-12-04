@@ -253,6 +253,19 @@ public sealed class ModelWardrobes
         return first;
     }
 
+    public IReadOnlyList<uint> Variations(ulong modelId) =>
+        _byFileId.TryGetValue(modelId, out var wardrobe) && wardrobe.Tag is not ("dr" or "ft") && Meta(wardrobe) is { } meta && meta.Has(VariationStruct)
+            ? [.. meta.Objects(VariationStruct).Select(o => meta.Resource.U32(o))]
+            : [];
+
+    public List<WardrobePart> Wear(ulong modelId, uint variation)
+    {
+        if (!_byFileId.TryGetValue(modelId, out var wardrobe) || wardrobe.Tag is "dr" or "ft") return [];
+        var parts = new List<WardrobePart>();
+        Collect(wardrobe, variation, parts, [], 0, new Loose(), new Extras());
+        return [.. parts.DistinctBy(p => p.Entry)];
+    }
+
     public List<uint> VariationTags(ulong modelId, uint key, uint variation = 0)
     {
         var found = new List<uint>();
