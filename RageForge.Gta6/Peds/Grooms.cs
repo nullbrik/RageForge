@@ -36,7 +36,7 @@ public sealed record Groom(Vector3[] Points, int Strands, int PointsPerStrand, i
     public GroomSimulation? Simulation { get; init; }
 }
 
-public sealed record StrandLook(StrandColourSet? Colours, StrandParameterSet? Parameters);
+public sealed record StrandLook(StrandColourSet? Colours, StrandParameterSet? Parameters, HairLodPreset? Lod);
 
 public sealed record GroomSimulation(float[] PointW, float[] Compliance, float[] Bend, float[] Rest, float[] Leash, byte LeashExponent, bool BendOn, float Damping);
 
@@ -186,7 +186,7 @@ public static class Grooms
         int k = groom.PointsPerStrand;
         if (HairGrowth.Settle(groom) is { } settled) groom = groom with { Points = settled };
         float share = MathF.Min(1f, CoatBudget / (float)Math.Max(1, HairGrowth.FullCount(groom) * k));
-        var strands = HairGrowth.Coat(groom, share) ?? Interpolated(groom, perTriangle, seed);
+        var strands = Shuffled(HairGrowth.Coat(groom, share) ?? Interpolated(groom, perTriangle, seed));
         var parameters = look?.Parameters;
         var colourSet = look?.Colours;
         var positions = new List<Vec3>(strands.Count * k * 2);
@@ -211,6 +211,8 @@ public static class Grooms
             }
         }
         var rootNormals = RootNormals(groom);
+        var low = new Vector3(float.MaxValue);
+        var high = new Vector3(float.MinValue);
         int drawn = 0;
         foreach (var strand in strands)
         {
@@ -229,6 +231,8 @@ public static class Grooms
             for (int i = 0; i < k; i++)
             {
                 var p = line[i];
+                low = Vector3.Min(low, p);
+                high = Vector3.Max(high, p);
                 var step = i + 1 < k ? line[i + 1] - p : p - line[i - 1];
                 if (step.LengthSquared() > 1e-12f) tangent = Vector3.Normalize(step);
                 float along = i / (float)Math.Max(1, k - 1);
@@ -257,6 +261,11 @@ public static class Grooms
                 indices.AddRange([v0, v2, v1, v1, v2, v3, v0, v1, v2, v1, v3, v2]);
             }
         }
+        var extent = high - low;
+        var lod = look?.Lod is { ThicknessCurveVersion: 1 or 2 } preset && parameters is not null
+            ? new StrandLodRule(preset.ThicknessCurveVersion, parameters.Ramps[0].MeanWidth(), preset.TargetThickness, preset.DistanceScale, preset.MinDistance, preset.UseThicknessCurve, preset.DistanceCutoff,
+                drawn > 0 ? 0.5f * MathF.Max(extent.X, MathF.Max(extent.Y, extent.Z)) : 0f, preset.ShadowLodScale)
+            : null;
         return new DecodedMesh
         {
             Positions = positions,
@@ -270,7 +279,7 @@ public static class Grooms
             BonePalette = groom.Bones,
             VertexTint = [.. colours],
             Texture = Solid(),
-            StrandPiece = new StrandPiece(drawn, HairGrowth.FullCount(groom), parameters is not null, parameters?.StandardBsdf ?? false, parameters?.FresnelScale ?? 1f),
+            StrandPiece = new StrandPiece(drawn, HairGrowth.FullCount(groom), parameters is not null, parameters?.StandardBsdf ?? false, parameters?.FresnelScale ?? 1f, lod),
         };
     }
 
@@ -285,6 +294,21 @@ public static class Grooms
             return (byte)(l * 255 + 0.5f);
         }
         return [Decode(srgb.X), Decode(srgb.Y), Decode(srgb.Z), 255];
+    }
+
+    private static List<GrownStrand> Shuffled(List<GrownStrand> strands)
+    {
+        static uint Mix(uint x)
+        {
+            x ^= x >> 17;
+            x *= 0xed5ad4bbu;
+            x ^= x >> 11;
+            x *= 0xac4c1b51u;
+            x ^= x >> 15;
+            x *= 0x31848babu;
+            return x ^ (x >> 14);
+        }
+        return [.. strands.Select((s, i) => (s, Key: Mix((uint)i + 0x6a09e667u), i)).OrderBy(x => x.Key).ThenBy(x => x.i).Select(x => x.s)];
     }
 
     private const float CoatBudget = 750_000f;

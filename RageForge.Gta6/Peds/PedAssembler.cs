@@ -315,7 +315,8 @@ public static class PedAssembler
         var colours = tables.ColourSet(piece.Tone) ?? (asset is { Colour: not 0 } a ? tables.ColourSet(a.Colour) : null) ?? (linkedSet != 0 ? tables.ColourSet(linkedSet) : null);
         string? fallback = slot switch { "Brows" => "Eyebrows_MidGloss_000", "Lashes" => "Eyelashes_HighGloss_002", "Default" => "Long_HighGloss_000", _ => null };
         var parameters = (asset is { Parameter: not 0 } p ? tables.ParameterSet(p.Parameter) : null) ?? (fallback is null ? null : tables.ParameterSet(HairStrandTables.NameHash(fallback)));
-        return colours is null && parameters is null ? null : new StrandLook(colours, parameters);
+        var lod = tables.LodPreset(groom.LodPreset) ?? tables.LodPreset(slot);
+        return colours is null && parameters is null ? null : new StrandLook(colours, parameters, lod);
     }
 
     private static (uint Root, uint Tip)[] LinkedHairTone(PedCharacter character, ClothingLibrary? clothing)

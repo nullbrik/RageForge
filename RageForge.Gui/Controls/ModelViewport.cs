@@ -227,6 +227,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         public bool Decal { get; init; }
         public bool Strand { get; init; }
         public StrandPiece? StrandPiece { get; init; }
+        public Vector3 StrandCentre { get; init; }
         public bool Skin { get; init; }
         public bool Cornea { get; init; }
         public bool MetalRough { get; init; }
@@ -3165,7 +3166,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
             bool blend = tex is not null && !m.TextureCutout && m.Pass is MaterialPass.Alpha or MaterialPass.Decal;
             var spec = uv is null ? null : m.Skin || m.Cornea ? m.SpecularMap : m.MetalRoughness;
             var mesh = UploadGeometry(gl, chunk, verts, [.. m.Indices], tex, nrm, m.TextureCutout, blend, terrain?.Mask, terrain?.Layers, m.Emissive, null, m.Bumpiness, m.Coverage, specular: spec, specularIntensity: spec is null ? 0f : m.SpecularIntensity, decal: m.Pass == MaterialPass.Decal);
-            if (m.Strands) mesh = mesh with { Strand = true, StrandPiece = m.StrandPiece };
+            if (m.Strands) mesh = mesh with { Strand = true, StrandPiece = m.StrandPiece, StrandCentre = ToYUp(Centre(m.Positions)) };
             if (m.Skin) mesh = mesh with { Skin = true };
             if (m.Cornea) mesh = mesh with { Cornea = true };
             if (m.Paint is { } paint) mesh = mesh with { Paint = paint };
@@ -3201,6 +3202,20 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
 
     private static Vector3 ToYUp(Vector3 zUp) => new(zUp.X, zUp.Z, -zUp.Y);
 
+    private static Vector3 Centre(List<Vec3> points)
+    {
+        if (points.Count == 0) return Vector3.Zero;
+        var low = new Vector3(float.MaxValue);
+        var high = new Vector3(float.MinValue);
+        foreach (var p in points)
+        {
+            var v = new Vector3(p.X, p.Y, p.Z);
+            low = Vector3.Min(low, v);
+            high = Vector3.Max(high, v);
+        }
+        return (low + high) * 0.5f;
+    }
+
     private int StrandDraw(GlInterface gl, GpuMesh m, Vector3 eye)
     {
         if (m.StrandPiece is not { } piece)
@@ -3208,8 +3223,17 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
             _uniform4f?.Invoke(_uStrandPiece, 1f, 0f, 1f, 0f);
             return m.Count;
         }
-        _uniform4f?.Invoke(_uStrandPiece, 1f, piece.StandardBsdf ? 1f : 0f, piece.FresnelScale, piece.Ramped ? 1f : 0f);
-        return m.Count;
+        int count = m.Count;
+        float widen = 1f;
+        if (piece.Lod is { } lod && piece.Strands > 0 && count % piece.Strands == 0)
+        {
+            float share = lod.Share(Vector3.Distance(eye, m.StrandCentre), StrandLodRule.ReferenceLines, MathF.Tan(0.4f));
+            int drawn = piece.Indices(count, share);
+            widen = Math.Clamp(count / (float)Math.Max(drawn, 1), 1f, 50f);
+            count = drawn;
+        }
+        _uniform4f?.Invoke(_uStrandPiece, widen, piece.StandardBsdf ? 1f : 0f, piece.FresnelScale, piece.Ramped ? 1f : 0f);
+        return count;
     }
 
     protected override unsafe void OnOpenGlRender(GlInterface gl, int fb)
