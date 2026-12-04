@@ -135,7 +135,9 @@ public sealed class VehicleLibrary
         var sb = new StringBuilder();
         uint model = VehicleAssembler.ModelOf(bodyName);
         var own = Parts.PackOf(model);
-        sb.AppendLine(CultureInfo.InvariantCulture, $"model {NameOf(model)}: own pack {(own is null ? "none" : $"{own.Parts.Count} parts, {own.Switches.Count} switches, {own.KeyModifiers.Count} keys, {own.Fits.Count} wheel fits")}; library {Parts.Library.Parts.Count} parts, {Parts.Library.Switches.Count} switches");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"model {NameOf(model)}: own pack {(own is null ? "none" : $"{own.Parts.Count} parts, {own.Switches.Count} switches, {own.KeyModifiers.Count} keys, {own.Fits.Count} wheel fits")}; library {Parts.Library.Parts.Count} parts, {Parts.Library.Switches.Count} switches, {Parts.Library.Fits.Count} wheel fits; {Parts.Packs.Count} vehicle packs");
+        if (Paint.Looks is { } looks)
+            sb.AppendLine(CultureInfo.InvariantCulture, $"look library: {looks.Colours.Count} colours, {looks.Surfaces.Count} surfaces, {looks.Groups.Count} groups, {looks.Binds.Count} bindings, {looks.Assigns.Count} assignments, {looks.PaintTypes.Count} paint types, {looks.Levels.Count} wear levels, {looks.Ladders.Count} wear ladders, {looks.Presets.Count} wear presets");
         if (Data is not { } data) return sb.ToString();
         var configurations = data.ConfigurationsOf(model).ToList();
         if (configurations.Count == 0) return sb.ToString();
@@ -147,6 +149,17 @@ public sealed class VehicleLibrary
         foreach (var f in fit.WheelFits)
             sb.AppendLine(CultureInfo.InvariantCulture, $"  wheel fit {MetaJson.Hex(f.Name)} axles {f.Axles} width {f.Width:0.###} offset {f.Offset:0.###} spacing {f.Spacing:0.###}{(f.Relative ? " relative" : "")}");
         foreach (var n in fit.Notes) sb.AppendLine("  " + n);
+        if (VehicleAssembler.PartsOf(bodyName, data, Paint) is { } set && Paint.Look(set, c.Parts, p => own?.Lists.GetValueOrDefault(p)) is { } look)
+        {
+            var plain = Paint.Looks!.Base(set);
+            int changed = Enumerable.Range(0, 256).Count(i => look[i].Colour != plain[i].Colour || look[i].Surface != plain[i].Surface || look[i].Coat != plain[i].Coat);
+            sb.AppendLine(CultureInfo.InvariantCulture, $"[look] {changed} part ids changed by the configuration, primary {look.Count(p => p.IsPrimary)}, palette rows {look.Count(p => p.FromPalette)}, coats {string.Join(", ", look.Select(p => p.Coat).Where(x => x != 0).Distinct().Select(MetaJson.Hex))}, wear levels {string.Join(", ", look.Where(p => p.WearLevel >= 0).GroupBy(p => p.WearLevel).Select(g => $"{g.Key}x{g.Count()}"))}");
+            foreach (var p in look.Where(p => p.WearLevel >= 0 && Paint.Looks.PresetOf(p) is not null).DistinctBy(p => (p.Ladder, p.WearLevel)).Take(6))
+            {
+                var preset = Paint.Looks.PresetOf(p)!;
+                sb.AppendLine(CultureInfo.InvariantCulture, $"  ladder {MetaJson.Hex(p.Ladder)} level {p.WearLevel}: preset {MetaJson.Hex(preset.Name)} age {MetaJson.Hex(preset.Age)} edge {MetaJson.Hex(preset.Edge)} ranges {MetaJson.Hex(preset.RangeA)}/{MetaJson.Hex(preset.RangeB)} material {MetaJson.Hex(Paint.Looks.MaterialOf(p))}");
+            }
+        }
         return sb.ToString();
     }
 
