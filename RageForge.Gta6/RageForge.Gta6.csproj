@@ -6,6 +6,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\RageForge.Core\RageForge.Core.csproj" />
+    <ProjectReference Include="..\RageForge.Rage\RageForge.Rage.csproj" />
   </ItemGroup>
 
 </Project>
