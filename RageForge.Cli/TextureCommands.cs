@@ -1,6 +1,8 @@
 /* RAGEFORGE - Texture Users And Gaps Commands */
 
 using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using RageForge.Core.Hashing;
 using RageForge.Gta6.Index;
 using RageForge.Gta6.Model;
@@ -13,7 +15,7 @@ static class TextureCommands
     {
         ["texture-users", "build", var root] => BuildUsers(root),
         ["texture-users", var root, var texture] => Users(root, texture),
-        ["texture-gaps", var root, ..] => Gaps(root, args.Length >= 4 && args[2] == "--out" ? args[3] : null),
+        ["texture-gaps", var root, ..] => Gaps(root, Option(args, "--out"), Option(args, "--json")),
         ["ttpf", ..] => TtpfCommands.Run(args),
         _ => null,
     };
@@ -23,7 +25,9 @@ static class TextureCommands
         Console.WriteLine("Textures:");
         Console.WriteLine("  rageforge texture-users build <gameRoot>          Index which models and materials use each texture");
         Console.WriteLine("  rageforge texture-users <gameRoot> <hash|name>    Materials and models that use a texture");
-        Console.WriteLine("  rageforge texture-gaps <gameRoot> [--out f.tsv]   BCPack textures with flat or low mips, with their users");
+        Console.WriteLine("  rageforge texture-gaps <gameRoot> [--out f.tsv] [--json f.json]");
+        Console.WriteLine("                                                   BCPack textures with flat or low mips, with their users;");
+        Console.WriteLine("                                                   --json adds material classes, slot roles and terrain layer surfaces");
         TtpfCommands.PrintUsage();
     }
 
@@ -71,7 +75,13 @@ static class TextureCommands
         return 0;
     }
 
-    private static int Gaps(string root, string? output)
+    private static string? Option(string[] args, string name)
+    {
+        int i = Array.IndexOf(args, name);
+        return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+    }
+
+    private static int Gaps(string root, string? output, string? json)
     {
         var catalog = TextureCatalog.Build(root);
         var gaps = TextureUsers.Gaps(catalog.Stores).ToList();
@@ -108,6 +118,102 @@ static class TextureCommands
             }
             Console.WriteLine($"-> {output}");
         }
+        if (json is not null)
+        {
+            if (users is null) { Console.Error.WriteLine("--json needs the texture users index: run 'rageforge texture-users build <gameRoot>' first."); return 1; }
+            WriteGapJson(json, gaps, users, byTexture!, byMaterial!);
+            Console.WriteLine($"-> {json}");
+        }
         return 0;
+    }
+
+    private static void WriteGapJson(string path, List<TextureGap> gaps, TextureUsers users, Dictionary<ulong, List<(int Material, uint Param)>> byTexture, Dictionary<int, List<TextureUser>> byMaterial)
+    {
+        var names = NameDictionary.Current;
+        var gapOf = new Dictionary<ulong, TextureGap>();
+        foreach (var g in gaps) gapOf.TryAdd(g.Texture.Hash, g);
+        var affected = gaps.Where(g => g.Status is GapStatus.Flat or GapStatus.LowMip && byTexture.ContainsKey(g.Texture.Hash))
+            .SelectMany(g => byTexture[g.Texture.Hash].Select(u => u.Material)).Distinct().Order().ToList();
+        var materials = new JsonArray();
+        var summary = new Dictionary<string, int>();
+        foreach (int id in affected)
+        {
+            var m = users.Materials[id];
+            string shader = names.Label(m.Shader, NameContext.Shader);
+            string shaderClass = TextureGapCensus.ShaderClass(shader);
+            var models = byMaterial.GetValueOrDefault(id) ?? [];
+            var classes = models.Select(u => TextureGapCensus.Classify(u.Name, shaderClass, u.Archive)).ToList();
+            var cls = classes.Count > 0 ? classes.GroupBy(c => c).MaxBy(g => g.Count())!.Key : TextureGapCensus.Classify("", shaderClass, "");
+            var slots = new List<(string Role, JsonObject Node, TextureGap? Gap)>();
+            foreach (var (param, tex) in m.Slots)
+            {
+                TextureGap? g = gapOf.TryGetValue(tex, out var found) ? found : null;
+                string role = TextureGapCensus.SlotRole(param, g?.Texture.DxgiFormat ?? 0, shaderClass);
+                var node = new JsonObject
+                {
+                    ["param"] = $"{param:x8}",
+                    ["param_name"] = names.Label(param, NameContext.Param),
+                    ["role"] = role,
+                    ["texture"] = $"{tex:x16}",
+                    ["status"] = g is { } st ? st.Status.ToString() : "NotInStores",
+                };
+                if (g is { } t)
+                {
+                    node["store"] = Path.GetFileName(t.Store.Path);
+                    node["width"] = t.Texture.Width;
+                    node["height"] = t.Texture.Height;
+                    node["format"] = t.Texture.FormatName;
+                    node["mip"] = t.Mip;
+                }
+                slots.Add((role, node, g));
+            }
+            var worst = TextureGapCensus.Worst(slots.Where(s => s.Gap is not null).Select(s => s.Gap!.Value.Status));
+            string key = $"{cls.Class}/{worst}";
+            summary[key] = summary.GetValueOrDefault(key) + 1;
+            var entry = new JsonObject
+            {
+                ["material"] = id,
+                ["shader"] = shader,
+                ["shader_class"] = shaderClass,
+                ["class"] = cls.Class,
+                ["class_source"] = cls.Source,
+                ["worst"] = worst.ToString(),
+                ["models"] = models.Count,
+                ["sample_models"] = new JsonArray([.. models.Take(8).Select(u => (JsonNode)u.Name)]),
+                ["slots"] = new JsonArray([.. slots.Select(s => (JsonNode)s.Node)]),
+            };
+            if (cls.Class == "terrain" || shaderClass == "terrain_multilayer")
+            {
+                var layers = new JsonArray();
+                JsonObject? layer = null;
+                foreach (var (role, node, g) in slots)
+                {
+                    if (TextureGapCensus.IsColourRole(role) || layer is null)
+                    {
+                        layer = new JsonObject { ["slots"] = new JsonArray() };
+                        layers.Add(layer);
+                        if (TextureGapCensus.IsColourRole(role) && g is { } cg && TextureGapCensus.MeanColour(cg.Store, cg.Texture) is { } mean)
+                        {
+                            layer["mean_rgba"] = new JsonArray([.. mean.Select(v => (JsonNode)v)]);
+                            layer["colour_surface"] = TextureGapCensus.ColourSurface(mean[0], mean[1], mean[2]);
+                        }
+                        if (models.Select(u => TextureGapCensus.NameSurface(u.Name)).FirstOrDefault(n => n is not null) is { } named)
+                            layer["name_surface"] = named;
+                    }
+                    ((JsonArray)layer["slots"]!).Add((string)node["param"]!);
+                }
+                entry["layers"] = layers;
+            }
+            materials.Add(entry);
+        }
+        var root = new JsonObject
+        {
+            ["textures"] = gaps.Count,
+            ["by_status"] = new JsonObject(gaps.GroupBy(g => g.Status).OrderBy(g => g.Key).Select(g => KeyValuePair.Create(g.Key.ToString(), (JsonNode?)g.Count()))),
+            ["materials_affected"] = affected.Count,
+            ["by_class"] = new JsonObject(summary.OrderBy(k => k.Key, StringComparer.Ordinal).Select(k => KeyValuePair.Create(k.Key, (JsonNode?)k.Value))),
+            ["materials"] = materials,
+        };
+        File.WriteAllText(path, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
 }
