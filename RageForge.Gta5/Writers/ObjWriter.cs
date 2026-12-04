@@ -26,9 +26,17 @@ public static class ObjWriter
             string name = Unique(Token(m.Name.Length > 0 ? m.Name : $"material_{i}"), used);
             materialNames[i] = name;
             mtl.Append("newmtl ").AppendLine(name);
-            mtl.AppendLine("Kd 1 1 1");
+            var kd = m.Pbr?.BaseColorFactor ?? System.Numerics.Vector4.One;
+            mtl.AppendLine(string.Format(ci, "Kd {0} {1} {2}", kd.X, kd.Y, kd.Z));
             mtl.AppendLine("Ks 0 0 0");
             mtl.AppendLine(string.Format(ci, "Ns {0}", (1 - Math.Clamp(m.Pbr?.Roughness ?? 1, 0, 1)) * 1000));
+            if (m.Pbr is { } pbr)
+            {
+                if (pbr.MetallicRoughnessPng is null) mtl.AppendLine(string.Format(ci, "Pm {0}", Math.Clamp(pbr.Metallic, 0, 1)));
+                if (pbr.MetallicRoughnessPng is null) mtl.AppendLine(string.Format(ci, "Pr {0}", Math.Clamp(pbr.Roughness, 0, 1)));
+                if (pbr.Emissive is { } e && pbr.EmissivePng is not null) mtl.AppendLine(string.Format(ci, "Ke {0} {1} {2}", e.X, e.Y, e.Z));
+                if (pbr.Ior is { } ior) mtl.AppendLine(string.Format(ci, "Ni {0}", ior));
+            }
             if (m.Alpha != GltfAlpha.Opaque) mtl.AppendLine("d 1");
             void Map(string key, byte[]? png, string suffix)
             {
