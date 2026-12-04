@@ -56,10 +56,14 @@ public sealed partial class Gta6Source
             if (entry.Category == AssetCategory.Weapons) return WeaponAttachments(entry, body, catalog, meshes, garage);
             if (entry.Category != AssetCategory.Vehicles || Vehicles() is not { } data) return [];
             var library = Library();
-            VehicleAssembler.Paint(meshes, entry.Name, data, Paint());
-            var extra = new List<DecodedMesh>(VehicleAssembler.Wheels(body, entry.Name, data, ModelEntries(), FolderPath, catalog));
-            if (garage?.Plate is PlateDefinition plate) VehiclePlates.Apply(meshes.Concat(extra), plate, catalog);
-            if (garage?.Livery is VehicleLivery livery) extra.AddRange(VehicleLiveries.Decals(meshes, livery, catalog));
+            var vehicle = VehicleBuild.Assemble(body, entry.Name, meshes, library, library.Models, catalog, new VehicleBuildOptions { Configuration = garage?.Configuration ?? 0 });
+            var extra = new List<DecodedMesh>(vehicle.Pieces.SelectMany(p => p.Meshes));
+            if (garage?.Plate is PlateDefinition plate)
+            {
+                if (VehiclePlates.Compose(plate, catalog, garage.PlateText, VehicleAssembler.ModelOf(entry.Name)) is { } composed) VehiclePlates.Apply(meshes.Concat(extra), composed);
+                else VehiclePlates.Apply(meshes.Concat(extra), plate, catalog);
+            }
+            if (garage?.Livery is VehicleLivery livery) extra.AddRange(VehicleLiveries.Decals(meshes, livery, catalog, garage.LiveryOptions));
             if (garage is { Filled: false }) FillVehicle(garage, entry, library, data);
             return extra;
         }
@@ -73,7 +77,7 @@ public sealed partial class Gta6Source
     private void FillVehicle(VehicleGarage garage, IndexEntry entry, VehicleLibrary library, VehicleData data)
     {
         uint model = VehicleAssembler.ModelOf(entry.Name);
-        string sheet = library.Describe(entry.Name);
+        string sheet = library.Describe(entry.Name) + library.DescribeParts(entry.Name, garage.Configuration);
         var finishes = new List<GarageChoice> { new("Game finish", null) };
         foreach (var coat in library.Paint.Coats.Values.OrderBy(c => c.Name))
             finishes.Add(new GarageChoice($"{MetaJson.Hex(coat.Name)}  {coat.Describe()}", VehicleAssembler.Finish(null, coat) with { Roughness = coat.OverrideBaseRoughness ? coat.BaseRoughness : -1f }));

@@ -62,6 +62,30 @@ public sealed partial class VehicleGarage : ObservableObject
     [ObservableProperty]
     private PaintOverride? _paintOverride;
 
+    [ObservableProperty]
+    private int _configuration;
+
+    [ObservableProperty]
+    private string? _plateText;
+
+    public Dictionary<uint, int> LiveryOptions { get; } = [];
+
+    partial void OnConfigurationChanged(int value)
+    {
+        if (!_filling) Reload?.Invoke();
+    }
+
+    partial void OnPlateTextChanged(string? value)
+    {
+        if (!_filling) Reload?.Invoke();
+    }
+
+    public void SetLiveryOption(uint slot, int option)
+    {
+        LiveryOptions[slot] = option;
+        if (!_filling) Reload?.Invoke();
+    }
+
     public bool HasSheet => !string.IsNullOrEmpty(Sheet);
 
     public bool IsVisible => IsVehicle || IsWeapon;

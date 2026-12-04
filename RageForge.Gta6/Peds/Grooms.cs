@@ -36,9 +36,16 @@ public sealed record Groom(Vector3[] Points, int Strands, int PointsPerStrand, i
     public GroomSimulation? Simulation { get; init; }
 }
 
-public sealed record StrandLook(StrandColourSet? Colours, StrandParameterSet? Parameters, HairLodPreset? Lod);
+public sealed record StrandLook(StrandColourSet? Colours, StrandParameterSet? Parameters, HairLodPreset? Lod)
+{
+    public StrandContext? Context { get; init; }
+    public StrandMaterialMap? MaterialMap { get; init; }
+}
 
-public sealed record GroomSimulation(float[] PointW, float[] Compliance, float[] Bend, float[] Rest, float[] Leash, byte LeashExponent, bool BendOn, float Damping);
+public sealed record GroomSimulation(float[] PointW, float[] Compliance, float[] Bend, float[] Rest, float[] Leash, byte LeashExponent, bool BendOn, float Damping)
+{
+    public float VelocityClamping { get; init; }
+}
 
 public static class Grooms
 {
@@ -106,7 +113,7 @@ public static class Grooms
             ContextPreset = r.Sys.Length >= 0xCC ? r.U32(0xC8) : 0,
             LodPreset = r.Sys.Length >= 0xD0 ? r.U32(0xCC) : 0,
             MaterialMap = r.Sys.Length >= 0x90 ? r.U64(0x88) : 0,
-            Simulation = Simulation(g, strands, points, b5, B(1), B(2), B(3), G32(0x50), G32(0x70), SysHalf(0xF6)),
+            Simulation = Simulation(g, strands, points, b5, B(1), B(2), B(3), G32(0x50), G32(0x70), SysHalf(0xF6)) is { } simulation ? simulation with { VelocityClamping = SysHalf(0xF4) } : null,
             TriCounts = hasCounts ? [.. counts] : [],
             Seed = G32(0x7C),
             Lengths = lengths,
@@ -181,12 +188,13 @@ public static class Grooms
         return new GroomSimulation(pointW, c, bend, rest, leash, (byte)(leashWord >> 16), (flags & 0x80) != 0, MathF.Max(damping, 0));
     }
 
-    public static DecodedMesh Ribbons(Groom groom, (uint Root, uint Tip)[] tone, int perTriangle, float minWidth, int seed, StrandLook? look = null)
+    public static DecodedMesh Ribbons(Groom groom, (uint Root, uint Tip)[] tone, int perTriangle, float minWidth, int seed, StrandLook? look = null, HairColliders? colliders = null)
     {
         int k = groom.PointsPerStrand;
-        if (HairGrowth.Settle(groom) is { } settled) groom = groom with { Points = settled };
+        var stored = groom;
+        if (HairGrowth.Settle(groom, colliders) is { } settled) groom = groom with { Points = settled };
         float share = MathF.Min(1f, CoatBudget / (float)Math.Max(1, HairGrowth.FullCount(groom) * k));
-        var strands = Shuffled(HairGrowth.Coat(groom, share) ?? Interpolated(groom, perTriangle, seed));
+        var strands = Shuffled(HairGrowth.Coat(groom, share, colliders, look?.MaterialMap) ?? Interpolated(groom, perTriangle, seed));
         var parameters = look?.Parameters;
         var colourSet = look?.Colours;
         var positions = new List<Vec3>(strands.Count * k * 2);
@@ -211,6 +219,14 @@ public static class Grooms
             }
         }
         var rootNormals = RootNormals(groom);
+        var kept = strands.Where(st => valid[st.A] && valid[st.B] && valid[st.C]).ToList();
+        var rig = new HairRig(stored, groom.Points, kept, rootNormals);
+        if (look?.Context is { Styled: true } context)
+        {
+            var styled = rig.Evaluate(groom.Points, null, null, context);
+            for (int s = 0; s < kept.Count; s++) kept[s] = kept[s] with { Points = styled.AsSpan(s * k, k).ToArray() };
+        }
+        strands = kept;
         var low = new Vector3(float.MaxValue);
         var high = new Vector3(float.MinValue);
         int drawn = 0;
@@ -266,7 +282,7 @@ public static class Grooms
             ? new StrandLodRule(preset.ThicknessCurveVersion, parameters.Ramps[0].MeanWidth(), preset.TargetThickness, preset.DistanceScale, preset.MinDistance, preset.UseThicknessCurve, preset.DistanceCutoff,
                 drawn > 0 ? 0.5f * MathF.Max(extent.X, MathF.Max(extent.Y, extent.Z)) : 0f, preset.ShadowLodScale)
             : null;
-        return new DecodedMesh
+        var output = new DecodedMesh
         {
             Positions = positions,
             Normals = normals,
@@ -279,8 +295,10 @@ public static class Grooms
             BonePalette = groom.Bones,
             VertexTint = [.. colours],
             Texture = Solid(),
-            StrandPiece = new StrandPiece(drawn, HairGrowth.FullCount(groom), parameters is not null, parameters?.StandardBsdf ?? false, parameters?.FresnelScale ?? 1f, lod),
+            StrandPiece = new StrandPiece(drawn, HairGrowth.FullCount(groom), parameters is not null, parameters?.StandardBsdf ?? false, parameters?.FresnelScale ?? 1f, lod) { PointsPerStrand = k, VerticesPerPoint = 2 },
         };
+        HairRig.Attach(output, rig);
+        return output;
     }
 
     private static float Quantise(float v, int top) => MathF.Round(Math.Clamp(v, 0f, 1f) * top);
@@ -448,6 +466,9 @@ public sealed class HairLinks
     }
 
     public int Assets => _pieces.Count;
+
+    public List<IndexEntry> GroomsOf(ulong asset) =>
+        _pieces.TryGetValue(asset, out var ids) ? [.. ids.Select(id => _files.GetValueOrDefault(id)).OfType<IndexEntry>()] : [];
 
     public List<IndexEntry> GroomsOf(string placeholder)
     {

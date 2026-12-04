@@ -133,6 +133,10 @@ public sealed class Poser
 
     public Skeleton Rig => _rig;
 
+    public IReadOnlyList<Matrix4x4> Skinning => _skin;
+
+    public IReadOnlyList<Matrix4x4> Worlds => _world;
+
     public static Poser? Create(IReadOnlyList<DecodedMesh> meshes, IReadOnlyList<Skeleton> rigs)
     {
         Poser? best = null;

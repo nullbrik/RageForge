@@ -57,6 +57,8 @@ if (ShaderDbCommands.Run(args) is { } shaderDbResult)
 
 if (PedCommands.Run(args) is { } pedResult)
     return pedResult;
+if (HairCommands.Run(args) is { } hairResult)
+    return hairResult;
 if (AnimCommands.Run(args) is { } animResult)
     return animResult;
 
@@ -243,6 +245,7 @@ Console.WriteLine();
 ShaderDbCommands.PrintUsage();
 Console.WriteLine();
 PedCommands.PrintUsage();
+HairCommands.PrintUsage();
 AnimCommands.PrintUsage();
 StoryCommands.PrintUsage();
 Console.WriteLine();

@@ -8,7 +8,14 @@ using RageForge.Gta6.World;
 
 namespace RageForge.Gta6.Peds;
 
-public sealed record PieceLook(uint Layer, IReadOnlyList<(uint Layer, byte[] Mask)> Hides, uint LayerSet = 0, IReadOnlyList<(uint Preset, float Opacity)>? Overlays = null, uint SkinTone = 0);
+public sealed record PieceLook(uint Layer, IReadOnlyList<(uint Layer, byte[] Mask)> Hides, uint LayerSet = 0, IReadOnlyList<(uint Preset, float Opacity)>? Overlays = null, uint SkinTone = 0)
+{
+    public uint State { get; init; }
+    public IReadOnlyList<(uint State, ulong Guid)> StateAssets { get; init; } = [];
+    public uint HairColourSet { get; init; }
+    public uint MaterialMapPreset { get; init; }
+    public IReadOnlyList<(uint Category, uint ColourSet)> StrandColours { get; init; } = [];
+}
 
 public readonly record struct WardrobePart(IndexEntry Entry, uint Preset, uint Tone, ulong Albedo = 0, ulong Normal = 0, ulong Material = 0, uint Category = 0,
     IReadOnlyList<uint>? Decorations = null, IReadOnlyList<uint>? LooseDecorations = null, uint SkinTone = 0, PieceLook? Look = null);
@@ -47,11 +54,14 @@ public sealed class ModelWardrobes
     public const uint StateHidesByLod = 0x3b7601de;
     public const int MaskBytes = 32;
     public const uint Numbers = 0x9a289423;
+    public const uint HairColourSetTag = 0x3938f375;
+    public const uint StrandColourTag = 0xb28c2b3f;
 
     private sealed class Extras
     {
         public List<(uint Preset, float Opacity)> Overlays { get; } = [];
         public uint Tone { get; set; }
+        public List<(uint Category, uint ColourSet)> StrandColours { get; } = [];
     }
     public const int AssetAlbedo = 8;
     public const int AssetNormal = 16;
@@ -243,8 +253,8 @@ public sealed class ModelWardrobes
             var extras = new Extras();
             Collect(wardrobe, start, parts, [], 0, loose, extras);
             parts = [.. parts.DistinctBy(p => p.Entry)];
-            if (parts.Count > 0 && (extras.Overlays.Count > 0 || extras.Tone != 0) && parts[0].Look is { } look)
-                parts[0] = parts[0] with { Look = look with { Overlays = [.. look.Overlays ?? [], .. extras.Overlays], SkinTone = look.SkinTone != 0 ? look.SkinTone : extras.Tone } };
+            if (parts.Count > 0 && (extras.Overlays.Count > 0 || extras.Tone != 0 || extras.StrandColours.Count > 0) && parts[0].Look is { } look)
+                parts[0] = parts[0] with { Look = look with { Overlays = [.. look.Overlays ?? [], .. extras.Overlays], SkinTone = look.SkinTone != 0 ? look.SkinTone : extras.Tone, StrandColours = [.. extras.StrandColours] } };
             if (parts.Count == 0) continue;
             parts[0] = parts[0] with { LooseDecorations = loose.Names.Count > 0 ? loose.Names : null, SkinTone = loose.Tone };
             first ??= parts;
@@ -344,6 +354,8 @@ public sealed class ModelWardrobes
             uint want = meta.Struct(element.Reference) is { } linkDef && MetaReader.Member(linkDef, StateName) is { } wanted ? r.U32(link + wanted.Offset) : 0;
             if (items.TryGetValue(id, out int item))
             {
+                if (TagsOf(meta, items, item, StrandColourTag) is [var colourCategory, var colourSet, ..] && !extras.StrandColours.Exists(c => c.Category == colourCategory))
+                    extras.StrandColours.Add((colourCategory, colourSet));
                 var decorations = TagsOf(meta, items, item, PedDecorations.Tag);
                 if (loose.Tone == 0 && TagsOf(meta, items, item, PedDecorations.SkinToneTag).FirstOrDefault(v => v != 0) is var tone and not 0) loose.Tone = tone;
                 if (Drawable(meta, items, item) is { } part)
@@ -457,7 +469,25 @@ public sealed class ModelWardrobes
             uint parent = r.U32(item + 4);
             if (parent == 0 || !items.TryGetValue(parent, out item)) break;
         }
-        return new PieceLook(layer, hides ?? [], TagOf(meta, items, first, HairTag), Overlays(meta, ItemStruct, Chain(meta, items, first)), TagOf(meta, items, first, SkinOverlays.SkinToneTag));
+        return new PieceLook(layer, hides ?? [], TagOf(meta, items, first, HairTag), Overlays(meta, ItemStruct, Chain(meta, items, first)), TagOf(meta, items, first, SkinOverlays.SkinToneTag))
+        {
+            State = want,
+            StateAssets = StateAssetsOf(meta, Chain(meta, items, first), nameAt),
+            HairColourSet = TagOf(meta, items, first, HairColourSetTag),
+            MaterialMapPreset = TagOf(meta, items, first, LashTag),
+        };
+    }
+
+    private static List<(uint State, ulong Guid)> StateAssetsOf(MetaReader meta, List<int> chain, int nameAt)
+    {
+        var r = meta.Resource;
+        int asset = meta.Struct(StateStruct) is { } stateDef && MetaReader.Member(stateDef, StateAsset) is { } a ? a.Offset : 8;
+        var list = new List<(uint, ulong)>();
+        foreach (int link in chain)
+            foreach (var (state, _) in meta.Array(ItemStruct, link, States))
+                if (r.U32(state + nameAt) is var name && r.U64(state + asset) is var guid and not 0 && !list.Exists(x => x.Item1 == name))
+                    list.Add((name, guid));
+        return list;
     }
 
     private static List<int> Chain(MetaReader meta, Dictionary<uint, int> items, int item)
