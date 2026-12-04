@@ -1,4 +1,4 @@
-/* RAGEFORGE - AWC Decoder */
+﻿/* RAGEFORGE - AWC Decoder */
 
 using System.Buffers.Binary;
 using Concentus;
@@ -21,14 +21,22 @@ public static class AwcDecoder
         if (AwcFile.Parse(data, data.Length) is not { } awc)
             return result;
 
-        foreach (var chunks in awc.Streams)
+        var described = AwcStreams.Describe(data);
+        for (int si = 0; si < awc.Streams.Count; si++)
         {
-            AwcChunk? body = null, format = null, info = null;
+            var chunks = awc.Streams[si];
+            if (si < described.Count && described[si].Codec is AwcCodec.Pcm16 or AwcCodec.Float32 && !described[si].Music)
+            {
+                if (AwcStreams.DecodePcm(data, described[si]) is { } pcm) result.Add(pcm);
+                continue;
+            }
+            if (si < described.Count && described[si].Codec == AwcCodec.Xma2 && !described[si].Music)
+                continue;
+            AwcChunk? body = null, format = null;
             foreach (var c in chunks)
             {
                 if (c.Tag == AwcFile.TagData && c.Size > 0) body ??= c;
                 else if (c.Tag == AwcFile.TagStreamFormat) format ??= c;
-                else if (c.Tag == AwcFile.TagFormat && c.Size >= 10) info ??= c;
             }
             if (body is not { } b)
                 continue;
@@ -36,10 +44,12 @@ public static class AwcDecoder
             if (awc.Multichannel && format is { } f)
                 result.AddRange(DecodeMultichannel(data, f, b));
             else if (DecodePackets(Packets(data.AsMemory(b.Offset, b.Size)), 0) is { } audio)
-                result.Add(info is { } i ? audio with { SampleRate = RateOr(BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(i.Offset + 8))) } : audio);
+                result.Add(audio);
         }
         return result;
     }
+
+    public static List<ReadOnlyMemory<byte>> PacketsOf(ReadOnlyMemory<byte> frames) => Packets(frames);
 
     private static List<ReadOnlyMemory<byte>> Packets(ReadOnlyMemory<byte> frames)
     {
@@ -91,12 +101,8 @@ public static class AwcDecoder
         if (nch is <= 0 or > 64 || blockSize < 0x800 || f.Length < 12 + nch * 16) yield break;
 
         var declared = new int[nch];
-        var rates = new int[nch];
         for (int c = 0; c < nch; c++)
-        {
             declared[c] = (int)BinaryPrimitives.ReadUInt32LittleEndian(f[(12 + c * 16 + 4)..]);
-            rates[c] = RateOr(BinaryPrimitives.ReadUInt16LittleEndian(f[(12 + c * 16 + 10)..]));
-        }
 
         var segments = new List<(int Skip, List<ReadOnlyMemory<byte>> Packets)>[nch];
         for (int c = 0; c < nch; c++) segments[c] = [];
@@ -151,9 +157,7 @@ public static class AwcDecoder
             if (limit > 0 && samples.Count > limit)
                 samples.RemoveRange(limit, samples.Count - limit);
             if (samples.Count > 0)
-                yield return new DecodedAudio(ch, rates[c], [.. samples]);
+                yield return new DecodedAudio(ch, SampleRate, [.. samples]);
         }
     }
-
-    private static int RateOr(int declared) => declared is >= 8000 and <= 96000 ? declared : SampleRate;
 }

@@ -31,6 +31,27 @@ if (args is ["toc-match", var matchRoot])
 if (args is ["toc", var tocRoot, var tocArchive, ..])
     return TocCommand.Run(tocRoot, tocArchive, args.Contains("--read"));
 
+if (TextCommands.Run(args) is { } textResult)
+    return textResult;
+
+if (MediaCommands.Run(args) is { } mediaResult)
+    return mediaResult;
+
+if (NamesCommands.Run(args) is { } namesResult)
+    return namesResult;
+
+if (TextureCommands.Run(args) is { } textureResult)
+    return textureResult;
+
+if (ShaderDbCommands.Run(args) is { } shaderDbResult)
+    return shaderDbResult;
+
+if (AnimCommands.Run(args) is { } animResult)
+    return animResult;
+
+if (AudioCommands.Run(args) is { } audioResult)
+    return audioResult;
+
 if (Gta5Commands.Run(args) is { } gta5Result)
     return gta5Result;
 
@@ -188,6 +209,20 @@ Console.WriteLine();
 Gta6ExportCommands.PrintUsage();
 Console.WriteLine();
 WorldLayerCommands.PrintUsage();
+Console.WriteLine();
+TextCommands.PrintUsage();
+Console.WriteLine();
+MediaCommands.PrintUsage();
+Console.WriteLine();
+NamesCommands.PrintUsage();
+Console.WriteLine();
+TextureCommands.PrintUsage();
+Console.WriteLine();
+ShaderDbCommands.PrintUsage();
+Console.WriteLine();
+AnimCommands.PrintUsage();
+Console.WriteLine();
+AudioCommands.PrintUsage();
 Console.WriteLine();
 Gta5Commands.PrintUsage();
 return args.Length == 0 ? 0 : 1;

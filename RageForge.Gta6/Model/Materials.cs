@@ -1,4 +1,4 @@
-/* RAGEFORGE - Materials */
+﻿/* RAGEFORGE - Materials */
 
 using RageForge.Gta6.Carve;
 using RageForge.Gta6.Ttpf;
@@ -239,6 +239,29 @@ public static class Materials
         return layers.Length >= 2 ? new TerrainMaterial(streamed[mask].Hash, layers) : null;
     }
 
+    public readonly record struct TextureSlot(int Shader, uint ShaderName, uint Param, ulong Texture);
+
+    public static List<TextureSlot> TextureSlots(RageResource r)
+    {
+        var result = new List<TextureSlot>();
+        var (arrayOff, count) = FindShaderArray(r);
+        var embedded = count > 0 && FindEmbeddedDictionary(r, arrayOff, count) is { } txd ? EmbeddedTextures.Read(r, txd) : [];
+        for (int k = 0; k < count; k++)
+        {
+            if (r.SysOff(r.U64(arrayOff + 8 * k)) is not { } s || r.SysOff(r.U64(s + 0x20)) is not { } pars || r.SysOff(r.U64(s + 0x10)) is not { } slots) continue;
+            int n = pars + 1 < r.Sys.Length ? r.Sys[pars + 1] : 0;
+            for (int i = 0; i < n; i++)
+            {
+                int ent = pars + 8 + 8 * i;
+                uint name = r.U32(ent), code = r.U32(ent + 4);
+                if (code % 4 != 0 || slots + (long)code * 2 + 8 > r.Sys.Length || r.SysOff(r.U64(slots + (int)code * 2)) is not { } tp || embedded.ContainsKey(tp)) continue;
+                if (tp + 0x38 <= r.Sys.Length && r.SysOff(r.U64(tp + 0x30)) is { } rf && rf + 0x14 <= r.Sys.Length && r.U64(rf + 8) is var h and not 0)
+                    result.Add(new TextureSlot(k, r.U32(s), name, h));
+            }
+        }
+        return result;
+    }
+
     public static IEnumerable<string> Describe(RageResource r, TextureCatalog? catalog)
     {
         var (arrayOff, count) = FindShaderArray(r);
@@ -248,7 +271,7 @@ public static class Materials
         for (int k = 0; k < count; k++)
         {
             if (r.SysOff(r.U64(arrayOff + 8 * k)) is not { } s) continue;
-            yield return $"shader {k} name 0x{r.U32(s):x8} pass {(s + 0x3c < r.Sys.Length ? r.Sys[s + 0x3c] : 0)}";
+            yield return $"shader {k} name {Names.NameDictionary.Current.Label(r.U32(s), Names.NameContext.Shader)} pass {(s + 0x3c < r.Sys.Length ? r.Sys[s + 0x3c] : 0)}";
             if (r.SysOff(r.U64(s + 0x20)) is not { } pars || r.SysOff(r.U64(s + 0x10)) is not { } slots) continue;
             int n = pars + 1 < r.Sys.Length ? r.Sys[pars + 1] : 0;
             for (int i = 0; i < n; i++)
@@ -274,7 +297,7 @@ public static class Materials
                     int v = slots + (int)code * 2;
                     what = $"value ({r.F32(v):0.####}, {r.F32(v + 4):0.####}, {r.F32(v + 8):0.####}, {r.F32(v + 12):0.####})";
                 }
-                yield return $"  param 0x{name:x8} code {code}: {what}";
+                yield return $"  param {Names.NameDictionary.Current.Label(name, Names.NameContext.Param)} code {code}: {what}";
             }
         }
     }

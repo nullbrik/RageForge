@@ -1,4 +1,4 @@
-/* RAGEFORGE - Preview View Model */
+﻿/* RAGEFORGE - Preview View Model */
 
 using System.Collections.ObjectModel;
 using System.IO;
@@ -369,6 +369,19 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
                 return;
             }
         }
+        if (e.Kind == ResourceKind.Resource && e.Sub == "7a" && !Categorizer.IsModel(e.Category))
+        {
+            var strings = await Task.Run(() => RageForge.Gta6.Text.TextTable.Parse(e.ReadAll(path)), ct);
+            ct.ThrowIfCancellationRequested();
+            if (strings is { Count: > 0 })
+            {
+                var sb = new StringBuilder();
+                foreach (var (hash, value) in strings)
+                    sb.Append(hash.ToString("x8")).Append("  ").AppendLine(value);
+                ShowText($"Text table    {strings.Count:N0} strings    key joaat(lowercase label)", sb.ToString());
+                return;
+            }
+        }
         if (Categorizer.IsModel(e.Category))
         {
             var catalog = await _catalog();
@@ -446,6 +459,20 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
                 Info = $"{Image.PixelSize.Width} x {Image.PixelSize.Height}  PNG";
                 return;
 
+            case ResourceKind.Rbf:
+                var rbf = await Task.Run(() =>
+                {
+                    try { return RageForge.Gta6.Text.RbfDocument.Convert(data); }
+                    catch (RageForge.Gta6.Text.RbfException ex) { return ("Not decoded: " + ex.Message, null as RageForge.Gta6.Text.RbfStats); }
+                }, ct);
+                ct.ThrowIfCancellationRequested();
+                Text = rbf.Item1.Length > MaxTextBytes ? rbf.Item1[..MaxTextBytes] : rbf.Item1;
+                Mode = PreviewMode.Text;
+                Info = rbf.Item2 is { } st
+                    ? $"RBF binary XML v{st.Version}    root {st.Root}    {st.Elements + st.ValueElements:N0} elements    {RowItem.FormatSize((ulong)data.Length)}"
+                    : $"RBF    {RowItem.FormatSize((ulong)data.Length)}";
+                return;
+
             case ResourceKind.Xml or ResourceKind.Text:
                 Text = Encoding.UTF8.GetString(data, 0, Math.Min(data.Length, MaxTextBytes));
                 Mode = PreviewMode.Text;
@@ -462,7 +489,7 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
 
     private static (string Summary, string Body) DescribePlacement(RageForge.Gta6.World.MapPlacement mp, IReadOnlyDictionary<uint, string>? names)
     {
-        string N(uint h) => names is not null && names.TryGetValue(h, out var n) ? n : $"0x{h:x8}";
+        string N(uint h) => names is not null && names.TryGetValue(h, out var n) ? n : RageForge.Gta6.Names.NameDictionary.Current.Label(h, RageForge.Gta6.Names.NameContext.Asset);
         int resolved = names is null ? 0 : mp.Entities.Count(x => names.ContainsKey(x.Archetype));
         string summary = mp.IsInterior
             ? $"Interior    {mp.Entities.Count:N0} objects ({resolved:N0} with a known model)    {mp.Rooms.Count} rooms    {mp.PortalCount} portals    {mp.EntitySets.Count} entity sets"
@@ -473,8 +500,8 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
         sb.AppendLine();
         if (mp.IsInterior)
         {
-            sb.AppendLine("Rooms:        " + string.Join("  ", mp.Rooms.Select(r => $"0x{r.Name:x8}")));
-            sb.AppendLine("Entity sets:  " + string.Join("  ", mp.EntitySets.Select(s => $"0x{s.Name:x8}")));
+            sb.AppendLine("Rooms:        " + string.Join("  ", mp.Rooms.Select(r => RageForge.Gta6.Names.NameDictionary.Current.Label(r.Name))));
+            sb.AppendLine("Entity sets:  " + string.Join("  ", mp.EntitySets.Select(s => RageForge.Gta6.Names.NameDictionary.Current.Label(s.Name))));
             sb.AppendLine();
         }
         sb.AppendLine($"{"#",5}  {"Model",-48} {"Position (x, y, z)",-30} {"Rotation (x, y, z, w)",-30} Scale");
