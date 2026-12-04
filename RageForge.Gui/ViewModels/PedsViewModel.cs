@@ -341,6 +341,25 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
         return _skinMaterials;
     }
 
+    private Task<SkinOverlays?>? _overlays;
+    private object? _overlaysFrom;
+
+    private Task<SkinOverlays?> Overlays()
+    {
+        var index = _index();
+        var root = _gameRoot();
+        if (_overlays is null || !ReferenceEquals(_overlaysFrom, index))
+        {
+            _overlaysFrom = index;
+            _overlays = Task.Run(() =>
+            {
+                try { return (SkinOverlays?)SkinOverlays.Load(root, index); }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException) { return null; }
+            });
+        }
+        return _overlays;
+    }
+
     private Task<ClothingLibrary?>? _clothing;
     private object? _clothingFrom;
 
@@ -398,7 +417,9 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
         if (HairLighting is null && hair is not null)
             HairLighting = await Task.Run(() => HairLighting.Load(catalog), ct);
         var skin = await SkinMaterialsAsync();
-        return await Task.Run(() => PedAssembler.Assemble(root, ped, catalog, faces, wardrobe, clothing, hair, skin), ct);
+        var overlays = await Overlays();
+        ct.ThrowIfCancellationRequested();
+        return await Task.Run(() => PedAssembler.Assemble(root, ped, catalog, faces, wardrobe, clothing, hair, skin, overlays), ct);
     }
 
     private async Task ShowAsync(PedCharacter ped)

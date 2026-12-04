@@ -8,7 +8,7 @@ using RageForge.Gta6.World;
 
 namespace RageForge.Gta6.Peds;
 
-public sealed record PieceLook(uint Layer, IReadOnlyList<(uint Layer, byte[] Mask)> Hides, uint LayerSet = 0);
+public sealed record PieceLook(uint Layer, IReadOnlyList<(uint Layer, byte[] Mask)> Hides, uint LayerSet = 0, IReadOnlyList<(uint Preset, float Opacity)>? Overlays = null, uint SkinTone = 0);
 
 public readonly record struct WardrobePart(IndexEntry Entry, uint Preset, uint Tone, ulong Albedo = 0, ulong Normal = 0, ulong Material = 0, PieceLook? Look = null);
 
@@ -44,6 +44,13 @@ public sealed class ModelWardrobes
     public const uint StateHides = 0x35ff19d7;
     public const uint StateHidesByLod = 0x3b7601de;
     public const int MaskBytes = 32;
+    public const uint Numbers = 0x9a289423;
+
+    private sealed class Extras
+    {
+        public List<(uint Preset, float Opacity)> Overlays { get; } = [];
+        public uint Tone { get; set; }
+    }
     public const int AssetAlbedo = 8;
     public const int AssetNormal = 16;
     public const int AssetMaterial = 24;
@@ -230,8 +237,11 @@ public sealed class ModelWardrobes
         foreach (uint start in candidates.Distinct().Take(64))
         {
             var parts = new List<WardrobePart>();
-            Collect(wardrobe, start, parts, [], 0);
+            var extras = new Extras();
+            Collect(wardrobe, start, parts, [], 0, extras);
             parts = [.. parts.DistinctBy(p => p.Entry)];
+            if (parts.Count > 0 && (extras.Overlays.Count > 0 || extras.Tone != 0) && parts[0].Look is { } look)
+                parts[0] = parts[0] with { Look = look with { Overlays = [.. look.Overlays ?? [], .. extras.Overlays], SkinTone = look.SkinTone != 0 ? look.SkinTone : extras.Tone } };
             if (parts.Count == 0) continue;
             first ??= parts;
             if (parts.Any(p => IsGarment(p.Entry.Name))) return parts;
@@ -252,7 +262,7 @@ public sealed class ModelWardrobes
 
     public static bool IsGarment(string name) => !BodyWords.Any(w => name.Contains(w, StringComparison.OrdinalIgnoreCase));
 
-    private void Collect(IndexEntry wardrobe, uint variation, List<WardrobePart> parts, HashSet<uint> seen, int depth)
+    private void Collect(IndexEntry wardrobe, uint variation, List<WardrobePart> parts, HashSet<uint> seen, int depth, Extras extras)
     {
         if (depth > 6 || !seen.Add(variation)) return;
         if (Meta(wardrobe) is not { } meta) return;
@@ -262,9 +272,11 @@ public sealed class ModelWardrobes
         int? at = meta.Objects(VariationStruct).Select(o => (int?)o).FirstOrDefault(o => r.U32(o!.Value) == variation);
         if (at is not { } v)
         {
-            if (_variations.TryGetValue(variation, out var other) && !ReferenceEquals(other, wardrobe)) Collect(other, variation, parts, seen, depth + 1);
+            if (_variations.TryGetValue(variation, out var other) && !ReferenceEquals(other, wardrobe)) Collect(other, variation, parts, seen, depth + 1, extras);
             return;
         }
+        extras.Overlays.AddRange(Overlays(meta, VariationStruct, [v]));
+        if (extras.Tone == 0 && Values(meta, VariationStruct, v, Tags, SkinOverlays.SkinToneTag) is [var variationTone, ..]) extras.Tone = variationTone;
         foreach (var (link, element) in meta.Array(VariationStruct, v, Links))
         {
             uint id = r.U32(link);
@@ -276,10 +288,15 @@ public sealed class ModelWardrobes
                     var (albedo, normal, material) = SkinOf(meta, items, item);
                     parts.Add(new(part, PresetOf(meta, items, item), TagOf(meta, items, item, HairToneTag), albedo, normal, material, LookOf(meta, items, item, want)));
                 }
+                else
+                {
+                    extras.Overlays.AddRange(Overlays(meta, ItemStruct, Chain(meta, items, item)));
+                    if (extras.Tone == 0) extras.Tone = TagOf(meta, items, item, SkinOverlays.SkinToneTag);
+                }
             }
             else if (_variations.TryGetValue(id, out var other))
             {
-                Collect(other, id, parts, seen, depth + 1);
+                Collect(other, id, parts, seen, depth + 1, extras);
             }
         }
     }
@@ -347,7 +364,46 @@ public sealed class ModelWardrobes
             uint parent = r.U32(item + 4);
             if (parent == 0 || !items.TryGetValue(parent, out item)) break;
         }
-        return new PieceLook(layer, hides ?? [], TagOf(meta, items, first, HairTag));
+        return new PieceLook(layer, hides ?? [], TagOf(meta, items, first, HairTag), Overlays(meta, ItemStruct, Chain(meta, items, first)), TagOf(meta, items, first, SkinOverlays.SkinToneTag));
+    }
+
+    private static List<int> Chain(MetaReader meta, Dictionary<uint, int> items, int item)
+    {
+        var chain = new List<int> { item };
+        for (int guard = 0; guard < 8; guard++)
+        {
+            uint parent = meta.Resource.U32(item + 4);
+            if (parent == 0 || !items.TryGetValue(parent, out item) || chain.Contains(item)) break;
+            chain.Add(item);
+        }
+        return chain;
+    }
+
+    private static List<uint>? Values(MetaReader meta, uint structName, int obj, uint map, uint key)
+    {
+        var r = meta.Resource;
+        foreach (var (entry, def) in meta.Map(structName, obj, map))
+            if (r.U32(entry + (MetaReader.Member(def, TagKey)?.Offset ?? 0)) == key)
+                return [.. meta.U32Array(def, entry, TagValues)];
+        return null;
+    }
+
+    private static List<(uint Preset, float Opacity)> Overlays(MetaReader meta, uint structName, IReadOnlyList<int> chain)
+    {
+        List<uint>? presets = null, opacities = null;
+        foreach (int link in chain)
+        {
+            presets ??= Values(meta, structName, link, Tags, SkinOverlays.PresetTag);
+            opacities ??= Values(meta, structName, link, Numbers, SkinOverlays.OpacityKey);
+        }
+        var result = new List<(uint, float)>();
+        if (presets is null) return result;
+        for (int i = 0; i < presets.Count; i++)
+        {
+            float opacity = opacities is { Count: > 0 } o ? Math.Clamp((int)(i < o.Count ? o[i] : o[0]) / 100f, 0f, 1f) : 1f;
+            if (presets[i] != 0 && opacity > 0) result.Add((presets[i], opacity));
+        }
+        return result;
     }
 
     private static List<(uint, byte[])> Masks(MetaReader meta, int state)

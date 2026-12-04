@@ -36,7 +36,7 @@ public static class PedAssembler
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DecodedTexture Normal, DecodedTexture Control)?> DetailSheets = new();
 
     public static AssembledPed Assemble(string gameRoot, PedCharacter character, TextureCatalog catalog, FacePresets faces, Wardrobe? wardrobe = null, ClothingLibrary? clothing = null,
-        HairLinks? hair = null, SkinMaterials? skinMaterials = null)
+        HairLinks? hair = null, SkinMaterials? skinMaterials = null, SkinOverlays? overlays = null)
     {
         var pieces = new IReadOnlyList<DecodedMesh>[character.Pieces.Count];
         var skeletons = new List<Skeleton>[character.Pieces.Count];
@@ -129,8 +129,45 @@ public static class PedAssembler
                 }
             }
         }
+        if (overlays is not null) PaintOverlays(character, pieces, overlays, catalog);
         if (clothing is not null) PaintUnderHair(character, pieces, clothing, catalog);
         return new AssembledPed(character, pieces, source, [.. skeletons.SelectMany(s => s)]);
+    }
+
+    public static byte? SkinZone(PedPiece piece)
+    {
+        if (piece.Slot == PedSlot.Head) return 0;
+        if (piece.Slot != PedSlot.Skin) return null;
+        string name = piece.Name;
+        if (name.StartsWith("hand_", StringComparison.OrdinalIgnoreCase) || name.StartsWith("bodynipples", StringComparison.OrdinalIgnoreCase)) return 1;
+        if (name.StartsWith("feet_", StringComparison.OrdinalIgnoreCase) || name.StartsWith("bodygenitals", StringComparison.OrdinalIgnoreCase)) return 2;
+        return null;
+    }
+
+    private static void PaintOverlays(PedCharacter character, IReadOnlyList<DecodedMesh>[] pieces, SkinOverlays overlays, TextureCatalog catalog)
+    {
+        var seen = new HashSet<uint>();
+        var zones = new Dictionary<byte, List<OverlayLayer>>();
+        foreach (var piece in character.Pieces)
+            foreach (var (preset, opacity) in piece.Look?.Overlays ?? [])
+                if (seen.Add(preset))
+                    foreach (var (zone, layer) in overlays.Resolve(preset, opacity))
+                    {
+                        if (!zones.TryGetValue(zone, out var list)) zones[zone] = list = [];
+                        list.Add(layer);
+                    }
+        if (zones.Count == 0) return;
+        uint tone = character.Pieces.Select(p => p.Look?.SkinTone ?? 0).FirstOrDefault(t => t != 0);
+        var chromophore = overlays.Chromophore(tone);
+        foreach (var (zone, layers) in zones)
+        {
+            var groups = Enumerable.Range(0, pieces.Length).Where(i => SkinZone(character.Pieces[i]) == zone).SelectMany(i => pieces[i])
+                .Where(m => !m.Strands && m.Texture is not null).GroupBy(m => m.Texture!.Value.Key);
+            foreach (var group in groups)
+                if (SkinOverlayBake.Bake(group.First().Texture!.Value, [.. group], layers, chromophore, overlays.Lut, catalog.Decode) is { } painted)
+                    foreach (var m in group)
+                        Apply(m, painted, painted.Key);
+        }
     }
 
     private static readonly string[] BodyHair = ["bodyhair", "genital", "armpit", "leghair", "chesthair"];
