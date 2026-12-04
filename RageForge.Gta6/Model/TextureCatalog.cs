@@ -41,7 +41,17 @@ public sealed class TextureCatalog
             foreach (var t in store.Textures)
                 catalog._map.TryAdd(t.Hash, (store, t));
         }
+        try { catalog.Alias(TextureDupes.Load(folder)); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { }
         return catalog;
+    }
+
+    public int Alias(IReadOnlyDictionary<ulong, ulong> dupes)
+    {
+        int added = 0;
+        foreach (var (dropped, kept) in dupes)
+            if (!_map.ContainsKey(dropped) && _map.TryGetValue(kept, out var e) && _map.TryAdd(dropped, e)) added++;
+        return added;
     }
 
     public (float[] Values, int Channels, uint Width, uint Height, uint Depth)? DecodeFloats(ulong hash)

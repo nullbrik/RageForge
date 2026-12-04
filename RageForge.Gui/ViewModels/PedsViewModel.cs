@@ -322,6 +322,25 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
         return _hair;
     }
 
+    private Task<SkinMaterials?>? _skinMaterials;
+    private object? _skinMaterialsFrom;
+
+    private Task<SkinMaterials?> SkinMaterialsAsync()
+    {
+        var index = _index();
+        var root = _gameRoot();
+        if (_skinMaterials is null || !ReferenceEquals(_skinMaterialsFrom, index))
+        {
+            _skinMaterialsFrom = index;
+            _skinMaterials = Task.Run(() =>
+            {
+                try { return (SkinMaterials?)SkinMaterials.Load(root, index); }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException) { return null; }
+            });
+        }
+        return _skinMaterials;
+    }
+
     private Task<ClothingLibrary?>? _clothing;
     private object? _clothingFrom;
 
@@ -378,7 +397,8 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
         ct.ThrowIfCancellationRequested();
         if (HairLighting is null && hair is not null)
             HairLighting = await Task.Run(() => HairLighting.Load(catalog), ct);
-        return await Task.Run(() => PedAssembler.Assemble(root, ped, catalog, faces, wardrobe, clothing, hair), ct);
+        var skin = await SkinMaterialsAsync();
+        return await Task.Run(() => PedAssembler.Assemble(root, ped, catalog, faces, wardrobe, clothing, hair, skin), ct);
     }
 
     private async Task ShowAsync(PedCharacter ped)

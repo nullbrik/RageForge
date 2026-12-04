@@ -25,7 +25,7 @@ public enum PedSlot
     Part,
 }
 
-public sealed record PedPiece(IndexEntry Entry, PedSlot Slot, uint Preset = 0, uint Tone = 0)
+public sealed record PedPiece(IndexEntry Entry, PedSlot Slot, uint Preset = 0, uint Tone = 0, ulong Albedo = 0, ulong Normal = 0, ulong Material = 0)
 {
     public string Name => Entry.Name;
 }
@@ -106,7 +106,7 @@ public static partial class PedLibrary
             : KindOf(name) ?? PedKind.World;
         string body = parts.Select(p => Split(p.Entry.Name)?.Body).FirstOrDefault(b => b is not null) ?? string.Empty;
         return new PedCharacter(label, kind, body,
-            [.. parts.Select(p => new PedPiece(p.Entry, SlotOf(p.Entry.Name), p.Preset, p.Tone))], wardrobeId);
+            [.. parts.Select(p => new PedPiece(p.Entry, SlotOf(p.Entry.Name), p.Preset, p.Tone, p.Albedo, p.Normal, p.Material))], wardrobeId);
     }
 
     private static PedSlot SlotOf(string name)

@@ -29,7 +29,7 @@ public static class PedAssembler
     public const uint HairColour = 0x1e2836;
 
     public static AssembledPed Assemble(string gameRoot, PedCharacter character, TextureCatalog catalog, FacePresets faces, Wardrobe? wardrobe = null, ClothingLibrary? clothing = null,
-        HairLinks? hair = null)
+        HairLinks? hair = null, SkinMaterials? skinMaterials = null)
     {
         var pieces = new IReadOnlyList<DecodedMesh>[character.Pieces.Count];
         var skeletons = new List<Skeleton>[character.Pieces.Count];
@@ -71,13 +71,28 @@ public static class PedAssembler
             var slot = character.Pieces[i].Slot;
             var ramp = slot == PedSlot.Clothing ? wardrobe?.Ramp(pieces[i].SelectMany(m => m.TextureHashes)) : null;
             ulong rampKey = ramp is null ? 0 : (ulong)ramp.Aggregate(17L, (h, c) => h * 31 + c) << 1;
+            var piece = character.Pieces[i];
+            var skinSpec = (slot is PedSlot.Skin or PedSlot.Head) && skinMaterials?.Of(piece.Material) is { } sm ? sm : ((ulong, ulong)?)null;
+            var specular = skinSpec is { } ss && ss.Item1 != 0 ? catalog.Decode(ss.Item1) : null;
+            var detail = skinSpec is { } sd && sd.Item2 != 0 ? catalog.Decode(sd.Item2) : null;
             foreach (var m in pieces[i])
             {
+                if (slot is PedSlot.Skin or PedSlot.Head && !m.Strands)
+                {
+                    m.Skin = true;
+                    if (specular is not null) m.SpecularMap = specular;
+                    if (detail is not null) m.SkinDetail = detail;
+                }
                 if (m.Texture is not null) continue;
                 if (slot == PedSlot.Head && faceTexture is { } tex)
                 {
                     Apply(m, tex, face!.Value.Albedo);
                     if (faceNormal is { } n) m.NormalMap = n;
+                }
+                else if (slot == PedSlot.Skin && character.Pieces[i].Albedo is not 0 and var bodyAlbedo && catalog.Decode(bodyAlbedo) is { } body)
+                {
+                    Apply(m, body, bodyAlbedo);
+                    if (character.Pieces[i].Normal is not 0 and var bodyNormal && catalog.Decode(bodyNormal) is { } normal) m.NormalMap = normal;
                 }
                 else if (slot == PedSlot.Skin && skin is { } s)
                     Apply(m, s, SkinKey ^ face!.Value.Albedo);

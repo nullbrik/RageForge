@@ -89,6 +89,8 @@ public sealed class DecodedMesh
     public float SpecularIntensity { get; set; }
     public bool Coverage { get; set; }
     public bool Strands { get; set; }
+    public bool Skin { get; set; }
+    public RageForge.Gta6.Ttpf.DecodedTexture? SkinDetail { get; set; }
     public byte[]? ArtificialLight { get; set; }
     public RowPalette? RowTint { get; set; }
     public byte[]? RowTintIndex { get; set; }

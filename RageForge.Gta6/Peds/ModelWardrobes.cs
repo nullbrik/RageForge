@@ -8,7 +8,7 @@ using RageForge.Gta6.World;
 
 namespace RageForge.Gta6.Peds;
 
-public readonly record struct WardrobePart(IndexEntry Entry, uint Preset, uint Tone);
+public readonly record struct WardrobePart(IndexEntry Entry, uint Preset, uint Tone, ulong Albedo = 0, ulong Normal = 0, ulong Material = 0);
 
 public sealed record WardrobeModel(ulong Id, string? Name, IndexEntry Wardrobe)
 {
@@ -36,6 +36,9 @@ public sealed class ModelWardrobes
     public const uint LashTag = 0x2cd31b46;
     public const uint MaterialPreset = 0xe13ebaf8;
     public const uint HairToneTag = 0xf7b14eb8;
+    public const int AssetAlbedo = 8;
+    public const int AssetNormal = 16;
+    public const int AssetMaterial = 24;
     private const string Archive = "packs.rpf";
     private const int CacheVersion = 1;
 
@@ -259,7 +262,11 @@ public sealed class ModelWardrobes
             uint id = r.U32(link);
             if (items.TryGetValue(id, out int item))
             {
-                if (Drawable(meta, items, item) is { } part) parts.Add(new(part, PresetOf(meta, items, item), ToneOf(meta, items, item)));
+                if (Drawable(meta, items, item) is { } part)
+                {
+                    var (albedo, normal, material) = SkinOf(meta, items, item);
+                    parts.Add(new(part, PresetOf(meta, items, item), ToneOf(meta, items, item), albedo, normal, material));
+                }
             }
             else if (_variations.TryGetValue(id, out var other))
             {
@@ -277,6 +284,25 @@ public sealed class ModelWardrobes
             if (parent == 0 || !items.TryGetValue(parent, out item)) return 0;
         }
         return 0;
+    }
+
+    private static (ulong Albedo, ulong Normal, ulong Material) SkinOf(MetaReader meta, Dictionary<uint, int> items, int item)
+    {
+        var r = meta.Resource;
+        int asset = meta.Struct(0x37e52277) is { } stateDef && MetaReader.Member(stateDef, StateAsset) is { } a ? a.Offset : 8;
+        var states = new List<(ulong Albedo, ulong Normal, ulong Material)>();
+        for (int guard = 0; guard < 8; guard++)
+        {
+            foreach (var (state, _) in meta.Array(ItemStruct, item, States))
+                if (r.U64(state + asset + AssetAlbedo) is var albedo and not 0)
+                    states.Add((albedo, r.U64(state + asset + AssetNormal), r.U64(state + asset + AssetMaterial)));
+            uint parent = r.U32(item + 4);
+            if (parent == 0 || !items.TryGetValue(parent, out item)) break;
+        }
+        if (states.Count == 0) return (0, 0, 0);
+        var pick = states.FirstOrDefault(s => s.Normal != 0) is { Albedo: not 0 } withNormal ? withNormal : states[0];
+        if (pick.Material == 0) pick.Material = states.FirstOrDefault(s => s.Albedo == pick.Albedo && s.Material != 0).Material;
+        return pick;
     }
 
     private static uint ToneOf(MetaReader meta, Dictionary<uint, int> items, int item)
