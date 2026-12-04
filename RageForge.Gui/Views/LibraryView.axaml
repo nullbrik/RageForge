@@ -1,0 +1,125 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RageForge.Gui.ViewModels"
+             x:Class="RageForge.Gui.Views.LibraryView"
+             x:DataType="vm:LibraryViewModel">
+    <UserControl.Styles>
+        <StyleInclude Source="/Views/PageStyles.axaml" />
+        <Style Selector="Border.tile">
+            <Setter Property="Background" Value="{DynamicResource RfChrome}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource RfBorder}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="3" />
+            <Setter Property="Margin" Value="0,0,8,8" />
+        </Style>
+        <Style Selector="Border.tile:pointerover">
+            <Setter Property="BorderBrush" Value="{DynamicResource RfSubtle}" />
+        </Style>
+        <Style Selector="Border.tile.selected">
+            <Setter Property="BorderBrush" Value="{DynamicResource SystemAccentColor}" />
+        </Style>
+        <Style Selector="ToggleButton.star">
+            <Setter Property="Background" Value="#99000000" />
+            <Setter Property="Foreground" Value="#C0FFFFFF" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="4,2" />
+            <Setter Property="CornerRadius" Value="3" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+        </Style>
+        <Style Selector="ToggleButton.star:checked /template/ ContentPresenter">
+            <Setter Property="Background" Value="#99000000" />
+            <Setter Property="Foreground" Value="#F0C040" />
+        </Style>
+        <Style Selector="ListBox.rows ListBoxItem">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="ListBox.rows ListBoxItem:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="ListBox.rows ListBoxItem:selected /template/ ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+    </UserControl.Styles>
+    <Grid ColumnDefinitions="230,Auto,*">
+        <DockPanel Grid.Column="0" Background="{DynamicResource RfSurface}">
+            <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="8">
+                <TextBox Name="SearchBox" Text="{Binding Search}" PlaceholderText="Search models" />
+                <CheckBox Content="Hide LOD copies" IsChecked="{Binding HideCopies}" ToolTip.Tip="Hide _lod, _slod, _mid and batch copies of a model" />
+            </StackPanel>
+            <StackPanel DockPanel.Dock="Bottom" Margin="8" Spacing="4">
+                <TextBlock Classes="dim" Text="Tile size" />
+                <Slider Minimum="96" Maximum="256" Value="{Binding TileSize}" Margin="0,-8" />
+                <Button Classes="small" Content="Clear thumbnails" Command="{Binding ClearThumbnailsCommand}" HorizontalAlignment="Left" Margin="0,6,0,0" />
+            </StackPanel>
+            <ListBox ItemsSource="{Binding Shelves}" SelectedItem="{Binding SelectedShelf}" Classes="details" Background="{DynamicResource RfSurface}">
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:LibraryShelf">
+                        <Grid ColumnDefinitions="Auto,*,Auto" Margin="8,2" Background="Transparent">
+                            <TextBlock Classes="icon" Text="{Binding Glyph}" Foreground="{DynamicResource RfGlyph}" Margin="0,0,8,0" />
+                            <TextBlock Grid.Column="1" Text="{Binding Label}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="2" Text="{Binding CountText}" Foreground="{DynamicResource RfSubtle}" VerticalAlignment="Center" Margin="8,0,0,0" />
+                        </Grid>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </DockPanel>
+        <GridSplitter Grid.Column="1" Width="1" Background="{DynamicResource RfBorder}" ResizeDirection="Columns" />
+        <DockPanel Grid.Column="2" Background="{DynamicResource RfViewport}">
+            <Border DockPanel.Dock="Top" Background="{DynamicResource RfChrome}" BorderBrush="{DynamicResource RfBorder}" BorderThickness="0,0,0,1" Padding="8,4">
+                <Grid ColumnDefinitions="Auto,*">
+                    <TextBlock Text="{Binding Heading}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="{Binding Info}" Foreground="{DynamicResource RfSubtle}" VerticalAlignment="Center" Margin="12,0" />
+                </Grid>
+            </Border>
+            <Border DockPanel.Dock="Bottom" Background="{DynamicResource RfChrome}" BorderBrush="{DynamicResource RfBorder}" BorderThickness="0,1,0,0" Padding="8,4"
+                    IsVisible="{Binding Selected, Converter={x:Static ObjectConverters.IsNotNull}}">
+                <Grid ColumnDefinitions="*,Auto,Auto,Auto">
+                    <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Selected.Title, FallbackValue=''}" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding Selected.Name, FallbackValue=''}" FontFamily="{StaticResource RfMono}" Foreground="{DynamicResource RfSubtle}" />
+                        <TextBlock Text="{Binding Selected.CategoryLabel, FallbackValue=''}" Foreground="{DynamicResource RfSubtle}" />
+                        <TextBlock Text="{Binding Selected.SizeText, FallbackValue=''}" Foreground="{DynamicResource RfSubtle}" />
+                    </StackPanel>
+                    <Button Grid.Column="1" Classes="small" Content="Favourite" Command="{Binding FavouriteCommand}" CommandParameter="{Binding Selected}" Margin="6,0,0,0" />
+                    <Button Grid.Column="2" Classes="small" Content="Export..." Command="{Binding ExportCommand}" CommandParameter="{Binding Selected}" Margin="6,0,0,0" />
+                    <Button Grid.Column="3" Classes="small accent" Content="Open" Command="{Binding OpenCommand}" CommandParameter="{Binding Selected}" Margin="6,0,0,0" />
+                </Grid>
+            </Border>
+            <ListBox Name="RowList" Classes="rows" ItemsSource="{Binding Rows}" Background="Transparent" Padding="10,10,2,2">
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:LibraryRow">
+                        <ItemsControl ItemsSource="{Binding Tiles}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Orientation="Horizontal" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:LibraryTile">
+                                    <Border Classes="tile" Tag="{Binding}" ToolTip.Tip="{Binding Name}"
+                                            Width="{Binding $parent[UserControl].((vm:LibraryViewModel)DataContext).TileSize}">
+                                        <StackPanel>
+                                            <Panel Height="{Binding $parent[Border].Width}" Background="#1E1E22">
+                                                <TextBlock Classes="icon" Text="{Binding Glyph}" FontSize="28" Foreground="#40FFFFFF"
+                                                           HorizontalAlignment="Center" IsVisible="{Binding !HasThumbnail}" />
+                                                <Image Source="{Binding Thumbnail}" Stretch="Uniform" />
+                                                <ToggleButton Classes="star" IsChecked="{Binding IsFavourite}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="3"
+                                                              ToolTip.Tip="Favourite">
+                                                    <TextBlock Classes="icon" Text="&#xE734;" FontSize="11" />
+                                                </ToggleButton>
+                                            </Panel>
+                                            <TextBlock Text="{Binding Title}" Margin="6,4,6,0" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding Name}" Margin="6,0,6,4" FontSize="10" Foreground="{DynamicResource RfSubtle}" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </DockPanel>
+    </Grid>
+</UserControl>

@@ -1,0 +1,82 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RageForge.Gui.ViewModels"
+             x:Class="RageForge.Gui.Views.JobsView"
+             x:DataType="vm:JobsViewModel">
+    <Grid ColumnDefinitions="320,Auto,*">
+        <DockPanel Grid.Column="0" Background="{DynamicResource RfSurface}">
+            <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="8">
+                <TextBlock Text="New job" FontWeight="SemiBold" />
+                <TextBox Text="{Binding CommandSearch}" PlaceholderText="Search commands (index, export, texture...)" />
+            </StackPanel>
+            <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource RfBorder}" BorderThickness="0,1,0,0" Padding="8">
+                <StackPanel Spacing="6">
+                    <TextBlock Text="{Binding SelectedCommand.Description, FallbackValue=''}" TextWrapping="Wrap" Foreground="{DynamicResource RfSubtle}" />
+                    <ItemsControl ItemsSource="{Binding Fields}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:JobField">
+                                <StackPanel Margin="0,0,0,4">
+                                    <TextBlock Text="{Binding Label}" FontSize="11" Foreground="{DynamicResource RfSubtle}" IsVisible="{Binding IsText}" />
+                                    <TextBox Text="{Binding Value}" PlaceholderText="{Binding Hint}" IsVisible="{Binding IsText}" />
+                                    <CheckBox Content="{Binding Label}" IsChecked="{Binding IsOn}" IsVisible="{Binding IsSwitch}" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <Button Classes="accent" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="Run"
+                            Command="{Binding RunCommandCommand}" IsEnabled="{Binding SelectedCommand, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                    <TextBlock Text="{Binding CatalogInfo}" TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource RfSubtle}" />
+                </StackPanel>
+            </Border>
+            <ListBox ItemsSource="{Binding Commands}" SelectedItem="{Binding SelectedCommand}" Classes="details" Background="{DynamicResource RfSurface}">
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:JobCommand">
+                        <Grid ColumnDefinitions="*,Auto" Margin="8,2" Background="Transparent" ToolTip.Tip="{Binding Description}">
+                            <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="1" Text="{Binding Section}" Foreground="{DynamicResource RfSubtle}" FontSize="11" VerticalAlignment="Center" Margin="8,0,0,0" />
+                        </Grid>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </DockPanel>
+        <GridSplitter Grid.Column="1" Width="1" Background="{DynamicResource RfBorder}" ResizeDirection="Columns" />
+        <Grid Grid.Column="2" RowDefinitions="*,Auto,2*">
+            <DockPanel Grid.Row="0">
+                <Border DockPanel.Dock="Top" Background="{DynamicResource RfChrome}" BorderBrush="{DynamicResource RfBorder}" BorderThickness="0,0,0,1" Padding="8,4">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Text="{Binding Summary}" VerticalAlignment="Center" />
+                        <Button Grid.Column="1" Classes="tool" Content="Clear finished" Command="{Binding ClearFinishedCommand}" />
+                    </Grid>
+                </Border>
+                <ListBox ItemsSource="{Binding Jobs}" SelectedItem="{Binding SelectedJob}" Classes="details" Background="{DynamicResource RfSurface}">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:JobItem">
+                            <Grid ColumnDefinitions="*,140,70,60" Margin="8,3" Background="Transparent">
+                                <TextBlock Text="{Binding Title}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                <ProgressBar Grid.Column="1" Minimum="0" Maximum="100" Value="{Binding Progress}" IsIndeterminate="{Binding IsIndeterminate}"
+                                             IsVisible="{Binding IsRunning}" Height="4" MinHeight="4" Margin="8,0" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="2" Text="{Binding StateText}" Foreground="{DynamicResource RfSubtle}" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="3" Text="{Binding Elapsed}" Foreground="{DynamicResource RfSubtle}" VerticalAlignment="Center" HorizontalAlignment="Right" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+            <GridSplitter Grid.Row="1" Height="1" Background="{DynamicResource RfBorder}" ResizeDirection="Rows" />
+            <DockPanel Grid.Row="2" Background="{DynamicResource RfSurface}" DataContext="{Binding SelectedJob}" x:DataType="vm:JobItem">
+                <StackPanel DockPanel.Dock="Top" Margin="8" Spacing="4">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Text="{Binding Title, FallbackValue='No job selected'}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        <Button Grid.Column="1" Content="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding IsActive, FallbackValue=False}" />
+                    </Grid>
+                    <TextBlock Text="{Binding CommandLine}" FontFamily="{StaticResource RfMono}" FontSize="11" Foreground="{DynamicResource RfSubtle}" TextWrapping="Wrap"
+                               IsVisible="{Binding CommandLine, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                    <ProgressBar Minimum="0" Maximum="100" Value="{Binding Progress}" IsIndeterminate="{Binding IsIndeterminate}" IsVisible="{Binding IsRunning, FallbackValue=False}" Height="4" MinHeight="4" />
+                    <TextBlock Text="{Binding Result}" TextWrapping="Wrap" />
+                </StackPanel>
+                <TextBox Text="{Binding Log}" IsReadOnly="True" FontFamily="{StaticResource RfMono}" FontSize="11" AcceptsReturn="True"
+                         TextWrapping="NoWrap" Margin="8,0,8,8" BorderThickness="1" />
+            </DockPanel>
+        </Grid>
+    </Grid>
+</UserControl>

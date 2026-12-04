@@ -1,0 +1,43 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Style Selector="ToggleButton.section">
+        <Setter Property="Background" Value="{DynamicResource RfChrome}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource RfBorder}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="3,3,0,0" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="HorizontalContentAlignment" Value="Left" />
+        <Setter Property="Padding" Value="6,3" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="ToggleButton.section:checked /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource RfChrome}" />
+        <Setter Property="Foreground" Value="{DynamicResource TextControlForeground}" />
+    </Style>
+    <Style Selector="ToggleButton.section TextBlock.arrow">
+        <Setter Property="Text" Value="&#x25B8;" />
+    </Style>
+    <Style Selector="ToggleButton.section:checked TextBlock.arrow">
+        <Setter Property="Text" Value="&#x25BE;" />
+    </Style>
+    <Style Selector="Border.sectionBody">
+        <Setter Property="Background" Value="{DynamicResource RfSurface}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource RfBorder}" />
+        <Setter Property="BorderThickness" Value="1,0,1,1" />
+        <Setter Property="CornerRadius" Value="0,0,3,3" />
+        <Setter Property="Padding" Value="6" />
+    </Style>
+    <Style Selector="TextBlock.dim">
+        <Setter Property="Foreground" Value="{DynamicResource RfSubtle}" />
+        <Setter Property="FontSize" Value="11" />
+    </Style>
+    <Style Selector="TextBlock.cell">
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        <Setter Property="Margin" Value="0,1,8,1" />
+    </Style>
+    <Style Selector="Button.small">
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Padding" Value="10,3" />
+    </Style>
+</Styles>

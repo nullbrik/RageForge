@@ -1,53 +1,40 @@
 /* RAGEFORGE - Cutscene Window */
 
-using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Platform.Storage;
+using RageForge.Gui.ViewModels;
 
 namespace RageForge.Gui.Views;
 
 public partial class CutsceneWindow : Window
 {
-    private readonly IReadOnlyList<string> _all;
-
-    public CutsceneWindow() : this([])
-    {
-    }
-
-    public CutsceneWindow(IReadOnlyList<string> scenes)
+    public CutsceneWindow()
     {
         InitializeComponent();
-        _all = scenes;
-        Filter.TextChanged += (_, _) => Refresh();
-        Scenes.DoubleTapped += (_, _) => Accept();
         CancelButton.Click += (_, _) => Close(null);
-        ExportButton.Click += (_, _) => Accept();
-        Refresh();
+        ClipList.DoubleTapped += (_, _) =>
+        {
+            if (DataContext is ScenesViewModel vm) vm.PlayCommand.Execute(vm.SelectedClip);
+        };
+        DataContextChanged += (_, _) =>
+        {
+            if (DataContext is ScenesViewModel vm) vm.Chosen += choice => Close(choice);
+        };
+        Opened += (_, _) => Filter.Focus();
     }
 
-    private void Accept()
+    public static async Task<(SceneChoice Choice, string? Folder)?> AskAsync(Window owner, ScenesViewModel scenes)
     {
-        if (Scenes.SelectedItem is string scene) Close(scene);
-    }
-
-    private void Refresh()
-    {
-        var text = Filter.Text?.Trim() ?? string.Empty;
-        var rows = _all.Where(s => text.Length == 0 || s.Contains(text, StringComparison.OrdinalIgnoreCase)).ToList();
-        Scenes.ItemsSource = rows;
-        Count.Text = $"{rows.Count:N0} of {_all.Count:N0} cutscenes";
-    }
-
-    public static async Task<(string Scene, string Folder)?> AskAsync(Window owner, IReadOnlyList<string> scenes)
-    {
-        var scene = await new CutsceneWindow(scenes).ShowDialog<string?>(owner);
-        if (scene is null)
+        var choice = await new CutsceneWindow { DataContext = scenes }.ShowDialog<SceneChoice?>(owner);
+        if (choice is null)
             return null;
-        var folders = await owner.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = $"Export {scene} to...", AllowMultiple = false });
-        if (folders.Count == 0 || folders[0].TryGetLocalPath() is not { } folder)
+        if (choice.Clip is not null)
+            return (choice, null);
+        var folders = await owner.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = $"Export {choice.Scene} to...", AllowMultiple = false });
+        if (folders.FirstOrDefault()?.TryGetLocalPath() is not { } folder)
             return null;
-        return (scene, folder);
+        return (choice, folder);
     }
 }

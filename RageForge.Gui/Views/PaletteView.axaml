@@ -1,0 +1,32 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RageForge.Gui.ViewModels"
+             x:Class="RageForge.Gui.Views.PaletteView"
+             x:DataType="vm:PaletteViewModel"
+             IsVisible="{Binding IsOpen}">
+    <Panel>
+        <Border Name="Backdrop" Background="#60000000" />
+        <Border HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,60,0,0" Width="620"
+                Background="{DynamicResource RfChrome}" BorderBrush="{DynamicResource RfBorder}" BorderThickness="1" CornerRadius="4" Padding="8"
+                BoxShadow="0 6 24 0 #80000000">
+            <DockPanel>
+                <TextBox Name="QueryBox" DockPanel.Dock="Top" Text="{Binding Query}" PlaceholderText="Search pages, commands, models and places  (Esc closes)" />
+                <TextBlock DockPanel.Dock="Top" Text="{Binding Hint}" Foreground="{DynamicResource RfSubtle}" FontSize="11" Margin="2,6,2,2"
+                           IsVisible="{Binding Hint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <ListBox Name="HitList" ItemsSource="{Binding Hits}" SelectedIndex="{Binding SelectedIndex}" Classes="details" MaxHeight="440" Margin="0,6,0,0"
+                         Background="Transparent">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:PaletteHit">
+                            <Grid ColumnDefinitions="Auto,Auto,*,Auto" Margin="6,3" Background="Transparent">
+                                <TextBlock Classes="icon" Text="{Binding Glyph}" Foreground="{DynamicResource RfGlyph}" Margin="0,0,8,0" />
+                                <TextBlock Grid.Column="1" Text="{Binding Label}" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="2" Text="{Binding Detail}" Foreground="{DynamicResource RfSubtle}" VerticalAlignment="Center" Margin="10,0" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Grid.Column="3" Text="{Binding Kind}" Foreground="{DynamicResource RfSubtle}" FontSize="11" VerticalAlignment="Center" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+        </Border>
+    </Panel>
+</UserControl>

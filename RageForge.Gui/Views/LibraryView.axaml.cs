@@ -1,0 +1,81 @@
+/* RAGEFORGE - Library View */
+
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.VisualTree;
+using RageForge.Gui.ViewModels;
+
+namespace RageForge.Gui.Views;
+
+public partial class LibraryView : UserControl
+{
+    private Border? _selectedTile;
+    private LibraryViewModel? _watched;
+
+    public LibraryView()
+    {
+        InitializeComponent();
+        RowList.SizeChanged += (_, _) => UpdateColumns();
+        DataContextChanged += (_, _) =>
+        {
+            if (_watched is not null) _watched.PropertyChanged -= OnVmChanged;
+            _watched = Vm;
+            if (_watched is not null) _watched.PropertyChanged += OnVmChanged;
+            UpdateColumns();
+        };
+        RowList.AddHandler(PointerPressedEvent, (_, e) =>
+        {
+            if (TileAt(e.Source) is not { } border || Vm is not { } vm) return;
+            if (e.Source is Visual v && v.FindAncestorOfType<ToggleButton>(includeSelf: true) is not null) return;
+            Select(border);
+            vm.Selected = border.Tag as LibraryTile;
+            if (e.ClickCount == 2 && border.Tag is LibraryTile tile)
+                vm.OpenCommand.Execute(tile);
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+        KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter && Vm?.Selected is { } t)
+            {
+                Vm.OpenCommand.Execute(t);
+                e.Handled = true;
+            }
+        };
+    }
+
+    private LibraryViewModel? Vm => DataContext as LibraryViewModel;
+
+    private void OnVmChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(LibraryViewModel.TileSize)) UpdateColumns();
+    }
+
+    private static Border? TileAt(object? source)
+    {
+        for (var v = source as Visual; v is not null; v = v.GetVisualParent())
+            if (v is Border b && b.Classes.Contains("tile")) return b;
+        return null;
+    }
+
+    private void Select(Border border)
+    {
+        _selectedTile?.Classes.Remove("selected");
+        _selectedTile = border;
+        border.Classes.Add("selected");
+    }
+
+    private void UpdateColumns()
+    {
+        if (Vm is not { } vm) return;
+        double width = RowList.Bounds.Width - 30;
+        if (width <= 0) return;
+        vm.Columns = Math.Max(1, (int)(width / (vm.TileSize + 8)));
+    }
+
+    public void FocusSearch()
+    {
+        SearchBox.Focus();
+        SearchBox.SelectAll();
+    }
+}

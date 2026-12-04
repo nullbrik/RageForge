@@ -31,6 +31,7 @@ public partial class MainWindow : Window
             await vm.OpenFilesAsync(paths);
         });
         MenuExit.Click += (_, _) => Close();
+        MenuPalette.Click += (_, _) => Vm?.Palette.Toggle();
         MenuChangeGame.Click += (_, _) => App.BackToLauncher(this);
         MenuExport.Click += async (_, _) => await ExportAsync();
         CtxExport.Click += async (_, _) => await ExportAsync();
@@ -44,14 +45,7 @@ public partial class MainWindow : Window
             if (Vm is { } vm && await SaveAsync("Export road network", "gta6_roads.glb", "glTF binary", "*.glb") is { } path)
                 await vm.ExportRoadsAsync(path);
         };
-        MenuExportCutscene.Click += async (_, _) =>
-        {
-            if (Vm is not { } vm) return;
-            var scenes = await vm.CutsceneNamesAsync();
-            if (scenes.Count == 0) return;
-            if (await CutsceneWindow.AskAsync(this, scenes) is { } choice)
-                await vm.ExportCutsceneAsync(choice.Scene, choice.Folder);
-        };
+        MenuExportCutscene.Click += async (_, _) => await CutscenesAsync();
         PedExportButton.Click += async (_, _) =>
         {
             if (Vm?.Peds is not { ExportName: { } name } peds) return;
@@ -64,6 +58,14 @@ public partial class MainWindow : Window
             var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = $"Export {peds.ClipExportName} to...", AllowMultiple = false });
             if (folders.FirstOrDefault()?.TryGetLocalPath() is { } folder)
                 await peds.ExportClipsAsync(folder);
+        };
+        CopySetNames.Click += async (_, _) =>
+        {
+            if (Vm is { } vm && Clipboard is { } clip) await clip.SetTextAsync(vm.Characters.NamesText);
+        };
+        CopySetJson.Click += async (_, _) =>
+        {
+            if (Vm is { } vm && Clipboard is { } clip) await clip.SetTextAsync(vm.Characters.JsonText);
         };
         CtxExportModel.Click += (_, _) => Vm?.RequestModelExport(List.SelectedItem as RowItem);
         List.ContextRequested += (_, _) =>
@@ -114,6 +116,7 @@ public partial class MainWindow : Window
         {
             if (Vm is not { } vm) return;
             vm.ViewerRequested += ShowViewer;
+            vm.CutscenesRequested += () => _ = CutscenesAsync();
             vm.ModelExportRequested += async row =>
             {
                 if (await ExportModelWindow.AskAsync(this, row.Name, vm.Source.ExportHasParts(row)) is { } choice)
@@ -203,12 +206,30 @@ public partial class MainWindow : Window
             e.Handled = true;
             return;
         }
+        if (e.Key == Key.K && e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        {
+            Vm?.Palette.Toggle();
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.F && e.KeyModifiers.HasFlag(KeyModifiers.Control))
         {
             SearchBox.Focus();
             SearchBox.SelectAll();
             e.Handled = true;
         }
+    }
+
+    private async Task CutscenesAsync()
+    {
+        if (Vm is not { } vm) return;
+        var scenes = await vm.CutsceneNamesAsync();
+        if (scenes.Count == 0) return;
+        if (await CutsceneWindow.AskAsync(this, new ScenesViewModel(vm, scenes)) is not { } result) return;
+        if (result.Folder is { } folder)
+            await vm.ExportCutsceneAsync(result.Choice.Scene, folder);
+        else
+            await vm.PlayCutsceneClipAsync(result.Choice);
     }
 
     private void ShowViewer(PreviewViewModel vm)

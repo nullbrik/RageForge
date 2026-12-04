@@ -1,22 +1,71 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:RageForge.Gui.ViewModels"
         x:Class="RageForge.Gui.Views.CutsceneWindow"
+        x:DataType="vm:ScenesViewModel"
         Icon="/Assets/rageforge.ico"
-        Width="420" Height="520" MinWidth="320" MinHeight="300"
+        Width="980" Height="640" MinWidth="640" MinHeight="360"
         WindowStartupLocation="CenterOwner"
         Background="{DynamicResource RfSurface}"
-        Title="Export cutscene">
+        Title="Cutscenes">
+    <Window.Styles>
+        <StyleInclude Source="/Views/PageStyles.axaml" />
+    </Window.Styles>
 
-    <DockPanel Margin="18">
-        <StackPanel DockPanel.Dock="Top" Spacing="8" Margin="0,0,0,8">
-            <TextBlock Text="Pick a cutscene to export with its actors, props and cameras:" Foreground="{DynamicResource RfSubtle}" TextWrapping="Wrap" />
-            <TextBox Name="Filter" PlaceholderText="Search" />
-        </StackPanel>
-        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,8,0,0">
-            <Button Name="CancelButton" Content="Cancel" MinWidth="80" HorizontalContentAlignment="Center" />
-            <Button Name="ExportButton" Content="Export..." MinWidth="80" HorizontalContentAlignment="Center" Classes="accent" />
-        </StackPanel>
-        <TextBlock DockPanel.Dock="Bottom" Name="Count" Foreground="{DynamicResource RfSubtle}" Margin="0,6,0,0" />
-        <ListBox Name="Scenes" />
-    </DockPanel>
+    <Grid ColumnDefinitions="420,Auto,*">
+        <DockPanel Grid.Column="0">
+            <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="8">
+                <TextBox Name="Filter" Text="{Binding NameFilter}" PlaceholderText="Search by name" />
+                <TextBox Text="{Binding CastFilter}" PlaceholderText="Search by cast (character model names)" IsEnabled="{Binding CastReady}" />
+            </StackPanel>
+            <StackPanel DockPanel.Dock="Bottom" Margin="8,4">
+                <TextBlock Text="{Binding Count}" Classes="dim" />
+                <TextBlock Text="{Binding CastInfo}" Classes="dim" TextWrapping="Wrap" />
+            </StackPanel>
+            <ListBox Name="Scenes" ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected}" Classes="details">
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:SceneRow">
+                        <StackPanel Margin="8,2" Background="Transparent">
+                            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding CastText}" Classes="dim" TextTrimming="CharacterEllipsis"
+                                       IsVisible="{Binding CastText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </DockPanel>
+        <GridSplitter Grid.Column="1" Width="1" Background="{DynamicResource RfBorder}" ResizeDirection="Columns" />
+        <DockPanel Grid.Column="2" Margin="8">
+            <StackPanel DockPanel.Dock="Top" Spacing="4" IsVisible="{Binding Selected, Converter={x:Static ObjectConverters.IsNotNull}}">
+                <TextBlock Text="{Binding Selected.Name, FallbackValue=''}" FontWeight="SemiBold" FontSize="14" />
+                <TextBlock Classes="dim" TextWrapping="Wrap">
+                    <Run Text="Cast: " /><Run Text="{Binding Selected.CastText, FallbackValue=''}" />
+                </TextBlock>
+                <TextBlock Classes="dim">
+                    <Run Text="{Binding Selected.Props, FallbackValue=0}" /><Run Text=" props, " /><Run Text="{Binding Selected.Cameras, FallbackValue=0}" /><Run Text=" cameras in the scene files" />
+                </TextBlock>
+                <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,4,0,4">
+                    <Button Classes="small" Content="Load clips" Command="{Binding LoadClipsCommand}" />
+                    <Button Classes="small" Content="Play on character" Command="{Binding PlayCommand}" CommandParameter="{Binding SelectedClip}"
+                            IsEnabled="{Binding SelectedClip.CanPlay, FallbackValue=False}" ToolTip.Tip="Show the character in Peds and play this clip on it" />
+                    <Button Classes="small accent" Content="Export..." Command="{Binding ExportCommand}" ToolTip.Tip="Export the scene with its actors, props and cameras" />
+                </StackPanel>
+                <TextBlock Classes="dim" Text="{Binding ClipsInfo}" TextWrapping="Wrap" />
+            </StackPanel>
+            <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+                <Button Name="CancelButton" Content="Close" MinWidth="80" HorizontalContentAlignment="Center" />
+            </StackPanel>
+            <ListBox Name="ClipList" ItemsSource="{Binding Clips}" SelectedItem="{Binding SelectedClip}" Classes="details" Margin="0,4,0,0">
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:SceneClipRow">
+                        <Grid ColumnDefinitions="2*,*,*" Margin="6,1" Background="Transparent">
+                            <TextBlock Classes="cell" Text="{Binding Clip}" />
+                            <TextBlock Classes="cell" Grid.Column="1" Text="{Binding Character}" />
+                            <TextBlock Classes="cell dim" Grid.Column="2" Text="{Binding Match}" />
+                        </Grid>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </DockPanel>
+    </Grid>
 </Window>
