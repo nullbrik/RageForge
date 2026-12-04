@@ -227,6 +227,10 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         public bool Decal { get; init; }
         public bool Strand { get; init; }
         public bool Skin { get; init; }
+        public GpuTexture? DetailRegion { get; init; }
+        public GpuTexture? DetailNormal { get; init; }
+        public GpuTexture? DetailControl { get; init; }
+        public Vector4 DetailSettings { get; init; }
         public GpuTexture? Mask { get; init; }
         public GpuTexture[] Layers { get; init; } = [];
         public int IndexType { get; init; } = GL_UNSIGNED_INT;
@@ -463,7 +467,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private DrawArraysInstancedFn? _drawArraysInstanced;
     private VertexAttribDivisorFn? _attribDivisor;
     private int _program, _gridProgram, _gridVao, _gridVbo, _gridCount;
-    private int _uMvp, _uModel, _uInstanced, _uTex, _uNormalTex, _uHasTex, _uHasNormal, _uCutout, _uBlend, _uLight, _uEye, _gMvp, _uEmissive, _uSkin, _uModelSky, _uStrand, _uPixelAngle, _sStrand, _sLightModel, _uHairTables, _uModelNormal, _uHairM, _uHairN, _uHairA, _uHairP, _uBumpiness, _uCoverage, _uAlphaRef, _sAlphaRef, _uBillboard, _uEyeModel, _uSpecTex, _uHasSpec, _uSpecIntensity;
+    private int _uMvp, _uModel, _uInstanced, _uTex, _uNormalTex, _uHasTex, _uHasNormal, _uCutout, _uBlend, _uLight, _uEye, _gMvp, _uEmissive, _uSkin, _uSkinDetail, _uDetailSettings, _uModelSky, _uStrand, _uPixelAngle, _sStrand, _sLightModel, _uHairTables, _uModelNormal, _uHairM, _uHairN, _uHairA, _uHairP, _uBumpiness, _uCoverage, _uAlphaRef, _sAlphaRef, _uBillboard, _uEyeModel, _uSpecTex, _uHasSpec, _uSpecIntensity;
     private float _emissiveAlways, _emissiveNight;
     private int _uVertexAo;
     private int _uLightColor, _uFill, _uSkyAmbient, _uGroundAmbient, _uFog, _uDirAmbient, _uArtificialUp, _uArtificialDown;
@@ -765,7 +769,9 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         out vec2 vUv1;
         out float vAlpha;
         out vec4 vTint;
+        out float vCover;
         void main() {
+            vCover = 1.0;
             vec4 local = vec4(aPos, 1.0);
             vec3 n = aNormal.xyz;
             vec3 instTint = vec3(1.0);
@@ -798,7 +804,9 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                 vec3 side = cross(t, toEye / dist);
                 float sl = length(side);
                 side = sl > 1e-5 ? side / sl : vec3(0.0);
-                float hw = min(max(aTint.a * 0.001, dist * uPixelAngle), 0.005);
+                float own = aTint.a * 0.001;
+                float hw = min(max(own, dist * uPixelAngle), 0.005);
+                vCover = clamp(own / max(hw, 1e-9), 0.0, 1.0);
                 local.xyz += side * hw * (aUv.x * 2.0 - 1.0);
             }
             vWorld = (uModel * local).xyz;
@@ -839,11 +847,15 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         in vec2 vUv1;
         in float vAlpha;
         in vec4 vTint;
+        in float vCover;
         uniform sampler2D uTex;
         uniform sampler2D uNormalTex;
         uniform sampler2D uSpecTex;
         uniform int uHasSpec;
         uniform int uSkin;
+        uniform int uSkinDetail;
+        uniform vec4 uDetailSettings;
+        vec2 gDetailNormal = vec2(0.0);
         uniform int uGammaSpace;
         uniform float uSpecIntensity;
         uniform sampler2D uMask;
@@ -946,7 +958,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         #endif
 
         vec3 perturb(vec3 n, vec3 p, vec2 uv) {
-            vec2 xy = texture(uNormalTex, uv).xy * 2.0 - 1.0;
+            vec2 xy = texture(uNormalTex, uv).xy * 2.0 - 1.0 + gDetailNormal;
             xy.y = -xy.y;
             vec3 m = vec3(xy * max(uBumpiness, 0.001), sqrt(abs(1.0 - dot(xy, xy))));
             vec3 dp1 = dFdx(p);
@@ -1444,7 +1456,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             }
             if (uLayers == 0) base.rgb *= vTint.rgb;
             if (uCutout == 1 && base.a <= (uBillboard == 1 ? 0.25 : uAlphaRef)) discard;
-            if (uCoverage == 1) {
+            if (uCoverage == 1 && uStrand == 0) {
                 if (base.a <= 0.0) discard;
                 base.a = clamp(base.a * 7.0, 0.0, 1.0) * vAlpha;
             }
@@ -1453,6 +1465,32 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                 base.a *= vAlpha;
             }
             vec3 albedo = uGammaSpace == 1 ? base.rgb : pow(base.rgb, vec3(2.2));
+            if (uSkinDetail == 1) {
+                vec2 tiling = uDetailSettings.zw;
+                vec2 p = vUv * tiling;
+                vec2 gx = dFdx(p), gy = dFdy(p);
+                ivec2 size = textureSize(uLayer0, 0);
+                vec2 at = vUv * vec2(size) - 0.5;
+                ivec2 a0 = clamp(ivec2(floor(at)), ivec2(0), size - 1);
+                ivec2 a1 = clamp(a0 + 1, ivec2(0), size - 1);
+                vec4 g = vec4(texelFetch(uLayer0, a0, 0).g, texelFetch(uLayer0, ivec2(a1.x, a0.y), 0).g, texelFetch(uLayer0, ivec2(a0.x, a1.y), 0).g, texelFetch(uLayer0, a1, 0).g);
+                int r0 = min(int(min(min(g.x, g.y), min(g.z, g.w)) * 255.0 + 0.5) >> 4, 15);
+                int r1 = min(int(max(max(g.x, g.y), max(g.z, g.w)) * 255.0 + 0.5) >> 4, 15);
+                float lod = clamp(log2(max(max(length(gx), length(gy)) * 256.0, 1e-6)), 0.0, 8.0);
+                float hh = 0.5 * exp2(ceil(lod)) / 256.0;
+                vec2 f = clamp(fract(p), vec2(hh), vec2(1.0 - hh));
+                vec2 q0 = (vec2(float(r0 & 3), float(r0 >> 2)) + f) * 0.25;
+                vec2 q1 = (vec2(float(r1 & 3), float(r1 >> 2)) + f) * 0.25;
+                vec2 nn = textureLod(uLayer1, q0, lod).rg;
+                float cc = textureLod(uLayer2, q0, lod).r;
+                if (r1 != r0) {
+                    nn = 0.5 * (nn + textureLod(uLayer1, q1, lod).rg);
+                    cc = 0.5 * (cc + textureLod(uLayer2, q1, lod).r);
+                }
+                float mask = texture(uLayer0, vUv).r;
+                gDetailNormal = uDetailSettings.y * mask * (nn * 2.0 - 1.0);
+                albedo *= clamp(1.0 + uDetailSettings.x * mask * (cc * 2.0 - 1.0), 0.0, 1.0);
+            }
 
             vec3 v = normalize(uEye.xyz - vWorld);
             vec3 n = normalize(vNormal);
@@ -1502,7 +1540,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                 float kk = (rough + 1.0) * (rough + 1.0) / 8.0;
                 float geometry = (ndl / (ndl * (1.0 - kk) + kk)) * (ndv / (ndv * (1.0 - kk) + kk));
                 float amax = max(albedo.r, max(albedo.g, albedo.b));
-                float f0 = uSkin == 1 ? 0.04 * clamp((amax - 0.0015176) / (0.0069954 - 0.0015176), 0.0, 1.0) : 0.04;
+                float f0 = uSkin == 1 ? 0.04 * (uHasSpec == 1 ? uSpecIntensity : 1.0) * clamp((amax - 0.0015176) / (0.0069954 - 0.0015176), 0.0, 1.0) : 0.04;
                 float fresnel = f0 + (1.0 - f0) * pow(1.0 - max(dot(hv, v), 0.0), 5.0);
                 float specular = distribution * geometry * fresnel / max(4.0 * ndl * ndv, 0.001);
                 float kd = 1.0 - fresnel;
@@ -1516,7 +1554,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             if (uStrand == 1)
                 color = strandLight(base.rgb, strand, v, key, uLightColor.rgb * 3.0, sun);
             color = applyFog(color, uFog, length(uEye.xyz - vWorld));
-            float outAlpha = uBlend == 1 || uCoverage == 1 ? base.a : 1.0;
+            float outAlpha = uStrand == 1 && uCoverage == 1 ? vCover : uBlend == 1 || uCoverage == 1 ? base.a : 1.0;
             fragColor = vec4(finish(color), outAlpha);
             #ifdef HDR
             gAlbedo = vec4(base.rgb, outAlpha);
@@ -2020,6 +2058,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _uEmissive = gl.GetUniformLocationString(_program, "uEmissive");
             _uStrand = gl.GetUniformLocationString(_program, "uStrand");
             _uSkin = gl.GetUniformLocationString(_program, "uSkin");
+            _uSkinDetail = gl.GetUniformLocationString(_program, "uSkinDetail");
+            _uDetailSettings = gl.GetUniformLocationString(_program, "uDetailSettings");
             _uModelSky = gl.GetUniformLocationString(_program, "uModelSky");
             _uPixelAngle = gl.GetUniformLocationString(_program, "uPixelAngle");
             _uHairTables = gl.GetUniformLocationString(_program, "uHairTables");
@@ -2974,9 +3014,11 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             var nrm = uv is not null ? m.NormalMap : null;
             bool blend = tex is not null && !m.TextureCutout && m.Pass is MaterialPass.Alpha or MaterialPass.Decal;
             var spec = m.Skin && uv is not null ? m.SpecularMap : null;
-            var mesh = UploadGeometry(gl, chunk, verts, [.. m.Indices], tex, nrm, m.TextureCutout, blend, terrain?.Mask, terrain?.Layers, m.Emissive, null, m.Bumpiness, m.Coverage, specular: spec, specularIntensity: spec is null ? 0f : 1f, decal: m.Pass == MaterialPass.Decal);
+            var mesh = UploadGeometry(gl, chunk, verts, [.. m.Indices], tex, nrm, m.TextureCutout, blend, terrain?.Mask, terrain?.Layers, m.Emissive, null, m.Bumpiness, m.Coverage, specular: spec, specularIntensity: spec is null ? 0f : m.SpecularIntensity, decal: m.Pass == MaterialPass.Decal);
             if (m.Strands) mesh = mesh with { Strand = true };
             if (m.Skin) mesh = mesh with { Skin = true };
+            if (m.Skin && uv is not null && m.SkinDetail is { } region && m.SkinDetailNormal is { } detailNormal && m.SkinDetailControl is { } detailControl)
+                mesh = mesh with { DetailRegion = AcquireTexture(gl, chunk, region), DetailNormal = AcquireTexture(gl, chunk, detailNormal), DetailControl = AcquireTexture(gl, chunk, detailControl), DetailSettings = m.SkinDetailSettings };
             if (terrain is null) chunk.Posable.Add((m, uv, mesh.Vbo));
             chunk.Batches.Add(new GpuBatch(mesh, Vector3.Zero, float.PositiveInfinity, false, m.Indices.Count / 3));
         }
@@ -3111,6 +3153,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         gl.Uniform1i(_uBillboard, 0);
         gl.Uniform1i(_uStrand, 0);
         gl.Uniform1i(_uSkin, 0);
+        gl.Uniform1i(_uSkinDetail, 0);
         gl.Uniform1i(_uModelSky, world ? 0 : 1);
         gl.Uniform1f(_uPixelAngle, 2f * MathF.Tan(0.4f) / Math.Max(1, h));
         BindHairTables(gl);
@@ -3240,7 +3283,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
 
     private struct DrawState
     {
-        public int Texture, Normal, HasTexture, HasNormal, Cutout, Coverage, Billboard, Mask, Layers, UseArray, Array, Specular, Strand, Skin;
+        public int Texture, Normal, HasTexture, HasNormal, Cutout, Coverage, Billboard, Mask, Layers, UseArray, Array, Specular, Strand, Skin, SkinDetail;
         public float Emissive, Bumpiness, SpecularIntensity;
         public int Layer0, Layer1, Layer2, Layer3;
     }
@@ -3594,7 +3637,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         foreach (var chunk in _chunks.Values)
             foreach (var b in chunk.Batches)
             {
-                if (b.Mesh.Blend || b.Mesh.Coverage) continue;
+                if (b.Mesh.Blend || b.Mesh.Coverage && !b.Mesh.Strand) continue;
                 int strand = b.Mesh.Strand ? 1 : 0;
                 if (strand != strandState) { gl.Uniform1i(_sStrand, strand); strandState = strand; }
                 gl.BindVertexArray(b.Mesh.Vao);
@@ -4412,6 +4455,16 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         if (strand != s.Strand) { gl.Uniform1i(_uStrand, strand); s.Strand = strand; }
         int skin = m.Skin ? 1 : 0;
         if (skin != s.Skin) { gl.Uniform1i(_uSkin, skin); s.Skin = skin; }
+        int skinDetail = m.DetailRegion is not null && m.DetailNormal is not null && m.DetailControl is not null ? 1 : 0;
+        if (skinDetail == 1)
+        {
+            BindUnit(gl, 3, m.DetailRegion!.Name, ref s.Layer0);
+            BindUnit(gl, 4, m.DetailNormal!.Name, ref s.Layer1);
+            BindUnit(gl, 5, m.DetailControl!.Name, ref s.Layer2);
+            gl.ActiveTexture(GL_TEXTURE0);
+            SetVec(_uDetailSettings, new Vector3(m.DetailSettings.X, m.DetailSettings.Y, m.DetailSettings.Z), m.DetailSettings.W);
+        }
+        if (skinDetail != s.SkinDetail) { gl.Uniform1i(_uSkinDetail, skinDetail); s.SkinDetail = skinDetail; }
         if (texture != s.Texture)
         {
             gl.ActiveTexture(GL_TEXTURE0);

@@ -124,6 +124,12 @@ public static class TtpfDecoder
         };
     }
 
+    public static DecodedTexture DecodeSlice(TtpfStore store, TtpfTexture texture, uint slice)
+    {
+        var (data, mip) = Read(store, texture, 0);
+        return DecodeSlice(texture, data, mip, slice);
+    }
+
     public static (float[] Values, int Channels, uint Width, uint Height, uint Depth) DecodeFloats(TtpfStore store, TtpfTexture texture)
     {
         int channels = texture.Format switch { TtpfFormat.Rgba16F => 4, TtpfFormat.R16F => 1, _ => throw new NotSupportedException($"{texture.FormatName} is not a float format.") };

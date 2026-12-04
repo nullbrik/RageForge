@@ -49,6 +49,7 @@ public static class Drawable
             mesh.Shader = mat.Shader;
             mesh.TextureFallback = mat.Fallback;
             mesh.TextureParams = mat.Params;
+            mesh.Constants = mat.Constants;
             if (mat.TintKey is { } tintKey) mesh.Tint = TintPalette.Find(r, tintKey);
             decoded[gi] = mesh;
         });

@@ -27,6 +27,13 @@ public static class PedAssembler
     private const float RootHeight = -0.85f;
 
     public const uint HairColour = 0x1e2836;
+    public const ulong DetailNormalAtlas = 0xe4bb0ab707979121;
+    public const ulong DetailControlAtlas = 0x3e830fd3713f2e21;
+    public const uint DetailSettingsParam = 0x6022028b;
+    public const uint DetailTableParam = 0xa6b9e97a;
+    public const uint DetailForceParam = 0x24ffd0a6;
+    public const uint FresnelParam = 0xb5fe3acb;
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DecodedTexture Normal, DecodedTexture Control)?> DetailSheets = new();
 
     public static AssembledPed Assemble(string gameRoot, PedCharacter character, TextureCatalog catalog, FacePresets faces, Wardrobe? wardrobe = null, ClothingLibrary? clothing = null,
         HairLinks? hair = null, SkinMaterials? skinMaterials = null)
@@ -80,8 +87,13 @@ public static class PedAssembler
                 if (slot is PedSlot.Skin or PedSlot.Head && !m.Strands)
                 {
                     m.Skin = true;
+                    m.SpecularIntensity = m.Constants.TryGetValue(FresnelParam, out var fresnel) ? Math.Clamp(1 + BitConverter.UInt32BitsToSingle(fresnel[0]), 0f, 25f) : 1f;
                     if (specular is not null) m.SpecularMap = specular;
-                    if (detail is not null) m.SkinDetail = detail;
+                    if (detail is not null && SkinDetail(m, catalog) is { } sheets)
+                    {
+                        m.SkinDetail = detail;
+                        (m.SkinDetailNormal, m.SkinDetailControl) = sheets;
+                    }
                 }
                 if (m.Texture is not null) continue;
                 if (slot == PedSlot.Head && faceTexture is { } tex)
@@ -110,6 +122,46 @@ public static class PedAssembler
             }
         }
         return new AssembledPed(character, pieces, source, [.. skeletons.SelectMany(s => s)]);
+    }
+
+    private static (DecodedTexture Normal, DecodedTexture Control)? SkinDetail(DecodedMesh m, TextureCatalog catalog)
+    {
+        if (!m.Constants.TryGetValue(DetailSettingsParam, out var settings)) return null;
+        var values = new System.Numerics.Vector4(BitConverter.UInt32BitsToSingle(settings[0]), BitConverter.UInt32BitsToSingle(settings[1]), BitConverter.UInt32BitsToSingle(settings[2]), BitConverter.UInt32BitsToSingle(settings[3]));
+        if (values.X <= 0 && values.Y <= 0) return null;
+        m.SkinDetailSettings = values;
+        var table = m.Constants.TryGetValue(DetailTableParam, out var t) ? t : new uint[4];
+        float force = m.Constants.TryGetValue(DetailForceParam, out var f) ? BitConverter.UInt32BitsToSingle(f[0]) : -1f;
+        var slices = new uint[16];
+        for (int r = 0; r < 16; r++)
+            slices[r] = force >= 0 ? (uint)force : ((table[0] >> (2 * r)) & 3) | (((table[1] >> (2 * r)) & 3) << 2) | (((table[2] >> (2 * r)) & 3) << 4);
+        string key = string.Join(",", slices);
+        return DetailSheets.GetOrAdd(key, _ =>
+        {
+            var normal = Sheet(catalog, DetailNormalAtlas, slices, 0x5348_454e_0000_0000UL ^ (ulong)key.GetHashCode());
+            var control = Sheet(catalog, DetailControlAtlas, slices, 0x5348_4543_0000_0000UL ^ (ulong)key.GetHashCode());
+            return normal is { } n && control is { } c ? (n, c) : ((DecodedTexture, DecodedTexture)?)null;
+        });
+    }
+
+    private static DecodedTexture? Sheet(TextureCatalog catalog, ulong atlas, uint[] slices, ulong key)
+    {
+        uint w = 0, h = 0;
+        byte[]? sheet = null;
+        for (int r = 0; r < 16; r++)
+        {
+            if (catalog.DecodeSlice(atlas, slices[r]) is not { } tile) return null;
+            if (sheet is null)
+            {
+                (w, h) = (tile.Width, tile.Height);
+                sheet = new byte[16 * w * h * 4];
+            }
+            if (tile.Width != w || tile.Height != h) return null;
+            int cx = r % 4, cy = r / 4;
+            for (int y = 0; y < h; y++)
+                Array.Copy(tile.Rgba, y * w * 4, sheet, ((cy * h + y) * 4 * w + cx * w) * 4, w * 4);
+        }
+        return sheet is null ? null : new DecodedTexture { Rgba = sheet, Width = 4 * w, Height = 4 * h, Mip = 0, Key = key };
     }
 
     private static (uint Root, uint Tip)[] LinkedHairTone(PedCharacter character, ClothingLibrary? clothing)

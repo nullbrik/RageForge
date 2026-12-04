@@ -24,6 +24,7 @@ public sealed record MeshMaterial(DecodedTexture? Texture, bool Cutout, ulong? S
     public bool Fallback { get; init; }
     public IReadOnlyList<(uint Param, ulong Hash)> Params { get; init; } = [];
     public ulong? TintKey { get; init; }
+    public IReadOnlyDictionary<uint, uint[]> Constants { get; init; } = new Dictionary<uint, uint[]>();
 }
 
 public sealed record TerrainMaterial(ulong Mask, ulong[] Layers);
@@ -90,13 +91,43 @@ public static class Materials
 
         var shaders = new MeshMaterial[count];
         for (int k = 0; k < count; k++)
-            shaders[k] = r.SysOff(r.U64(arrayOff + 8 * k)) is { } s ? ResolveShader(r, s, embedded, catalog, maxDim) : MeshMaterial.None;
+            shaders[k] = r.SysOff(r.U64(arrayOff + 8 * k)) is { } s ? ResolveShader(r, s, embedded, catalog, maxDim) with { Constants = ReadConstants(r, s) } : MeshMaterial.None;
 
         var shaderOf = GeometryShaderIndex(r, geoms, count);
         for (int gi = 0; gi < geoms.Count; gi++)
             if (shaderOf[gi] is { } si)
                 result[gi] = shaders[si];
         return result;
+    }
+
+    public static Dictionary<uint, uint[]> ReadConstants(RageResource r, int s)
+    {
+        var constants = new Dictionary<uint, uint[]>();
+        if (r.SysOff(r.U64(s + 0x20)) is not { } pt || pt + 8 > r.Sys.Length) return constants;
+        int textures = r.Sys[pt + 1], total = Math.Min(r.Sys[pt + 4], (byte)255);
+        var entries = new List<(uint Hash, uint Descriptor)>();
+        for (int i = textures; i < total; i++)
+        {
+            ulong v = r.U64(pt + 8 + 8 * i);
+            if (v == 0) break;
+            entries.Add(((uint)v, (uint)(v >> 32)));
+        }
+        if (entries.Count == 0) return constants;
+        var ids = entries.Select(e => (byte)e.Descriptor).Distinct().OrderBy(b => b).ToList();
+        int? block = r.SysOff(r.U64(s + 0x08));
+        var bases = ids.Select((_, k) => block is { } cb && r.SysOff(r.U64(cb + 8 * k)) is { } b && b > cb ? (int?)b : null).ToList();
+        var stops = new[] { r.SysOff(r.U64(s + 0x10)), (int?)pt, (int?)s, (int?)r.Sys.Length };
+        int EndOf(int start) => bases.Concat(stops).Where(x => x is { } v && v > start).Select(x => x!.Value).DefaultIfEmpty(start).Min();
+        foreach (var (hash, d) in entries)
+        {
+            int buffer = (byte)d, offset = (int)((d >> 8) & 0x3fff), count = (int)(d >> 22);
+            int index = ids.IndexOf((byte)buffer);
+            if (index < 0 || bases[index] is not { } start || count is < 1 or > 4 || start + offset + 4 * count > EndOf(start)) continue;
+            var words = new uint[4];
+            for (int k = 0; k < count; k++) words[k] = r.U32(start + offset + 4 * k);
+            constants.TryAdd(hash, words);
+        }
+        return constants;
     }
 
     private static MeshMaterial ResolveShader(RageResource r, int s, Dictionary<int, EmbeddedTexture> embedded, TextureCatalog? catalog, uint maxDim)
