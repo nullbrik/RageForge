@@ -861,6 +861,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         in float vAlpha;
         in vec4 vTint;
         in float vCover;
+        uniform float uFrameIndex;
         uniform sampler2D uTex;
         uniform sampler2D uNormalTex;
         uniform sampler2D uSpecTex;
@@ -1643,7 +1644,18 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
                 color = strandLight(base.rgb, strand, v, key, uLightColor.rgb * 3.0, sun);
             color = sceneFog(color, length(uEye.xyz - vWorld));
             color = viewModeColour(color, base, n);
-            float outAlpha = uStrand == 1 && uCoverage == 1 ? vCover : uBlend == 1 || uCoverage == 1 ? base.a : 1.0;
+            float outAlpha = uBlend == 1 || uCoverage == 1 && uStrand == 0 ? base.a : 1.0;
+            if (uStrand == 1 && uCoverage == 1 && vCover < 0.999) {
+                float strandSeed = floor(fract(sin(dot(vUv1, vec2(12.9898, 78.233))) * 43758.5453) * 64.0);
+                float shift = 5.588238 * mod(strandSeed + uFrameIndex + 37.0, 64.0);
+                int kept = 0;
+                for (int s = 0; s < 4; s++) {
+                    vec2 q = gl_FragCoord.xy + vec2(shift + float(s) * 5.588, shift + float(s) * 9.123);
+                    if (vCover >= fract(52.9829 * fract(0.0671106 * q.x + 0.00583715 * q.y))) kept++;
+                }
+                if (kept == 0) discard;
+                outAlpha = float(kept) / 4.0;
+            }
             fragColor = vec4(finish(color), outAlpha);
             #ifdef HDR
             gAlbedo = vec4(base.rgb, outAlpha);
@@ -2269,6 +2281,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
                 gl.Uniform1i(gl.GetUniformLocationString(_deferredProgram, "uNormal"), GBufferUnit + 2);
                 gl.Uniform1i(gl.GetUniformLocationString(_deferredProgram, "uSpecular"), GBufferUnit + 3);
                 _toneProgram = Link(gl, header + SkyVertexShader, header + Finish + ToneFragmentShader);
+                InitAccumulate(gl, header);
                 gl.UseProgram(_toneProgram);
                 gl.Uniform1i(gl.GetUniformLocationString(_toneProgram, "uHdrScene"), GBufferUnit);
                 _uniform2i = Proc<Uniform2iFn>(gl, "glUniform2i");
@@ -3262,6 +3275,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         _uniform3f?.Invoke(_uEyeModel, eyeModel.X, eyeModel.Y, eyeModel.Z);
         gl.Uniform1i(_uBillboard, 0);
         gl.Uniform1i(_uStrand, 0);
+        SetFrameIndex(gl);
         gl.Uniform1i(_uSkin, 0);
         gl.Uniform1i(_uCornea, 0);
         gl.Uniform1i(_uMetalRough, 0);
@@ -4333,8 +4347,11 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         {
             gl.BindFramebuffer(GL_FRAMEBUFFER, fb);
             gl.Viewport(0, 0, w, h);
+            int toneSource = Accumulate(gl, _streaming || Scene is not null, vp, _resolveTex[0], w, h);
+            gl.BindFramebuffer(GL_FRAMEBUFFER, fb);
+            gl.Viewport(0, 0, w, h);
             gl.UseProgram(_toneProgram);
-            Input(gl, 0, _resolveTex[0]);
+            Input(gl, 0, toneSource);
             gl.DrawArrays(GL_TRIANGLES, 0, (IntPtr)3);
         }
         gl.BindVertexArray(0);
@@ -4749,6 +4766,9 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         if (_shadowProgram != 0) gl.DeleteProgram(_shadowProgram);
         FreeShadows(gl);
         FreeLook(gl);
+        FreeAccumulate(gl);
+        if (_accumProgram != 0) gl.DeleteProgram(_accumProgram);
+        _accumProgram = 0;
         _shadowProgram = 0;
         _shadowFailed = false;
         _meshWaterVao = _meshWaterVbo = _meshWaterCount = 0;

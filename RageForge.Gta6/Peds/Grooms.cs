@@ -173,6 +173,7 @@ public static class Grooms
             Normals = normals,
             Uvs = [(0u, uvs), (1u, roots)],
             Strands = true,
+            Coverage = true,
             Indices = indices,
             Joints = [.. joints],
             Weights = [.. weights],
