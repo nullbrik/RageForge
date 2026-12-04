@@ -55,6 +55,23 @@ public sealed class MetaReader
 
     public IEnumerable<SchemaStruct> Structs => _structs.Values;
 
+    public (uint Struct, int Offset)? RootBlock()
+    {
+        var referenced = _structs.Values.SelectMany(s => s.Members).Select(m => m.Reference).ToHashSet();
+        (uint, int)? fallback = null;
+        foreach (var b in Blocks)
+        {
+            if (!_structs.ContainsKey(b.Hash) || Resource.SysOff(b.Ptr) is not { } at) continue;
+            fallback ??= (b.Hash, at);
+            if (!referenced.Contains(b.Hash)) return (b.Hash, at);
+        }
+        return fallback;
+    }
+
+    public int Count(uint name) => Struct(name) is { Size: > 0 } def
+        ? Blocks.Where(b => b.Hash == name && Resource.SysOff(b.Ptr) is not null).Sum(b => (int)Math.Min(b.Size / (uint)def.Size, int.MaxValue))
+        : 0;
+
     public static SchemaMember? Member(SchemaStruct def, uint name)
     {
         foreach (var m in def.Members)

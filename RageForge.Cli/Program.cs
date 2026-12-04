@@ -34,6 +34,9 @@ if (args is ["toc-match", var matchRoot])
 if (args is ["toc", var tocRoot, var tocArchive, ..])
     return TocCommand.Run(tocRoot, tocArchive, args.Contains("--read"));
 
+if (MetaCommands.Run(args) is { } metaResult)
+    return metaResult;
+
 if (TextCommands.Run(args) is { } textResult)
     return textResult;
 
@@ -237,6 +240,8 @@ PedCommands.PrintUsage();
 AnimCommands.PrintUsage();
 Console.WriteLine();
 AudioCommands.PrintUsage();
+Console.WriteLine();
+MetaCommands.PrintUsage();
 Console.WriteLine();
 Gta5Commands.PrintUsage();
 Console.WriteLine();
