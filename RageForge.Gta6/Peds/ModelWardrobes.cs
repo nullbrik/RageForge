@@ -253,6 +253,44 @@ public sealed class ModelWardrobes
         return first;
     }
 
+    public List<uint> VariationTags(ulong modelId, uint key, uint variation = 0)
+    {
+        var found = new List<uint>();
+        if (!_byFileId.TryGetValue(modelId, out var wardrobe) || Meta(wardrobe) is not { } meta || !meta.Has(VariationStruct)) return found;
+        var own = meta.Objects(VariationStruct).Select(o => meta.Resource.U32(o)).ToList();
+        var start = variation != 0 ? variation : _outfits.FirstOrDefault(l => l.Length > 0 && own.Contains(l[0]))?[0] ?? own.FirstOrDefault();
+        CollectTags(wardrobe, start, key, found, [], 0);
+        return found;
+    }
+
+    private void CollectTags(IndexEntry wardrobe, uint variation, uint key, List<uint> found, HashSet<uint> seen, int depth)
+    {
+        if (depth > 6 || !seen.Add(variation) || Meta(wardrobe) is not { } meta) return;
+        var r = meta.Resource;
+        var items = new Dictionary<uint, int>();
+        foreach (int o in meta.Objects(ItemStruct)) items.TryAdd(r.U32(o), o);
+        int? at = meta.Objects(VariationStruct).Select(o => (int?)o).FirstOrDefault(o => r.U32(o!.Value) == variation);
+        if (at is not { } v)
+        {
+            if (_variations.TryGetValue(variation, out var other) && !ReferenceEquals(other, wardrobe)) CollectTags(other, variation, key, found, seen, depth + 1);
+            return;
+        }
+        void Read(uint structName, int obj)
+        {
+            foreach (var (entry, def) in meta.Map(structName, obj, Tags))
+                if (r.U32(entry + (MetaReader.Member(def, TagKey)?.Offset ?? 0)) == key)
+                    foreach (uint value in meta.U32Array(def, entry, TagValues))
+                        if (value != 0 && !found.Contains(value)) found.Add(value);
+        }
+        Read(VariationStruct, v);
+        foreach (var (link, _) in meta.Array(VariationStruct, v, Links))
+        {
+            uint id = r.U32(link);
+            if (items.TryGetValue(id, out int item)) Read(ItemStruct, item);
+            else if (_variations.TryGetValue(id, out var other)) CollectTags(other, id, key, found, seen, depth + 1);
+        }
+    }
+
     public static bool IsHeadTemplate(string name) => name.StartsWith("head_", StringComparison.OrdinalIgnoreCase) && name.Contains("_base_", StringComparison.OrdinalIgnoreCase);
 
     public static bool IsEyes(string name) => name.Contains("_eyes", StringComparison.OrdinalIgnoreCase);

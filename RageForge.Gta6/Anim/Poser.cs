@@ -17,6 +17,8 @@ public sealed class Poser
     private readonly Matrix4x4[] _skin;
     private SampledChannel?[] _rotation = [];
     private SampledChannel?[] _translation = [];
+    private BoneLocal?[] _shape = [];
+    private Quaternion?[] _turns = [];
 
     public int SkinnedMeshes => _targets.Count;
     public float Duration { get; private set; }
@@ -38,8 +40,45 @@ public sealed class Poser
         }
     }
 
-    private static Matrix4x4 Local(Bone b, Quaternion rotation, Vector3 translation) =>
-        Matrix4x4.CreateScale(b.Scale) * Matrix4x4.CreateFromQuaternion(rotation) * Matrix4x4.CreateTranslation(translation);
+    private static Matrix4x4 Local(Bone b, Quaternion rotation, Vector3 translation) => Local(b.Scale, rotation, translation);
+
+    private static Matrix4x4 Local(Vector3 scale, Quaternion rotation, Vector3 translation) =>
+        Matrix4x4.CreateScale(scale) * Matrix4x4.CreateFromQuaternion(rotation) * Matrix4x4.CreateTranslation(translation);
+
+    public void Shape(IReadOnlyDictionary<int, BoneLocal> locals)
+    {
+        int n = _rig.Bones.Count;
+        _shape = new BoneLocal?[n];
+        for (int i = 0; i < n; i++)
+        {
+            var b = _rig.Bones[i];
+            if (locals.TryGetValue(i, out var l)) _shape[i] = l;
+        }
+        Restore();
+    }
+
+    public void Turn(IReadOnlyDictionary<int, Quaternion> turns)
+    {
+        int n = _rig.Bones.Count;
+        _turns = new Quaternion?[n];
+        foreach (var (i, q) in turns)
+            if (i >= 0 && i < n) _turns[i] = q;
+        Restore();
+    }
+
+    private void Restore()
+    {
+        for (int i = 0; i < _rig.Bones.Count; i++)
+        {
+            var b = _rig.Bones[i];
+            var shape = i < _shape.Length ? _shape[i] : null;
+            var rotation = shape?.Rotation ?? b.Rotation;
+            if (i < _turns.Length && _turns[i] is { } t) rotation = Quaternion.Normalize(RigProgram.Mul(rotation, t));
+            _rest[i] = Local(shape?.Scale ?? b.Scale, rotation, shape?.Translation ?? b.Translation);
+        }
+    }
+
+    public Skeleton Rig => _rig;
 
     public static Poser? Create(IReadOnlyList<DecodedMesh> meshes, IReadOnlyList<Skeleton> rigs)
     {
@@ -94,6 +133,17 @@ public sealed class Poser
         return new Target(m, [.. m.Positions], m.Normals is { } n && n.Count == vc ? [.. n] : null, outJoints, outWeights);
     }
 
+    public bool Rebase(DecodedMesh mesh, IReadOnlyList<Vec3> rest)
+    {
+        foreach (var t in _targets)
+            if (ReferenceEquals(t.Mesh, mesh) && t.Positions.Length == rest.Count)
+            {
+                for (int v = 0; v < rest.Count; v++) t.Positions[v] = rest[v];
+                return true;
+            }
+        return false;
+    }
+
     public static (ushort[] Joints, float[] Weights)? Skin(DecodedMesh m, Skeleton rig, bool ownSkeleton = false) =>
         Bind(m, rig, ownSkeleton) is { } t ? ([.. t.Joints.Select(j => (ushort)j)], t.Weights) : null;
 
@@ -132,8 +182,9 @@ public sealed class Poser
     {
         var b = _rig.Bones[i];
         if (t < 0 || (_rotation.Length == 0 || _rotation[i] is null) && (_translation.Length == 0 || _translation[i] is null)) return _rest[i];
-        var rotation = b.Rotation;
-        var translation = b.Translation;
+        var shape = i < _shape.Length ? _shape[i] : null;
+        var rotation = shape?.Rotation ?? b.Rotation;
+        var translation = shape?.Translation ?? b.Translation;
         if (_rotation[i] is { } r)
         {
             var (a, c, k) = Find(r.Times, t);
@@ -146,7 +197,8 @@ public sealed class Poser
             var (a, c, k) = Find(tr.Times, t);
             translation = Vector3.Lerp(new Vector3(tr.Values[a].X, tr.Values[a].Y, tr.Values[a].Z), new Vector3(tr.Values[c].X, tr.Values[c].Y, tr.Values[c].Z), k);
         }
-        return Local(b, rotation, translation);
+        if (i < _turns.Length && _turns[i] is { } turn) rotation = Quaternion.Normalize(RigProgram.Mul(rotation, turn));
+        return Local(shape?.Scale ?? b.Scale, rotation, translation);
     }
 
     public void Apply(float time)
