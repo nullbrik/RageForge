@@ -48,6 +48,7 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
     [ObservableProperty] private string _search = string.Empty;
     [ObservableProperty] private string _filter = "All";
     [ObservableProperty] private IReadOnlyList<DecodedMesh>? _meshes;
+    [ObservableProperty] private HairLighting? _hairLighting;
     [ObservableProperty] private bool _isLoading;
     [ObservableProperty] private string _info = "Pick a character to assemble it.";
     [ObservableProperty] private string _listInfo = string.Empty;
@@ -375,6 +376,8 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
         var clothing = await Clothing();
         var hair = await Hair();
         ct.ThrowIfCancellationRequested();
+        if (HairLighting is null && hair is not null)
+            HairLighting = await Task.Run(() => HairLighting.Load(catalog), ct);
         return await Task.Run(() => PedAssembler.Assemble(root, ped, catalog, faces, wardrobe, clothing, hair), ct);
     }
 

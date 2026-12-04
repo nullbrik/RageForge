@@ -1,5 +1,6 @@
 /* RAGEFORGE - TTPF Decoder */
 
+using System.Buffers.Binary;
 using System.Numerics;
 using RageForge.Core.Imaging;
 
@@ -121,6 +122,22 @@ public static class TtpfDecoder
             Height = mh,
             Mip = mip,
         };
+    }
+
+    public static (float[] Values, int Channels, uint Width, uint Height, uint Depth) DecodeFloats(TtpfStore store, TtpfTexture texture)
+    {
+        int channels = texture.Format switch { TtpfFormat.Rgba16F => 4, TtpfFormat.R16F => 1, _ => throw new NotSupportedException($"{texture.FormatName} is not a float format.") };
+        var (data, mip) = Read(store, texture, 0);
+        var layout = texture.Layout!;
+        uint w = Math.Max(texture.Width >> (int)mip, 1), h = Math.Max(texture.Height >> (int)mip, 1);
+        var values = new List<float>((int)(w * h * layout.Slices * channels));
+        for (uint s = 0; s < layout.Slices; s++)
+        {
+            var linear = layout.UntileSlice(data, (int)mip, s);
+            for (int k = 0; k + 1 < linear.Length && values.Count < (s + 1) * w * h * channels; k += 2)
+                values.Add((float)BitConverter.UInt16BitsToHalf(BinaryPrimitives.ReadUInt16LittleEndian(linear.AsSpan(k))));
+        }
+        return ([.. values], channels, w, h, layout.Slices);
     }
 
     public static byte[] ToRgba(TtpfFormat fmt, byte[] data, uint w, uint h) => TexelDecoder.ToRgba(fmt.ToTexel(), data, w, h);

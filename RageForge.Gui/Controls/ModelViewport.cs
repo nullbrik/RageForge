@@ -9,6 +9,7 @@ using Avalonia.Input;
 using Avalonia.OpenGL;
 using Avalonia.OpenGL.Controls;
 using RageForge.Gta6.Model;
+using RageForge.Gta6.Peds;
 using RageForge.Gta6.Ttpf;
 using RageForge.Gta6.World;
 
@@ -184,6 +185,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private delegate void TexStorage2DFn(int target, int levels, int internalFormat, int width, int height);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    private delegate void TexImage3DFn(int target, int level, int internalFormat, int width, int height, int depth, int border, int format, int type, IntPtr data);
+
     private delegate void TexStorage3DFn(int target, int levels, int internalFormat, int width, int height, int depth);
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
@@ -357,6 +360,14 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private CompressedTexImage2DFn? _compressedTexImage;
     private TexStorage2DFn? _texStorage;
     private TexStorage3DFn? _texStorage3D;
+    private TexImage3DFn? _texImage3D;
+    private const int GL_TEXTURE_3D = 0x806F;
+    private const int GL_TEXTURE_WRAP_R = 0x8072;
+    private const int GL_R16F = 0x822D;
+    private const int HairUnit = 12;
+    private readonly int[] _hairTex = new int[4];
+    private HairLighting? _hairUploaded;
+    private bool _hairReady;
     private CompressedTexSubImage3DFn? _compressedTexSubImage3D;
     private const int GL_TEXTURE_2D_ARRAY = 0x8C1A;
     private const int ArrayUnit = 8;
@@ -451,7 +462,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private DrawArraysInstancedFn? _drawArraysInstanced;
     private VertexAttribDivisorFn? _attribDivisor;
     private int _program, _gridProgram, _gridVao, _gridVbo, _gridCount;
-    private int _uMvp, _uModel, _uInstanced, _uTex, _uNormalTex, _uHasTex, _uHasNormal, _uCutout, _uBlend, _uLight, _uEye, _gMvp, _uEmissive, _uStrand, _uBumpiness, _uCoverage, _uAlphaRef, _sAlphaRef, _uBillboard, _uEyeModel, _uSpecTex, _uHasSpec, _uSpecIntensity;
+    private int _uMvp, _uModel, _uInstanced, _uTex, _uNormalTex, _uHasTex, _uHasNormal, _uCutout, _uBlend, _uLight, _uEye, _gMvp, _uEmissive, _uStrand, _uHairTables, _uModelNormal, _uHairM, _uHairN, _uHairA, _uHairP, _uBumpiness, _uCoverage, _uAlphaRef, _sAlphaRef, _uBillboard, _uEyeModel, _uSpecTex, _uHasSpec, _uSpecIntensity;
     private float _emissiveAlways, _emissiveNight;
     private int _uVertexAo;
     private int _uLightColor, _uFill, _uSkyAmbient, _uGroundAmbient, _uFog, _uDirAmbient, _uArtificialUp, _uArtificialDown;
@@ -877,6 +888,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         uniform highp int uBillboard;
         uniform float uAlphaRef;
         uniform float uEmissive;
+        uniform mat4 uModelNormal;
         uniform int uStrand;
         uniform float uVertexAo;
         uniform int uBlend;
@@ -958,6 +970,377 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             return max(s, vec3(0.0));
         }
 
+        uniform int uHairTables;
+        uniform highp sampler3D uHairM;
+        uniform highp sampler3D uHairN;
+        uniform highp sampler2D uHairA;
+        uniform highp sampler3D uHairP;
+
+        const vec2 EnvTable[256] = vec2[256](
+            vec2(0.8523, 0.9995),
+            vec2(0.6112, 1.0000),
+            vec2(0.4276, 1.0000),
+            vec2(0.2910, 1.0000),
+            vec2(0.1918, 1.0000),
+            vec2(0.1217, 1.0000),
+            vec2(0.0738, 1.0000),
+            vec2(0.0423, 1.0000),
+            vec2(0.0226, 1.0000),
+            vec2(0.0111, 1.0000),
+            vec2(0.0048, 1.0000),
+            vec2(0.0018, 1.0000),
+            vec2(0.0005, 1.0000),
+            vec2(0.0001, 1.0000),
+            vec2(0.0000, 1.0000),
+            vec2(0.0000, 1.0000),
+            vec2(0.7874, 0.9554),
+            vec2(0.6006, 0.9946),
+            vec2(0.4239, 0.9981),
+            vec2(0.2898, 0.9995),
+            vec2(0.1913, 0.9995),
+            vec2(0.1215, 0.9995),
+            vec2(0.0739, 1.0000),
+            vec2(0.0425, 1.0000),
+            vec2(0.0228, 1.0000),
+            vec2(0.0112, 1.0000),
+            vec2(0.0049, 1.0000),
+            vec2(0.0018, 1.0000),
+            vec2(0.0005, 1.0000),
+            vec2(0.0001, 1.0000),
+            vec2(0.0000, 1.0000),
+            vec2(0.0000, 1.0000),
+            vec2(0.6385, 0.8877),
+            vec2(0.5464, 0.9605),
+            vec2(0.4035, 0.9840),
+            vec2(0.2820, 0.9932),
+            vec2(0.1885, 0.9961),
+            vec2(0.1206, 0.9967),
+            vec2(0.0739, 0.9977),
+            vec2(0.0430, 0.9992),
+            vec2(0.0233, 0.9995),
+            vec2(0.0115, 0.9995),
+            vec2(0.0051, 0.9995),
+            vec2(0.0019, 0.9995),
+            vec2(0.0006, 0.9995),
+            vec2(0.0001, 0.9994),
+            vec2(0.0000, 1.0000),
+            vec2(0.0000, 1.0000),
+            vec2(0.5192, 0.8964),
+            vec2(0.4482, 0.9074),
+            vec2(0.3549, 0.9482),
+            vec2(0.2589, 0.9704),
+            vec2(0.1784, 0.9815),
+            vec2(0.1169, 0.9870),
+            vec2(0.0734, 0.9916),
+            vec2(0.0434, 0.9938),
+            vec2(0.0241, 0.9959),
+            vec2(0.0123, 0.9964),
+            vec2(0.0056, 0.9970),
+            vec2(0.0023, 0.9975),
+            vec2(0.0008, 0.9981),
+            vec2(0.0002, 0.9991),
+            vec2(0.0000, 0.9987),
+            vec2(0.0000, 0.9979),
+            vec2(0.4148, 0.9194),
+            vec2(0.3520, 0.8836),
+            vec2(0.2877, 0.9062),
+            vec2(0.2201, 0.9328),
+            vec2(0.1584, 0.9524),
+            vec2(0.1081, 0.9660),
+            vec2(0.0697, 0.9741),
+            vec2(0.0426, 0.9802),
+            vec2(0.0244, 0.9839),
+            vec2(0.0130, 0.9862),
+            vec2(0.0063, 0.9879),
+            vec2(0.0027, 0.9873),
+            vec2(0.0010, 0.9897),
+            vec2(0.0003, 0.9911),
+            vec2(0.0001, 0.9923),
+            vec2(0.0000, 0.9929),
+            vec2(0.3255, 0.9367),
+            vec2(0.2733, 0.8865),
+            vec2(0.2245, 0.8835),
+            vec2(0.1766, 0.8992),
+            vec2(0.1321, 0.9181),
+            vec2(0.0937, 0.9344),
+            vec2(0.0630, 0.9462),
+            vec2(0.0403, 0.9541),
+            vec2(0.0242, 0.9599),
+            vec2(0.0135, 0.9663),
+            vec2(0.0070, 0.9718),
+            vec2(0.0033, 0.9757),
+            vec2(0.0013, 0.9774),
+            vec2(0.0005, 0.9802),
+            vec2(0.0001, 0.9818),
+            vec2(0.0000, 0.9830),
+            vec2(0.2532, 0.9474),
+            vec2(0.2112, 0.8970),
+            vec2(0.1727, 0.8770),
+            vec2(0.1371, 0.8760),
+            vec2(0.1052, 0.8845),
+            vec2(0.0771, 0.8927),
+            vec2(0.0539, 0.9042),
+            vec2(0.0359, 0.9175),
+            vec2(0.0226, 0.9281),
+            vec2(0.0132, 0.9350),
+            vec2(0.0073, 0.9425),
+            vec2(0.0037, 0.9479),
+            vec2(0.0016, 0.9533),
+            vec2(0.0006, 0.9575),
+            vec2(0.0002, 0.9624),
+            vec2(0.0000, 0.9643),
+            vec2(0.1969, 0.9531),
+            vec2(0.1627, 0.9039),
+            vec2(0.1323, 0.8734),
+            vec2(0.1052, 0.8564),
+            vec2(0.0814, 0.8468),
+            vec2(0.0608, 0.8539),
+            vec2(0.0438, 0.8628),
+            vec2(0.0301, 0.8718),
+            vec2(0.0197, 0.8831),
+            vec2(0.0123, 0.8936),
+            vec2(0.0071, 0.9036),
+            vec2(0.0038, 0.9119),
+            vec2(0.0019, 0.9192),
+            vec2(0.0008, 0.9251),
+            vec2(0.0003, 0.9303),
+            vec2(0.0001, 0.9350),
+            vec2(0.1538, 0.9548),
+            vec2(0.1257, 0.9040),
+            vec2(0.1013, 0.8636),
+            vec2(0.0802, 0.8312),
+            vec2(0.0621, 0.8227),
+            vec2(0.0470, 0.8192),
+            vec2(0.0344, 0.8234),
+            vec2(0.0243, 0.8300),
+            vec2(0.0165, 0.8382),
+            vec2(0.0107, 0.8461),
+            vec2(0.0065, 0.8546),
+            vec2(0.0037, 0.8614),
+            vec2(0.0019, 0.8686),
+            vec2(0.0009, 0.8766),
+            vec2(0.0003, 0.8830),
+            vec2(0.0001, 0.8895),
+            vec2(0.1212, 0.9533),
+            vec2(0.0977, 0.8966),
+            vec2(0.0777, 0.8456),
+            vec2(0.0610, 0.8151),
+            vec2(0.0472, 0.7979),
+            vec2(0.0360, 0.7907),
+            vec2(0.0266, 0.7875),
+            vec2(0.0192, 0.7864),
+            vec2(0.0133, 0.7891),
+            vec2(0.0088, 0.7921),
+            vec2(0.0056, 0.7965),
+            vec2(0.0033, 0.8032),
+            vec2(0.0018, 0.8096),
+            vec2(0.0009, 0.8161),
+            vec2(0.0004, 0.8223),
+            vec2(0.0001, 0.8291),
+            vec2(0.0968, 0.9495),
+            vec2(0.0766, 0.8830),
+            vec2(0.0600, 0.8253),
+            vec2(0.0468, 0.7947),
+            vec2(0.0362, 0.7746),
+            vec2(0.0275, 0.7598),
+            vec2(0.0205, 0.7486),
+            vec2(0.0148, 0.7417),
+            vec2(0.0105, 0.7363),
+            vec2(0.0071, 0.7353),
+            vec2(0.0046, 0.7371),
+            vec2(0.0028, 0.7383),
+            vec2(0.0016, 0.7417),
+            vec2(0.0008, 0.7456),
+            vec2(0.0004, 0.7497),
+            vec2(0.0001, 0.7547),
+            vec2(0.0784, 0.9437),
+            vec2(0.0605, 0.8640),
+            vec2(0.0468, 0.8066),
+            vec2(0.0363, 0.7724),
+            vec2(0.0278, 0.7460),
+            vec2(0.0211, 0.7244),
+            vec2(0.0157, 0.7076),
+            vec2(0.0114, 0.6930),
+            vec2(0.0082, 0.6854),
+            vec2(0.0056, 0.6782),
+            vec2(0.0037, 0.6729),
+            vec2(0.0023, 0.6696),
+            vec2(0.0014, 0.6687),
+            vec2(0.0007, 0.6685),
+            vec2(0.0003, 0.6695),
+            vec2(0.0001, 0.6708),
+            vec2(0.0645, 0.9361),
+            vec2(0.0485, 0.8407),
+            vec2(0.0370, 0.7836),
+            vec2(0.0283, 0.7447),
+            vec2(0.0215, 0.7119),
+            vec2(0.0162, 0.6853),
+            vec2(0.0120, 0.6617),
+            vec2(0.0088, 0.6459),
+            vec2(0.0063, 0.6301),
+            vec2(0.0043, 0.6179),
+            vec2(0.0029, 0.6084),
+            vec2(0.0019, 0.6008),
+            vec2(0.0011, 0.5945),
+            vec2(0.0006, 0.5895),
+            vec2(0.0003, 0.5861),
+            vec2(0.0001, 0.5835),
+            vec2(0.0539, 0.9270),
+            vec2(0.0394, 0.8180),
+            vec2(0.0296, 0.7591),
+            vec2(0.0223, 0.7134),
+            vec2(0.0168, 0.6754),
+            vec2(0.0125, 0.6421),
+            vec2(0.0093, 0.6175),
+            vec2(0.0068, 0.5937),
+            vec2(0.0048, 0.5746),
+            vec2(0.0034, 0.5590),
+            vec2(0.0023, 0.5442),
+            vec2(0.0015, 0.5317),
+            vec2(0.0009, 0.5215),
+            vec2(0.0005, 0.5121),
+            vec2(0.0003, 0.5044),
+            vec2(0.0001, 0.4975),
+            vec2(0.0457, 0.9166),
+            vec2(0.0324, 0.7979),
+            vec2(0.0239, 0.7313),
+            vec2(0.0178, 0.6790),
+            vec2(0.0132, 0.6347),
+            vec2(0.0098, 0.5997),
+            vec2(0.0071, 0.5679),
+            vec2(0.0052, 0.5417),
+            vec2(0.0037, 0.5199),
+            vec2(0.0026, 0.4989),
+            vec2(0.0018, 0.4812),
+            vec2(0.0012, 0.4658),
+            vec2(0.0007, 0.4514),
+            vec2(0.0004, 0.4391),
+            vec2(0.0002, 0.4276),
+            vec2(0.0001, 0.4174),
+            vec2(0.0393, 0.9050),
+            vec2(0.0269, 0.7754),
+            vec2(0.0194, 0.7023),
+            vec2(0.0142, 0.6430),
+            vec2(0.0104, 0.5938),
+            vec2(0.0076, 0.5540),
+            vec2(0.0056, 0.5196),
+            vec2(0.0040, 0.4909),
+            vec2(0.0029, 0.4641),
+            vec2(0.0020, 0.4416),
+            vec2(0.0014, 0.4215),
+            vec2(0.0009, 0.4031),
+            vec2(0.0006, 0.3867),
+            vec2(0.0003, 0.3719),
+            vec2(0.0002, 0.3580),
+            vec2(0.0001, 0.3458)
+        );
+
+        vec2 envTable(float nv, float y) {
+            float px = clamp(nv * 16.0 - 0.5, 0.0, 15.0);
+            float py = clamp(y * 16.0 - 0.5, 0.0, 15.0);
+            int x0 = int(floor(px));
+            int y0 = int(floor(py));
+            int x1 = min(x0 + 1, 15);
+            int y1 = min(y0 + 1, 15);
+            float fx = px - float(x0);
+            float fy = py - float(y0);
+            vec2 a = mix(EnvTable[y0 * 16 + x0], EnvTable[y0 * 16 + x1], fx);
+            vec2 b = mix(EnvTable[y1 * 16 + x0], EnvTable[y1 * 16 + x1], fx);
+            return mix(a, b, fy);
+        }
+
+        vec3 octahedral(vec2 e) {
+            vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
+            if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+            return normalize(n);
+        }
+
+        vec3 hairGame(vec3 colour, vec3 t, vec3 n, vec3 root, vec3 v, vec3 l, float g0, float y, float e) {
+            vec3 c = normalize(cross(n, t));
+            float sinO = clamp(dot(v, t), -1.0, 1.0);
+            float sinI = clamp(dot(l, t), -1.0, 1.0);
+            float ln = dot(l, n);
+            float lc = dot(l, c);
+            float vn = dot(v, n);
+            float vc = dot(v, c);
+            float cosPhi = clamp((ln * vn + lc * vc) / sqrt(max((vn * vn + vc * vc) * (ln * ln + lc * lc), 0.000001)), -1.0, 1.0);
+            float h = clamp(vc / sqrt(max(0.000001, 1.0 - sinO * sinO)), -1.0, 1.0);
+            vec4 a = textureLod(uHairA, vec2(clamp(sinO * sinO, 0.0, 1.0), 0.5), 0.0);
+            float f = a.r;
+            vec3 lcol = log(max(colour, vec3(0.0000001)));
+            vec3 tt0 = exp(-0.0478501 * lcol * lcol * a.a);
+            vec3 tt = (1.0 - f) * (1.0 - f) * tt0;
+            vec3 trt = (f * tt0) * tt;
+            vec3 res = (f * tt0) * trt / max(vec3(0.0001), vec3(1.0) - f * tt0);
+            float pz = 1.0 - g0;
+            vec3 pc = vec3(
+                textureLod(uHairP, vec3(colour.r, y, pz), 0.0).r,
+                textureLod(uHairP, vec3(colour.g, y, pz), 0.0).r,
+                textureLod(uHairP, vec3(colour.b, y, pz), 0.0).r);
+            float z0 = 1.0 - g0;
+            float zb = 0.375 + 0.25 * z0;
+            float zc = 0.25 + 0.5 * z0;
+            vec2 muv = vec2(0.5 + 0.5 * sinI, 0.5 + 0.5 * sinO);
+            vec4 m0 = textureLod(uHairM, vec3(muv, z0), 0.0);
+            vec4 mb = textureLod(uHairM, vec3(muv, zb), 0.0);
+            vec4 mc = textureLod(uHairM, vec3(muv, zc), 0.0);
+            float tphi = 0.5 + 0.5 * cosPhi;
+            float nx = clamp(abs(sinO) * abs(sinO) * abs(sinO), 0.0, 1.0);
+            vec3 n1 = textureLod(uHairN, vec3(nx, 0.515873 + 0.484127 * tphi, 0.5 + 0.5 * h), 0.0).rgb;
+            vec3 n2 = textureLod(uHairN, vec3(nx, 0.484127 * tphi, 0.5 + 0.5 * h), 0.0).rgb;
+            float cosI = sqrt(clamp(1.0 - sinI * sinI, 0.0, 1.0));
+            float nr = mix(n1.r, cosI / 3.14159265, 0.333);
+            float ntrt = mix(n1.b, cosI, 0.25);
+            float nr2 = mix(n2.r, nr, 0.333);
+            float ng2 = mix(n2.g, n1.g, 0.333);
+            float nb2 = mix(n2.b, ntrt, 0.25);
+            vec3 q = tt * y;
+            float inv2pi = 0.15915494;
+            vec3 s0 = tt * ng2 * m0.g + trt * nb2 * m0.b + res * m0.a * inv2pi;
+            vec3 sc = vec3(f * nr * mc.r) + tt * n1.g * mc.g + trt * ntrt * mc.b + res * mc.a * inv2pi;
+            vec3 sb = q * q * cosI * inv2pi + (vec3(f * mb.r) + tt * mb.g + trt * mb.b + res * mb.a) * inv2pi;
+            vec3 coloured = pc * (s0 + q * sc + q * q * sb);
+            float w = (clamp(dot(root, l), 0.0, 1.0) * clamp(1.0 + cosPhi, 0.0, 1.0) * (1.0 - e) + e) * (1.5 - 0.5 * e);
+            return max(w * (coloured * colour / max(colour, vec3(0.000001)) + vec3(f * m0.r * nr2)), vec3(0.0));
+        }
+
+        float hairAmbient(vec3 t, vec3 v, float g0, float o) {
+            float sinO = clamp(dot(v, t), -1.0, 1.0);
+            float cosO = sqrt(max(1.0 - sinO * sinO, 0.0));
+            float f = textureLod(uHairA, vec2(clamp(sinO * sinO, 0.0, 1.0), 0.5), 0.0).r;
+            return (0.31831 + 0.68169 * exp(-7.21348 * g0 * (1.0 - 0.5 * ((1.0 - f) + cosO)))) * (0.195 + 0.91 * o);
+        }
+
+        vec3 skyAround(vec3 d) {
+            return mix(uGroundAmbient.rgb, uSkyAmbient.rgb, clamp(d.y, -1.0, 1.0) * 0.5 + 0.5);
+        }
+
+        vec3 strandLight(vec3 colour, vec3 t, vec3 v, vec3 l, vec3 sun, float shadow) {
+            if (uHairTables == 0)
+                return hairLight(colour, t, v, l, 0.33, 0.5) * sun * shadow + sqrt(colour) * 0.4 * uSkyAmbient.rgb;
+            vec3 side = normalize(cross(t, v));
+            float u = clamp(vUv.x * 2.0 - 1.0, -1.0, 1.0);
+            vec3 tube = normalize(side * u + cross(side, t) * sqrt(max(1.0 - u * u, 0.0)));
+            vec3 root = octahedral(vUv1);
+            root = normalize(mat3(uModelNormal) * root);
+            float g0 = 0.33;
+            float e = 0.5;
+            float y = 0.6067;
+            vec3 direct = hairGame(colour, t, tube, root, v, l, g0, y, e) * sun;
+            vec3 sky = skyAround(t);
+            float o = 1.0;
+            float m = max(0.001, (1.0 - g0) * (1.0 - g0));
+            float nv = max(abs(dot(v, tube)), 0.0001);
+            float rg = 1.0 - g0;
+            vec2 env = envTable(nv, 0.5 + 0.5 * rg);
+            float eg = max(env.y, 0.001);
+            float f0 = 0.046461;
+            float fenv = clamp((0.3 + 1.4 * o) * mix(0.55 + 0.65 * m, 1.4 + 0.16 * m, m) * (env.x * (1.0 - f0) + eg * f0), 0.0, 1.0);
+            vec3 spec = skyAround(reflect(-v, tube)) * fenv * (1.0 + (1.0 / eg - 1.0) * f0);
+            vec3 ambient = sky * colour * hairAmbient(t, v, g0, o) * (1.0 - fenv) + spec;
+            return direct * shadow + ambient;
+        }
+
         void main() {
             vec4 base = uHasTex == 1 ? (uUseArray == 1 ? texture(uTexArray, vec3(vUv, vUv1.x)) : texture(uTex, vUv)) : vec4(0.62, 0.64, 0.68, 1.0);
             if (uLayers > 0) {
@@ -1015,7 +1398,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                 + uLightColor.rgb * spec * shade + ambient * rim;
             color += albedo * uEmissive;
             if (uStrand == 1)
-                color = hairLight(base.rgb, strand, v, key, 0.33, 0.5) * uLightColor.rgb * 3.0 * shadowAt(vWorld) + sqrt(base.rgb) * 0.4 * uSkyAmbient.rgb;
+                color = strandLight(base.rgb, strand, v, key, uLightColor.rgb * 3.0, shadowAt(vWorld));
             color = applyFog(color, uFog, length(uEye.xyz - vWorld));
             float outAlpha = uBlend == 1 || uCoverage == 1 ? base.a : 1.0;
             fragColor = vec4(finish(color), outAlpha);
@@ -1123,8 +1506,41 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private const string ToneFragmentShader = """
         uniform highp sampler2D uHdrScene;
         out vec4 fragColor;
+        float gamutCompress(float d, float lim, float thr, float pwr) {
+            if (d <= thr) return d;
+            float s = (lim - thr) / pow(max(pow((1.0 - thr) / (lim - thr), -pwr) - 1.0, 1e-4), 1.0 / pwr);
+            float nd = (d - thr) / max(s, 1e-4);
+            return thr + s * nd / pow(1.0 + pow(max(nd, 0.0), pwr), 1.0 / pwr);
+        }
+        vec3 aces(vec3 x) {
+            vec3 c = max(x, vec3(0.0));
+            vec3 ap1 = vec3(
+                0.59719 * c.r + 0.35458 * c.g + 0.04823 * c.b,
+                0.07600 * c.r + 0.90834 * c.g + 0.01566 * c.b,
+                0.02840 * c.r + 0.13383 * c.g + 0.83777 * c.b);
+            float ach = max(ap1.r, max(ap1.g, ap1.b));
+            if (ach > 1e-5) {
+                float inv = 1.0 / ach;
+                float dr = gamutCompress((ach - ap1.r) * inv, 1.147, 0.815, 1.2);
+                float dg = gamutCompress((ach - ap1.g) * inv, 1.264, 0.803, 1.2);
+                float db = gamutCompress((ach - ap1.b) * inv, 1.312, 0.880, 1.2);
+                ap1 = vec3(ach - dr * ach, ach - dg * ach, ach - db * ach);
+            }
+            vec3 v = ap1 * 1.65;
+            vec3 a = v * (v + 0.0245786) - 0.000090537;
+            vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
+            vec3 o = a / b;
+            vec3 rgb = vec3(
+                1.60475 * o.r - 0.53108 * o.g - 0.07367 * o.b,
+                -0.10208 * o.r + 1.10813 * o.g - 0.00605 * o.b,
+                -0.00327 * o.r - 0.07276 * o.g + 1.07602 * o.b);
+            return clamp(rgb, vec3(0.0), vec3(1.0));
+        }
+        vec3 srgb(vec3 c) {
+            return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
+        }
         void main() {
-            fragColor = vec4(tonemap(texelFetch(uHdrScene, ivec2(gl_FragCoord.xy), 0).rgb), 1.0);
+            fragColor = vec4(srgb(aces(texelFetch(uHdrScene, ivec2(gl_FragCoord.xy), 0).rgb)), 1.0);
         }
         """;
 
@@ -1477,6 +1893,13 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _uCutout = gl.GetUniformLocationString(_program, "uCutout");
             _uEmissive = gl.GetUniformLocationString(_program, "uEmissive");
             _uStrand = gl.GetUniformLocationString(_program, "uStrand");
+            _uHairTables = gl.GetUniformLocationString(_program, "uHairTables");
+            _uModelNormal = gl.GetUniformLocationString(_program, "uModelNormal");
+            _uHairM = gl.GetUniformLocationString(_program, "uHairM");
+            _uHairN = gl.GetUniformLocationString(_program, "uHairN");
+            _uHairA = gl.GetUniformLocationString(_program, "uHairA");
+            _uHairP = gl.GetUniformLocationString(_program, "uHairP");
+            _texImage3D = Proc<TexImage3DFn>(gl, "glTexImage3D");
             _uBumpiness = gl.GetUniformLocationString(_program, "uBumpiness");
             _uCoverage = gl.GetUniformLocationString(_program, "uCoverage");
             _uBillboard = gl.GetUniformLocationString(_program, "uBillboard");
@@ -2374,6 +2797,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private static float[] Vertices(DecodedMesh m, List<Vec2>? uv, List<Vec2>? layerUv)
     {
         int vc = m.Positions.Count;
+        if (layerUv is null && m.Strands && m.Uvs.Count > 1 && m.Uvs[1].Uv.Count == vc) layerUv = m.Uvs[1].Uv;
         m.KeepVertexAlpha();
         m.KeepVertexTint();
         var alpha = m.VertexAlpha is { } va && va.Length == vc ? va : null;
@@ -2430,8 +2854,17 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
 
     private static float Untonemapped(float display)
     {
-        float y = MathF.Pow(display, 2.2f);
-        return y / (1.6f - y);
+        float target = display <= 0.04045f ? display / 12.92f : MathF.Pow((display + 0.055f) / 1.055f, 2.4f);
+        float lo = 0f, hi = 16f;
+        for (int i = 0; i < 40; i++)
+        {
+            float mid = (lo + hi) * 0.5f;
+            float v = mid * 1.65f;
+            float curve = (v * (v + 0.0245786f) - 0.000090537f) / (v * (0.983729f * v + 0.4329510f) + 0.238081f);
+            if (curve < target) lo = mid;
+            else hi = mid;
+        }
+        return (lo + hi) * 0.5f;
     }
 
     private static Vector3 ToYUp(Vector3 zUp) => new(zUp.X, zUp.Z, -zUp.Y);
@@ -2544,6 +2977,9 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         _uniform3f?.Invoke(_uEyeModel, eyeModel.X, eyeModel.Y, eyeModel.Z);
         gl.Uniform1i(_uBillboard, 0);
         gl.Uniform1i(_uStrand, 0);
+        BindHairTables(gl);
+        var modelNormal = model;
+        gl.UniformMatrix4fv(_uModelNormal, 1, false, &modelNormal);
         if (shadowed)
         {
             var cascades = world ? _shadowVp : Enumerable.Repeat(_modelShadowVp, CascadeCount).ToArray();
@@ -2890,6 +3326,65 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             }
         }
         return near <= far ? (near, far) : null;
+    }
+
+    public static readonly StyledProperty<HairLighting?> HairLightingProperty =
+        AvaloniaProperty.Register<ModelViewport, HairLighting?>(nameof(HairLighting));
+
+    public HairLighting? HairLighting
+    {
+        get => GetValue(HairLightingProperty);
+        set => SetValue(HairLightingProperty, value);
+    }
+
+    private unsafe void BindHairTables(GlInterface gl)
+    {
+        var tables = HairLighting;
+        if (!ReferenceEquals(tables, _hairUploaded))
+        {
+            _hairUploaded = tables;
+            _hairReady = tables is not null && _texImage3D is not null && UploadHairTables(gl, tables);
+        }
+        gl.Uniform1i(_uHairM, HairUnit);
+        gl.Uniform1i(_uHairN, HairUnit + 1);
+        gl.Uniform1i(_uHairA, HairUnit + 2);
+        gl.Uniform1i(_uHairP, HairUnit + 3);
+        gl.Uniform1i(_uHairTables, _hairReady ? 1 : 0);
+        int[] targets = [GL_TEXTURE_3D, GL_TEXTURE_3D, GL_TEXTURE_2D, GL_TEXTURE_3D];
+        for (int i = 0; i < 4; i++)
+        {
+            gl.ActiveTexture(GL_TEXTURE0 + HairUnit + i);
+            gl.BindTexture(targets[i], _hairReady ? _hairTex[i] : 0);
+        }
+        gl.ActiveTexture(GL_TEXTURE0);
+    }
+
+    private unsafe bool UploadHairTables(GlInterface gl, HairLighting tables)
+    {
+        HairTable[] list = [tables.Fibre, tables.Azimuth, tables.Reflectance, tables.Colour];
+        for (int i = 0; i < 4; i++)
+        {
+            var t = list[i];
+            if (_hairTex[i] == 0) _hairTex[i] = gl.GenTexture();
+            int target = i == 2 ? GL_TEXTURE_2D : GL_TEXTURE_3D;
+            int internalFormat = t.Channels == 4 ? GL_RGBA16F : GL_R16F;
+            int format = t.Channels == 4 ? GL_RGBA : GL_RED;
+            gl.BindTexture(target, _hairTex[i]);
+            fixed (float* data = t.Values)
+            {
+                if (target == GL_TEXTURE_2D)
+                    gl.TexImage2D(target, 0, internalFormat, t.Width, t.Height, 0, format, GL_FLOAT, (IntPtr)data);
+                else
+                    _texImage3D!(target, 0, internalFormat, t.Width, t.Height, t.Depth, 0, format, GL_FLOAT, (IntPtr)data);
+            }
+            gl.TexParameteri(target, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            gl.TexParameteri(target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            gl.TexParameteri(target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            gl.TexParameteri(target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            if (target == GL_TEXTURE_3D) gl.TexParameteri(target, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+            gl.BindTexture(target, 0);
+        }
+        return gl.GetError() == 0;
     }
 
     private static readonly Vector3 ModelLight = Vector3.Normalize(new Vector3(0.45f, 0.75f, 0.35f));

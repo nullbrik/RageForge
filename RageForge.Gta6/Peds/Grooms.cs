@@ -78,6 +78,7 @@ public static class Grooms
         var positions = new List<Vec3>(strands.Count * k * 2);
         var normals = new List<Vec3>(strands.Count * k * 2);
         var uvs = new List<Vec2>(strands.Count * k * 2);
+        var roots = new List<Vec2>(strands.Count * k * 2);
         var indices = new List<uint>(strands.Count * (k - 1) * 12);
         var joints = new List<ushort>(strands.Count * k * 8);
         var weights = new List<byte>(strands.Count * k * 8);
@@ -120,6 +121,7 @@ public static class Grooms
                 {
                     colours.AddRange(colour);
                     uvs.Add(new Vec2(across, along));
+                    roots.Add(Octahedral(rootNormal));
                     positions.Add(new Vec3(v.X, v.Y, v.Z));
                     normals.Add(new Vec3(tangent.X, tangent.Y, tangent.Z));
                     joints.AddRange(sj);
@@ -134,7 +136,7 @@ public static class Grooms
         {
             Positions = positions,
             Normals = normals,
-            Uvs = [(0u, uvs)],
+            Uvs = [(0u, uvs), (1u, roots)],
             Strands = true,
             Indices = indices,
             Joints = [.. joints],
@@ -189,6 +191,13 @@ public static class Grooms
             worst = MathF.Max(worst, MathF.Max(Vector3.Distance(pa, pb), MathF.Max(Vector3.Distance(pb, pc), Vector3.Distance(pa, pc))));
         }
         return float.IsFinite(worst) ? worst : float.MaxValue;
+    }
+
+    private static Vec2 Octahedral(Vector3 n)
+    {
+        n /= MathF.Abs(n.X) + MathF.Abs(n.Y) + MathF.Abs(n.Z);
+        if (n.Z >= 0) return new Vec2(n.X, n.Y);
+        return new Vec2((1 - MathF.Abs(n.Y)) * MathF.Sign(n.X), (1 - MathF.Abs(n.X)) * MathF.Sign(n.Y));
     }
 
     private static byte[] Ramp(uint root, uint tip, float t)

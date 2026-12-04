@@ -33,6 +33,7 @@ public static class PedAssembler
     {
         var pieces = new IReadOnlyList<DecodedMesh>[character.Pieces.Count];
         var skeletons = new List<Skeleton>[character.Pieces.Count];
+        var linked = LinkedHairTone(character, clothing);
         Parallel.For(0, pieces.Length, i =>
         {
             var e = character.Pieces[i].Entry;
@@ -45,7 +46,7 @@ public static class PedAssembler
                 skeletons[i] = Skeleton.FindAll(resource);
                 if (hair?.GroomsOf(e.Name) is { Count: > 0 } grooms)
                 {
-                    var tone = clothing?.HairTone(character.Pieces[i].Tone) ?? [(HairColour, HairColour)];
+                    var tone = clothing?.HairTone(character.Pieces[i].Tone) ?? linked;
                     var strands = new List<DecodedMesh>();
                     foreach (var g in grooms)
                         if (Grooms.Parse(g.Load(Path.Combine(gameRoot, g.Archive), withGfx: true)) is { } groom)
@@ -94,6 +95,22 @@ public static class PedAssembler
             }
         }
         return new AssembledPed(character, pieces, source, [.. skeletons.SelectMany(s => s)]);
+    }
+
+    private static (uint Root, uint Tip)[] LinkedHairTone(PedCharacter character, ClothingLibrary? clothing)
+    {
+        if (clothing is null) return [(HairColour, HairColour)];
+        foreach (var piece in character.Pieces)
+        {
+            string name = piece.Entry.Name;
+            if (!name.Contains("_hair", StringComparison.OrdinalIgnoreCase) || name.Contains("bodyhair", StringComparison.OrdinalIgnoreCase)) continue;
+            if (clothing.HairTone(piece.Tone) is not { Length: > 0 } tone) continue;
+            uint root = tone[0].Root, linear = 0;
+            for (int c = 0; c < 3; c++)
+                linear |= (uint)(MathF.Pow(((root >> (8 * c)) & 0xff) / 255f, 1.1f) * 255 + 0.5f) << (8 * c);
+            return [(linear, linear)];
+        }
+        return [(HairColour, HairColour)];
     }
 
     private static bool AtRoot(List<DecodedMesh> meshes)

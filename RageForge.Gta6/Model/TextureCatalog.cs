@@ -44,6 +44,13 @@ public sealed class TextureCatalog
         return catalog;
     }
 
+    public (float[] Values, int Channels, uint Width, uint Height, uint Depth)? DecodeFloats(ulong hash)
+    {
+        if (!_map.TryGetValue(hash, out var e)) return null;
+        try { return TtpfDecoder.DecodeFloats(e.Store, e.Texture); }
+        catch (Exception ex) when (ex is NotSupportedException or IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException) { return null; }
+    }
+
     public TtpfTexture? Find(ulong hash) => _map.TryGetValue(hash, out var e) ? e.Texture : null;
 
     public MipChain? Mips(ulong hash, uint maxDim, Func<TtpfFormat, bool> native)
