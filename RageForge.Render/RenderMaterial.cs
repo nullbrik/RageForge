@@ -1,0 +1,52 @@
+/* RAGEFORGE - Render Material */
+
+using System.Numerics;
+
+namespace RageForge.Render;
+
+public enum ShadingModel
+{
+    Default,
+    MetalRough,
+    Skin,
+    Cornea,
+    Strand,
+}
+
+public enum AlphaMode
+{
+    Opaque,
+    Cutout,
+    Coverage,
+    Blend,
+}
+
+public readonly record struct SurfaceLook(int Model, int Surface, Vector4 Sheen, Vector4 Coat, Vector4 Lobes, Vector4 Scatter, Vector4 Glow)
+{
+    public static readonly SurfaceLook None = new(-1, 0, Vector4.Zero, Vector4.Zero, Vector4.Zero, Vector4.Zero, Vector4.One);
+
+    public bool Known => Model >= 0;
+}
+
+public sealed class RenderMaterial
+{
+    public RenderTexture? Albedo { get; init; }
+    public RenderTexture? Normal { get; init; }
+    public RenderTexture? Specular { get; init; }
+    public RenderTexture? DetailRegion { get; init; }
+    public RenderTexture? DetailNormal { get; init; }
+    public RenderTexture? DetailControl { get; init; }
+    public RenderTexture? Weave { get; init; }
+    public ShadingModel Shading { get; init; }
+    public AlphaMode Alpha { get; init; }
+    public bool Decal { get; init; }
+    public float Bumpiness { get; init; } = 1f;
+    public float SpecularIntensity { get; init; }
+    public float Emissive { get; init; }
+    public Vector4 DetailSettings { get; init; }
+    public Vector4 WeaveSettings { get; init; }
+    public Vector4 Sheen { get; init; }
+    public float SheenRoughness { get; init; }
+    public SurfaceLook Look { get; init; } = SurfaceLook.None;
+    public byte TextureGap { get; init; }
+}
