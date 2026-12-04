@@ -1695,7 +1695,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
             #ifdef HDR
             gAlbedo = vec4(base.rgb, outAlpha);
             gNormal = vec4(n * 0.5 + 0.5, outAlpha);
-            gSpecular = vec4(clamp(specMask, 0.0, 1.0), 0.0, 0.0, outAlpha);
+            gSpecular = vec4(clamp(specMask, 0.0, 1.0), uStrand == 1 ? 1.0 : 0.0, 0.0, outAlpha);
             #endif
         }
         """;
@@ -2318,6 +2318,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
                 gl.Uniform1i(gl.GetUniformLocationString(_deferredProgram, "uSpecular"), GBufferUnit + 3);
                 _toneProgram = Link(gl, header + SkyVertexShader, header + Finish + ToneFragmentShader);
                 InitAccumulate(gl, header);
+                InitHairBlur(gl, header);
                 gl.UseProgram(_toneProgram);
                 gl.Uniform1i(gl.GetUniformLocationString(_toneProgram, "uHdrScene"), GBufferUnit);
                 _uniform2i = Proc<Uniform2iFn>(gl, "glUniform2i");
@@ -4111,6 +4112,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         {
             _drawCalls = 0;
             _triangles = 0;
+            _strandsDrawn = false;
         }
         {
             if (blended)
@@ -4135,6 +4137,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
                     if (!InPass(b.Mesh, pass) || !InView(planes, eye, b.Center, b.Radius, b.Small) || LodHidden(b) || !SlotShown(b.Mesh)) continue;
                     int count = b.Mesh.Strand ? StrandDraw(gl, b.Mesh, eye) : b.Mesh.Count;
                     if (count <= 0) continue;
+                    _strandsDrawn |= b.Mesh.Strand;
                     Bind(gl, b.Mesh, ref state);
                     gl.BindVertexArray(b.Mesh.Vao);
                     gl.DrawElements(GL_TRIANGLES, count, b.Mesh.IndexType, IntPtr.Zero);
@@ -4413,6 +4416,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         }
 
         gl.BindVertexArray(_skyVao);
+        ApplyHairBlur(gl, w, h);
         if (autoExposure && EnsurePost(gl, w, h))
             PostProcess(gl, fb, w, h, dt);
         else
@@ -4839,6 +4843,9 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         FreeShadows(gl);
         FreeLook(gl);
         FreeAccumulate(gl);
+        FreeHairBlur(gl);
+        if (_hairBlurProgram != 0) gl.DeleteProgram(_hairBlurProgram);
+        _hairBlurProgram = 0;
         if (_accumProgram != 0) gl.DeleteProgram(_accumProgram);
         _accumProgram = 0;
         _shadowProgram = 0;
