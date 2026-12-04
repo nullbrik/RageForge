@@ -1565,7 +1565,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
             color += albedo * uEmissive;
             if (uStrand == 1)
                 color = strandLight(base.rgb, strand, v, key, uLightColor.rgb * 3.0, sun);
-            color = applyFog(color, uFog, length(uEye.xyz - vWorld));
+            color = sceneFog(color, length(uEye.xyz - vWorld));
             color = viewModeColour(color, base, n);
             float outAlpha = uStrand == 1 && uCoverage == 1 ? vCover : uBlend == 1 || uCoverage == 1 ? base.a : 1.0;
             fragColor = vec4(finish(color), outAlpha);

@@ -438,6 +438,7 @@ public sealed partial class ModelViewport
     private void PrepareSkyLight(GlInterface gl, bool world, Atmosphere a, Vector3 eye)
     {
         bool on = SkyActive(world);
+        PrepareFog(world, a);
         gl.Uniform1i(_uSkyLight, on ? 1 : 0);
         if (!on) return;
         UpdateSkyState(world, a, eye);
