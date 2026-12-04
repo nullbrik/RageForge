@@ -2,6 +2,7 @@
 
 using System.Buffers.Binary;
 using System.Numerics;
+using RageForge.Gta6.Model;
 
 namespace RageForge.Gta6.Peds;
 
@@ -296,5 +297,100 @@ public static class FaceGraphs
             if (any) keys.Add(new ShapeKey(PoseName(i), d));
         }
         return keys;
+    }
+}
+
+public sealed class BaseHeadTemplate
+{
+    public const string FemaleHead = "head_fr1_base_000_m_full";
+    public const string MaleHead = "head_mr1_base_000_m_full";
+    public const uint Uv0Slot = 3;
+    public const uint Uv2Slot = 14;
+    private static readonly string[] NotFaces =
+    [
+        "_eyes", "_eyecap", "_eyelash", "_hair", "_beard", "_brow", "_lash", "_teeth", "_tongue", "_hat", "_glass", "_mask", "_stubble",
+        "_sideburn", "_goatee", "_mustache", "_tattooprojection",
+    ];
+
+    private sealed record Lod(Vector3[] Positions, int[] Map, bool HasUv2, Dictionary<(int, int, int, int), List<int>> ByUv);
+
+    private readonly List<Lod> _lods;
+
+    public IReadOnlyList<FaceNetwork> Networks { get; }
+
+    private BaseHeadTemplate(List<Lod> lods, IReadOnlyList<FaceNetwork> nets)
+    {
+        _lods = lods;
+        Networks = nets;
+    }
+
+    public static string HeadOf(bool female) => female ? FemaleHead : MaleHead;
+
+    public static bool? FaceGender(string head)
+    {
+        string h = head.ToLowerInvariant();
+        return NotFaces.Any(h.Contains) ? null : HeadPipeline.Gender(h);
+    }
+
+    private static List<Vec2>? Uv(DecodedMesh m, uint slot) => m.Uvs.FirstOrDefault(u => u.Slot == slot).Uv is { } uv && uv.Count == m.Positions.Count ? uv : null;
+
+    public static (int, int, int, int) Key(Vec2 uv0, Vec2? uv2)
+    {
+        static (int, int) Q(Vec2 u) => ((int)MathF.Round(u.U * 1e4f), (int)MathF.Round(u.V * 1e4f));
+        var (a, b) = Q(uv0);
+        var (c, d) = uv2 is { } u2 ? Q(u2) : (0, 0);
+        return (a, b, c, d);
+    }
+
+    public static BaseHeadTemplate? Build(IEnumerable<DecodedMesh> meshes, IReadOnlyList<FaceNetwork> nets)
+    {
+        if (nets.Count == 0) return null;
+        var lods = new List<Lod>();
+        foreach (var m in meshes)
+        {
+            if (m.Links is not { } links || FaceGraphs.VertexMap(links, m.Positions.Count) is not { } map || Uv(m, Uv0Slot) is not { } uv0) continue;
+            var uv2 = Uv(m, Uv2Slot);
+            var byUv = new Dictionary<(int, int, int, int), List<int>>();
+            for (int i = 0; i < m.Positions.Count; i++)
+            {
+                var k = Key(uv0[i], uv2?[i]);
+                if (!byUv.TryGetValue(k, out var list)) byUv[k] = list = [];
+                list.Add(i);
+            }
+            if (lods.All(l => l.Positions.Length != m.Positions.Count))
+                lods.Add(new Lod([.. m.Positions.Select(p => new Vector3(p.X, p.Y, p.Z))], map, uv2 is not null, byUv));
+        }
+        return lods.Count == 0 ? null : new BaseHeadTemplate([.. lods.OrderByDescending(l => l.Positions.Length)], nets);
+    }
+
+    public int[]? Transfer(DecodedMesh m)
+    {
+        foreach (var lod in _lods)
+            if (Transfer(lod, m) is { } map) return map;
+        return null;
+    }
+
+    private static int[]? Transfer(Lod lod, DecodedMesh m)
+    {
+        int n = m.Positions.Count, bn = lod.Positions.Length;
+        if (n == 0 || n * 100L < bn * 85L || n * 100L > bn * 115L || Uv(m, Uv0Slot) is not { } uv0) return null;
+        var uv2 = lod.HasUv2 ? Uv(m, Uv2Slot) : null;
+        if (lod.HasUv2 && uv2 is null) return null;
+        var map = new int[n];
+        int matched = 0, mapped = 0;
+        for (int i = 0; i < n; i++)
+        {
+            map[i] = -1;
+            if (!lod.ByUv.TryGetValue(Key(uv0[i], uv2?[i]), out var cands)) continue;
+            var p = new Vector3(m.Positions[i].X, m.Positions[i].Y, m.Positions[i].Z);
+            int best = cands.Count == 1 ? cands[0] : cands.MinBy(c => Vector3.DistanceSquared(lod.Positions[c], p));
+            matched++;
+            if (lod.Map[best] >= 0)
+            {
+                map[i] = lod.Map[best];
+                mapped++;
+            }
+        }
+        return matched * 100L < n * 90L || mapped * 2 < matched ? null : map;
     }
 }

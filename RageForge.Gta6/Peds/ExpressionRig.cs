@@ -53,7 +53,7 @@ public sealed class ExpressionRig
 
     private static Vector3[] Rest(DecodedMesh m) => [.. m.Positions.Select(p => new Vector3(p.X, p.Y, p.Z))];
 
-    public static ExpressionRig? Build(AssembledPed ped, FaceNetworkStore store, Skeleton? rig = null)
+    public static ExpressionRig? Build(AssembledPed ped, FaceNetworkStore store, Skeleton? rig = null, Func<bool, BaseHeadTemplate?>? baseHead = null)
     {
         var targets = new List<Target>();
         var byMesh = new Dictionary<DecodedMesh, Target>(ReferenceEqualityComparer.Instance);
@@ -72,20 +72,31 @@ public sealed class ExpressionRig
         int[]? headMap = null;
         FaceSolver? solver = null;
         MlpSolver? neural = null;
+        (int[]? Map, List<FaceNetwork> Nets, string Source, string? Owner) HeadMap(string name, DecodedMesh m, byte[]? links)
+        {
+            if (links is not null && FaceGraphs.VertexMap(links, m.Positions.Count) is { } own)
+            {
+                var nets = store.ForHead(name, model);
+                if (nets.Count > 0 || store.NeuralForHead(name) is not null) return (own, nets, name, model);
+            }
+            if (baseHead is not null && BaseHeadTemplate.FaceGender(name) is { } female && baseHead(female) is { } tpl && tpl.Transfer(m) is { } moved)
+                return (moved, [.. tpl.Networks], BaseHeadTemplate.HeadOf(female), null);
+            return (null, [], name, model);
+        }
         for (int i = 0; i < ped.Pieces.Count && i < ped.Character.Pieces.Count; i++)
         {
             var piece = ped.Character.Pieces[i];
             foreach (var m in ped.Pieces[i])
             {
-                if (m.Strands || m.Links is not { } links) continue;
-                if (piece.Slot == PedSlot.Head && FaceGraphs.VertexMap(links, m.Positions.Count) is { } map)
+                if (m.Strands) continue;
+                var links = m.Links;
+                if (piece.Slot == PedSlot.Head && HeadMap(piece.Name, m, links) is var (map, headNets, source, owner) && map is not null)
                 {
-                    var nets = store.ForHead(piece.Name, model);
                     int top = map.Length == 0 ? -1 : map.Max();
                     if (top < 0) continue;
-                    bool lod1 = nets.Count > 1 && nets.FirstOrDefault(n => n.Vertices > top) is { } used && !ReferenceEquals(used, nets[^1]);
-                    var keys = FaceGraphs.MorphTargets(nets, map);
-                    var mlp = store.NeuralForHead(piece.Name, lod1) is { } nn && nn.Mlp.Vertices > top ? nn : null;
+                    bool lod1 = headNets.Count > 1 && headNets.FirstOrDefault(n => n.Vertices > top) is { } used && !ReferenceEquals(used, headNets[^1]);
+                    var keys = FaceGraphs.MorphTargets(headNets, map);
+                    var mlp = store.NeuralForHead(source, lod1) is { } nn && nn.Mlp.Vertices > top ? nn : null;
                     if (keys.Count == 0 && mlp is null) continue;
                     var t = Of(m);
                     foreach (var k in keys) t.Keys[k.Name] = k.Offsets;
@@ -93,9 +104,13 @@ public sealed class ExpressionRig
                     {
                         head = t;
                         headMap = map;
-                        solver = keys.Count > 0 ? store.SolverForHead(piece.Name, lod1, model) : null;
+                        solver = keys.Count > 0 ? store.SolverForHead(source, lod1, owner) : null;
                         neural = mlp;
                     }
+                }
+                else if (links is null)
+                {
+                    continue;
                 }
                 else if (FaceGraphs.SurfaceMap(links, m.Positions.Count) is { } surface)
                 {

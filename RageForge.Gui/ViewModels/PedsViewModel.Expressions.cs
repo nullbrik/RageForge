@@ -22,7 +22,7 @@ public sealed partial class ExpressionControl(string name, string label, Action 
     partial void OnValueChanged(double value) => changed();
 }
 
-public sealed record FaceRigs(RigProgram? Mouth, RigProgram? FemaleFace, RigProgram? MaleFace);
+public sealed record FaceRigs(RigProgram? Mouth, RigProgram? Teeth, RigProgram? FemaleFace, RigProgram? MaleFace);
 
 public sealed partial class PedsViewModel
 {
@@ -34,6 +34,7 @@ public sealed partial class PedsViewModel
     private Task<FaceRigs?>? _faceRigs;
     private object? _faceRigsFrom;
     private bool _faceRigsApplied;
+    private Dictionary<uint, float> _faceRigFloats = [];
     private List<FacialTrack> _clipFace = [];
     private Dictionary<uint, System.Numerics.Vector2> _clipControls = [];
 
@@ -82,7 +83,7 @@ public sealed partial class PedsViewModel
                 {
                     var dict = BodyShapes.FaceRigDictionary(root, index, RageForge.Gta6.Index.GameIndexer.DefaultIndexDir);
                     RigProgram? Rig(string path) => dict is not null && BodyShapes.DictionaryRig(dict, path) is { } b ? RigProgram.Parse(b) : null;
-                    return dict is null ? null : (FaceRigs?)new FaceRigs(Rig(BodyShapes.MouthRig), Rig(BodyShapes.FemaleFaceRig), Rig(BodyShapes.MaleFaceRig));
+                    return dict is null ? null : (FaceRigs?)new FaceRigs(Rig(BodyShapes.MouthRig), Rig(BodyShapes.TeethRig), Rig(BodyShapes.FemaleFaceRig), Rig(BodyShapes.MaleFaceRig));
                 }
                 catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
                 {
@@ -93,17 +94,43 @@ public sealed partial class PedsViewModel
         return _faceRigs;
     }
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(object, bool), BaseHeadTemplate?> _baseHeads = new();
+
+    private BaseHeadTemplate? BaseHead(FaceNetworkStore store, bool female) => _baseHeads.GetOrAdd((store, female), _ =>
+    {
+        string name = BaseHeadTemplate.HeadOf(female);
+        var root = _gameRoot();
+        var meshes = new List<DecodedMesh>();
+        foreach (var e in _index().Where(e => e.Tag == "dr" && e.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+        {
+            try
+            {
+                meshes.AddRange(Drawable.ExtractMeshes(e.Load(Path.Combine(root, e.Archive))));
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or ArgumentException or IndexOutOfRangeException)
+            {
+            }
+        }
+        return BaseHeadTemplate.Build(meshes, store.ForHead(name));
+    });
+
+    private void SetFaceRigFloats(Dictionary<uint, float> floats)
+    {
+        _faceRigFloats = floats;
+        if (_expressionRig is not null) ApplyExpressions();
+    }
+
     private void DriveFaceRigs(IReadOnlyDictionary<uint, System.Numerics.Vector2> controls)
     {
         if (_poser is not { } poser || _faceRigs is not { IsCompleted: true } task || task.Result is not { } rigs) return;
-        if (controls.Count == 0)
+        if (controls.Count == 0 && _faceRigFloats.Count == 0)
         {
             if (_faceRigsApplied) poser.Face(new Dictionary<int, BoneLocal>());
             _faceRigsApplied = false;
             return;
         }
-        var programs = new[] { rigs.Mouth, _female ? rigs.FemaleFace : rigs.MaleFace }.OfType<RigProgram>().ToList();
-        poser.Face(BodyShapes.Shape(poser.Rig, programs, new Dictionary<uint, float>(), controls, poser.Locals()));
+        var programs = new[] { rigs.Mouth, rigs.Teeth, _female ? rigs.FemaleFace : rigs.MaleFace }.OfType<RigProgram>().ToList();
+        poser.Face(BodyShapes.Shape(poser.Rig, programs, _faceRigFloats, controls, poser.Locals()));
         _faceRigsApplied = true;
     }
 
@@ -123,7 +150,7 @@ public sealed partial class PedsViewModel
                 var withJaw = rigs.Where(r => r.Bones.Any(b => b.Name.Equals(ExpressionRig.JawBone, StringComparison.OrdinalIgnoreCase))).ToList();
                 var head = assembled.Character.Head is { } h ? assembled.Pieces[assembled.Character.Pieces.ToList().IndexOf(h)].MaxBy(m => m.Positions.Count) : null;
                 var skeleton = withJaw.FirstOrDefault(r => head is not null && Poser.Skin(head, r) is not null) ?? withJaw.FirstOrDefault();
-                return ExpressionRig.Build(assembled, store, skeleton);
+                return ExpressionRig.Build(assembled, store, skeleton, female => BaseHead(store, female));
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or ArgumentException or IndexOutOfRangeException)
             {
