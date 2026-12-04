@@ -14,7 +14,7 @@ public static class ScriptDocument
 {
     public const uint Document = 0xde396fe2;
     public const uint ElementList = 0x2260b8be;
-    public const uint AttributeList = 0x85b4c631;
+    public const uint AttributeStruct = 0x85b4c631;
     public const uint VectorList = 0xd54b8545;
     public static readonly uint ElementName = FieldNames.Hash("name");
     public const uint FirstChild = 0x01296aed;
@@ -53,7 +53,7 @@ public static class ScriptDocument
     public static (string Xml, ScriptDocumentStats Stats)? ToXml(JsonObject doc)
     {
         if (F(doc, ElementList) is not JsonArray elements) return null;
-        var attributes = F(doc, AttributeList) as JsonArray ?? [];
+        var attributes = doc.Select(p => p.Value).OfType<JsonArray>().FirstOrDefault(a => a.Count > 0 && a[0]?["_struct"]?.GetValue<string>() == MetaJson.Hex(AttributeStruct)) ?? [];
         var vectors = F(doc, VectorList) as JsonArray ?? [];
         int namesResolved = 0, namesTotal = 0, stringsResolved = 0, stringsTotal = 0;
         string root = "";
