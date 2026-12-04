@@ -12,7 +12,7 @@ using RageForge.Render.D3D12;
 
 namespace RageForge.Gui.Controls;
 
-public sealed partial class D3D12Viewport : NativeControlHost
+public sealed partial class D3D12Viewport : NativeControlHost, IViewportLook
 {
     public static readonly StyledProperty<IReadOnlyList<DecodedMesh>?> MeshesProperty =
         AvaloniaProperty.Register<D3D12Viewport, IReadOnlyList<DecodedMesh>?>(nameof(Meshes));
@@ -37,6 +37,12 @@ public sealed partial class D3D12Viewport : NativeControlHost
 
     public static readonly StyledProperty<bool> ShadowsProperty =
         AvaloniaProperty.Register<D3D12Viewport, bool>(nameof(Shadows), true);
+
+    public static readonly StyledProperty<PaintOverride?> PaintOverrideProperty =
+        AvaloniaProperty.Register<D3D12Viewport, PaintOverride?>(nameof(PaintOverride));
+
+    public static readonly StyledProperty<int> SlotProperty =
+        AvaloniaProperty.Register<D3D12Viewport, int>(nameof(Slot));
 
     public static readonly StyledProperty<double> AlphaReferenceProperty =
         AvaloniaProperty.Register<D3D12Viewport, double>(nameof(AlphaReference), 0.5);
@@ -122,6 +128,43 @@ public sealed partial class D3D12Viewport : NativeControlHost
         set => SetValue(ShadowsProperty, value);
     }
 
+    public PaintOverride? PaintOverride
+    {
+        get => GetValue(PaintOverrideProperty);
+        set => SetValue(PaintOverrideProperty, value);
+    }
+
+    public bool SupportsScenes => false;
+
+    public int Slot
+    {
+        get => GetValue(SlotProperty);
+        set => SetValue(SlotProperty, value);
+    }
+
+    public int SlotCount { get; private set; }
+
+    public event Action<int, int>? SlotShownChanged;
+
+    private (int Index, int Count) _slotShown = (-1, -1);
+
+    public void RequestNextFrameRendering() => RequestFrame();
+
+    private int SoloSlot()
+    {
+        if (ViewMode != ViewportView.SingleSlot || _scene is not { } scene) return -1;
+        int count = scene.Meshes.Count(m => m.Vertices.Length > 0 && m.Indices.Length >= 3);
+        SlotCount = count;
+        if (count == 0) return -1;
+        int index = ((Slot % count) + count) % count;
+        if ((index, count) != _slotShown)
+        {
+            _slotShown = (index, count);
+            SlotShownChanged?.Invoke(index, count);
+        }
+        return index;
+    }
+
     public double AlphaReference
     {
         get => GetValue(AlphaReferenceProperty);
@@ -191,6 +234,7 @@ public sealed partial class D3D12Viewport : NativeControlHost
 
     private void Fail(Exception e)
     {
+        CrashLog.Write("D3D12 viewport", e);
         _failed = true;
         _renderer?.Dispose();
         _renderer = null;
@@ -216,7 +260,8 @@ public sealed partial class D3D12Viewport : NativeControlHost
             UpdateRegion();
         if (change.Property == MeshesProperty || change.Property == LightingPresetProperty || change.Property == PhysicalSkyProperty
             || change.Property == HairLightingProperty || change.Property == ViewModeProperty || change.Property == ScreenOcclusionProperty
-            || change.Property == GameMaterialsProperty || change.Property == ShadowsProperty || change.Property == AlphaReferenceProperty)
+            || change.Property == GameMaterialsProperty || change.Property == ShadowsProperty || change.Property == AlphaReferenceProperty
+            || change.Property == SlotProperty || change.Property == PaintOverrideProperty)
             RequestFrame();
     }
 
@@ -322,11 +367,14 @@ public sealed partial class D3D12Viewport : NativeControlHost
                 GameMaterials = GameMaterials,
                 AlphaReference = (float)AlphaReference,
                 Wetness = Wetness(LightingPreset),
+                Slot = SoloSlot(),
             },
             Sky = Sky(),
             Hair = _hair,
             Moving = moving,
             Time = now,
+            DeltaTime = dt,
+            Paint = RenderMeshAdapter.Paint(PaintOverride),
         };
         bool more;
         try
@@ -385,6 +433,7 @@ public sealed partial class D3D12Viewport : NativeControlHost
             FillDirection = Vector3.Normalize(new Vector3(-key.X, 0.35f, -key.Z)),
             FillStrength = 0.35f,
             Physical = preset && PhysicalSky ? PhysicalData(a, colour) : null,
+            Gradient = preset && !PhysicalSky ? new GradientSkyData(a.Sun, a.SunColor, a.Zenith, a.Horizon, a.Night, a.CloudCover) : null,
         };
         return _sky;
     }

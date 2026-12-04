@@ -11,6 +11,7 @@ public sealed class Pipelines : IDisposable
     public const Format SceneFormat = Format.R16G16B16A16_Float;
     public const Format DepthFormat = Format.D32_Float;
     public const Format OutputFormat = Format.R8G8B8A8_UNorm;
+    public const Format StrandMaskFormat = Format.R8_UNorm;
     public const int Samples = 4;
 
     private readonly List<ID3D12PipelineState> _all = [];
@@ -34,6 +35,9 @@ public sealed class Pipelines : IDisposable
         var psSky = ShaderCompiler.Compile("Sky.hlsl", "PSSky", DxcShaderStage.Pixel);
         var vsFull = ShaderCompiler.Compile("Post.hlsl", "VSFullscreen", DxcShaderStage.Vertex);
         var psTone = ShaderCompiler.Compile("Post.hlsl", "PSTonemap", DxcShaderStage.Pixel);
+        var psExposure = ShaderCompiler.Compile("Post.hlsl", "PSExposure", DxcShaderStage.Pixel);
+        var psGradient = ShaderCompiler.Compile("Sky.hlsl", "PSGradientSky", DxcShaderStage.Pixel);
+        Format[] main = [SceneFormat, StrandMaskFormat];
 
         var noCull = RasterizerDescription.CullNone;
         var shadowRaster = new RasterizerDescription(CullMode.None, FillMode.Solid, false, 2, 0f, 2f, true);
@@ -50,18 +54,26 @@ public sealed class Pipelines : IDisposable
         OcclusionMasked = Track(d, Graphics(root, vsDepth, psDepthMasked, noCull, greaterWrite, BlendDescription.Opaque, [], DepthFormat, 1));
         PrepassOpaque = Track(d, Graphics(root, vsMain, null, msRaster, greaterWrite, BlendDescription.Opaque, [], DepthFormat, Samples));
         PrepassMasked = Track(d, Graphics(root, vsMain, psPrepassMasked, msRaster, greaterWrite, BlendDescription.Opaque, [], DepthFormat, Samples));
-        Opaque = Track(d, Graphics(root, vsMain, psForward, msRaster, greaterRead, BlendDescription.Opaque, [SceneFormat], DepthFormat, Samples));
-        var coverageBlend = BlendDescription.NonPremultiplied;
+        Opaque = Track(d, Graphics(root, vsMain, psForward, msRaster, greaterRead, MainBlend(BlendDescription.Opaque, false), main, DepthFormat, Samples));
+        var coverageBlend = MainBlend(BlendDescription.NonPremultiplied, false);
         coverageBlend.AlphaToCoverageEnable = true;
-        Coverage = Track(d, Graphics(root, vsMain, psForward, msRaster, greaterWrite, coverageBlend, [SceneFormat], DepthFormat, Samples));
-        Strand = Track(d, Graphics(root, vsMain, psStrand, msRaster, greaterWrite, BlendDescription.Opaque, [SceneFormat], DepthFormat, Samples));
-        Blend = Track(d, Graphics(root, vsMain, psForward, msRaster, greaterRead, BlendDescription.NonPremultiplied, [SceneFormat], DepthFormat, Samples));
-        Decal = Track(d, Graphics(root, vsMain, psForward, decalRaster, greaterRead, BlendDescription.NonPremultiplied, [SceneFormat], DepthFormat, Samples));
-        Overdraw = Track(d, Graphics(root, vsMain, psOverdraw, msRaster, noDepth, BlendDescription.Additive, [SceneFormat], DepthFormat, Samples));
-        Wire = Track(d, Graphics(root, vsWire, psWire, wireRaster, greaterRead, BlendDescription.Opaque, [SceneFormat], DepthFormat, Samples));
-        Grid = Track(d, Graphics(root, vsGrid, psGrid, msRaster, greaterRead, BlendDescription.Opaque, [SceneFormat], DepthFormat, Samples, PrimitiveTopologyType.Line));
-        Sky = Track(d, Graphics(root, vsSky, psSky, msRaster, greaterRead, BlendDescription.Opaque, [SceneFormat], DepthFormat, Samples));
+        Coverage = Track(d, Graphics(root, vsMain, psForward, msRaster, greaterWrite, coverageBlend, main, DepthFormat, Samples));
+        Strand = Track(d, Graphics(root, vsMain, psStrand, msRaster, greaterWrite, MainBlend(BlendDescription.Opaque, true), main, DepthFormat, Samples));
+        Blend = Track(d, Graphics(root, vsMain, psForward, msRaster, greaterRead, MainBlend(BlendDescription.NonPremultiplied, false), main, DepthFormat, Samples));
+        Decal = Track(d, Graphics(root, vsMain, psForward, decalRaster, greaterRead, MainBlend(BlendDescription.NonPremultiplied, false), main, DepthFormat, Samples));
+        Overdraw = Track(d, Graphics(root, vsMain, psOverdraw, msRaster, noDepth, MainBlend(BlendDescription.Additive, false), main, DepthFormat, Samples));
+        Wire = Track(d, Graphics(root, vsWire, psWire, wireRaster, greaterRead, MainBlend(BlendDescription.Opaque, false), main, DepthFormat, Samples));
+        Grid = Track(d, Graphics(root, vsGrid, psGrid, msRaster, greaterRead, MainBlend(BlendDescription.Opaque, false), main, DepthFormat, Samples, PrimitiveTopologyType.Line));
+        Sky = Track(d, Graphics(root, vsSky, psSky, msRaster, greaterRead, MainBlend(BlendDescription.Opaque, false), main, DepthFormat, Samples));
+        GradientSky = Track(d, Graphics(root, vsSky, psGradient, msRaster, greaterRead, MainBlend(BlendDescription.Opaque, false), main, DepthFormat, Samples));
         Tonemap = Track(d, Graphics(root, vsFull, psTone, noCull, noDepth, BlendDescription.Opaque, [OutputFormat], Format.Unknown, 1));
+        Exposure = Track(d, Graphics(root, vsFull, psExposure, noCull, noDepth, BlendDescription.Opaque, [OutputFormat], Format.Unknown, 1));
+        HairBlur = Track(d, Compute(root, ShaderCompiler.Compile("Post.hlsl", "CSHairBlur", DxcShaderStage.Compute)));
+        LumHistogram = Track(d, Compute(root, ShaderCompiler.Compile("Post.hlsl", "CSLumHistogram", DxcShaderStage.Compute)));
+        LumAdapt = Track(d, Compute(root, ShaderCompiler.Compile("Post.hlsl", "CSLumAdapt", DxcShaderStage.Compute)));
+        BloomPrefilter = Track(d, Compute(root, ShaderCompiler.Compile("Post.hlsl", "CSBloomPrefilter", DxcShaderStage.Compute)));
+        BloomDown = Track(d, Compute(root, ShaderCompiler.Compile("Post.hlsl", "CSBloomDown", DxcShaderStage.Compute)));
+        BloomUp = Track(d, Compute(root, ShaderCompiler.Compile("Post.hlsl", "CSBloomUp", DxcShaderStage.Compute)));
         SkyView = Track(d, Compute(root, ShaderCompiler.Compile("Sky.hlsl", "CSSkyView", DxcShaderStage.Compute)));
         Accumulate = Track(d, Compute(root, ShaderCompiler.Compile("Post.hlsl", "CSAccumulate", DxcShaderStage.Compute)));
         Mips = Track(d, Compute(root, ShaderCompiler.Compile("Post.hlsl", "CSMips", DxcShaderStage.Compute)));
@@ -82,9 +94,27 @@ public sealed class Pipelines : IDisposable
     public ID3D12PipelineState Grid { get; }
     public ID3D12PipelineState Sky { get; }
     public ID3D12PipelineState Tonemap { get; }
+    public ID3D12PipelineState GradientSky { get; }
+    public ID3D12PipelineState Exposure { get; }
+    public ID3D12PipelineState HairBlur { get; }
+    public ID3D12PipelineState LumHistogram { get; }
+    public ID3D12PipelineState LumAdapt { get; }
+    public ID3D12PipelineState BloomPrefilter { get; }
+    public ID3D12PipelineState BloomDown { get; }
+    public ID3D12PipelineState BloomUp { get; }
     public ID3D12PipelineState SkyView { get; }
     public ID3D12PipelineState Accumulate { get; }
     public ID3D12PipelineState Mips { get; }
+
+    private static BlendDescription MainBlend(BlendDescription colour, bool strandMask)
+    {
+        var blend = colour;
+        blend.IndependentBlendEnable = true;
+        var mask = BlendDescription.Opaque.RenderTarget[0];
+        mask.RenderTargetWriteMask = strandMask ? ColorWriteEnable.All : ColorWriteEnable.None;
+        blend.RenderTarget[1] = mask;
+        return blend;
+    }
 
     private ID3D12PipelineState Track(ID3D12Device device, GraphicsPipelineStateDescription description)
     {

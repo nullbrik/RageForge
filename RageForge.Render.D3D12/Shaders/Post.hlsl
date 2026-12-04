@@ -76,3 +76,199 @@ float4 PSTonemap(FullscreenOut i) : SV_Target
     float3 c = scene.Load(int3(i.Position.xy, 0)).rgb * asfloat(Pass.y);
     return float4(SrgbEncode(Aces(c)), 1.0);
 }
+
+[numthreads(8, 8, 1)]
+void CSHairBlur(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)ScreenSize.x || id.y >= (uint)ScreenSize.y) return;
+    Texture2D<float4> source = ResourceDescriptorHeap[Pass.x];
+    Texture2D<float> mask = ResourceDescriptorHeap[Pass.y];
+    Texture2DMS<float> depthMs = ResourceDescriptorHeap[Pass.z];
+    RWTexture2D<float4> target = ResourceDescriptorHeap[Pass.w];
+    int2 c = int2(id.xy);
+    int2 hi = int2(ScreenSize.xy) - 1;
+    float4 centre = source.Load(int3(c, 0));
+    int best = 3;
+    float depth = 0.0;
+    [unroll] for (int y = -1; y <= 1; y++)
+    {
+        [unroll] for (int x = -1; x <= 1; x++)
+        {
+            int d = abs(x) + abs(y);
+            if (d < best)
+            {
+                int2 p = clamp(c + int2(x, y), 0, hi);
+                if (mask.Load(int3(p, 0)) >= 0.5)
+                {
+                    best = d;
+                    depth = depthMs.Load(p, 0);
+                }
+            }
+        }
+    }
+    if (best > 2)
+    {
+        target[c] = centre;
+        return;
+    }
+    float z = HairBlur.x / max(depth, 1e-9);
+    float s = lerp(HairBlur.y, HairBlur.z, saturate(0.0002 * HairBlur.w / max(z, 1e-6)));
+    float k = 1.0 / max(s * s, 1e-6);
+    float we = exp(-0.5 * k);
+    float wc = exp(-k);
+    float3 sum = centre.rgb;
+    [unroll] for (int y2 = -1; y2 <= 1; y2++)
+    {
+        [unroll] for (int x2 = -1; x2 <= 1; x2++)
+        {
+            if (x2 == 0 && y2 == 0) continue;
+            sum += source.Load(int3(clamp(c + int2(x2, y2), 0, hi), 0)).rgb * (x2 != 0 && y2 != 0 ? wc : we);
+        }
+    }
+    target[c] = float4(sum / (1.0 + 4.0 * we + 4.0 * wc), centre.a);
+}
+
+#define LUM_BINS 128
+#define LUM_MIN -14.0
+#define LUM_RANGE 22.0
+
+groupshared uint gBins[LUM_BINS];
+
+[numthreads(16, 16, 1)]
+void CSLumHistogram(uint3 id : SV_DispatchThreadID, uint index : SV_GroupIndex)
+{
+    if (index < LUM_BINS) gBins[index] = 0;
+    GroupMemoryBarrierWithGroupSync();
+    uint2 p = id.xy * 2;
+    if (p.x < (uint)ScreenSize.x && p.y < (uint)ScreenSize.y)
+    {
+        Texture2D<float4> scene = ResourceDescriptorHeap[Pass.x];
+        float lum = dot(scene.Load(int3(p, 0)).rgb, float3(0.299, 0.587, 0.114));
+        float t = saturate((log2(max(lum, 1e-6)) - LUM_MIN) / LUM_RANGE);
+        InterlockedAdd(gBins[min(uint(t * LUM_BINS), LUM_BINS - 1)], 1);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (index < LUM_BINS && gBins[index] > 0)
+    {
+        RWByteAddressBuffer bins = ResourceDescriptorHeap[Pass.y];
+        bins.InterlockedAdd(index * 4, gBins[index]);
+    }
+}
+
+groupshared float gSum[LUM_BINS];
+groupshared float gCount[LUM_BINS];
+
+[numthreads(LUM_BINS, 1, 1)]
+void CSLumAdapt(uint index : SV_GroupIndex)
+{
+    RWByteAddressBuffer bins = ResourceDescriptorHeap[Pass.y];
+    uint count = bins.Load(index * 4);
+    float centre = LUM_MIN + (index + 0.5) * (LUM_RANGE / LUM_BINS);
+    gSum[index] = count * exp2(centre);
+    gCount[index] = count;
+    bins.Store(index * 4, 0);
+    GroupMemoryBarrierWithGroupSync();
+    [unroll] for (uint stride = LUM_BINS / 2; stride > 0; stride >>= 1)
+    {
+        if (index < stride)
+        {
+            gSum[index] += gSum[index + stride];
+            gCount[index] += gCount[index + stride];
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (index == 0)
+    {
+        RWByteAddressBuffer adapted = ResourceDescriptorHeap[Pass.z];
+        float target = gCount[0] > 0.0 ? gSum[0] / gCount[0] : 0.0;
+        float previous = max(asfloat(adapted.Load(0)), 0.0);
+        float blend = ExposureParams.x;
+        adapted.Store(0, asuint(previous + (target - previous) * blend));
+    }
+}
+
+float AdaptedLuminance(uint buffer)
+{
+    ByteAddressBuffer adapted = ResourceDescriptorHeap[buffer];
+    return asfloat(adapted.Load(0));
+}
+
+[numthreads(8, 8, 1)]
+void CSBloomPrefilter(uint3 id : SV_DispatchThreadID)
+{
+    RWTexture2D<float4> target = ResourceDescriptorHeap[Pass.y];
+    uint w, h;
+    target.GetDimensions(w, h);
+    if (id.x >= w || id.y >= h) return;
+    Texture2D<float4> scene = ResourceDescriptorHeap[Pass.x];
+    int2 size = int2(ScreenSize.xy);
+    float lum = max(AdaptedLuminance(Pass.z), 0.75);
+    float3 c = 0.0;
+    [unroll] for (int k = 0; k < 4; k++)
+    {
+        int2 at = clamp(int2(id.xy) * 8 + int2(2 + (k & 1) * 4, 1 + (k >> 1) * 4), 0, size - 1);
+        float3 s = max(scene.Load(int3(at, 0)).rgb - ExposureParams.w, 0.0);
+        s *= 0.72 / (lum + 0.001);
+        s *= 1.0 + s / 1.5;
+        s /= 1.0 + s;
+        c += s * 0.25;
+    }
+    target[id.xy] = float4(c, 1.0);
+}
+
+[numthreads(8, 8, 1)]
+void CSBloomDown(uint3 id : SV_DispatchThreadID)
+{
+    RWTexture2D<float4> target = ResourceDescriptorHeap[Pass.y];
+    uint w, h;
+    target.GetDimensions(w, h);
+    if (id.x >= w || id.y >= h) return;
+    Texture2D<float4> source = ResourceDescriptorHeap[Pass.x];
+    uint sw, sh;
+    source.GetDimensions(sw, sh);
+    float2 texel = 1.0 / float2(sw, sh);
+    float2 uv = (float2(id.xy) + 0.5) / float2(w, h);
+    float3 a = source.SampleLevel(LinearClamp, uv + texel * float2(-1, -1), 0).rgb;
+    float3 b = source.SampleLevel(LinearClamp, uv + texel * float2(1, -1), 0).rgb;
+    float3 c = source.SampleLevel(LinearClamp, uv + texel * float2(-1, 1), 0).rgb;
+    float3 d = source.SampleLevel(LinearClamp, uv + texel * float2(1, 1), 0).rgb;
+    float3 e = source.SampleLevel(LinearClamp, uv, 0).rgb;
+    target[id.xy] = float4((a + b + c + d) * 0.125 + e * 0.5, 1.0);
+}
+
+[numthreads(8, 8, 1)]
+void CSBloomUp(uint3 id : SV_DispatchThreadID)
+{
+    RWTexture2D<float4> target = ResourceDescriptorHeap[Pass.y];
+    uint w, h;
+    target.GetDimensions(w, h);
+    if (id.x >= w || id.y >= h) return;
+    Texture2D<float4> source = ResourceDescriptorHeap[Pass.x];
+    uint sw, sh;
+    source.GetDimensions(sw, sh);
+    float2 texel = 1.0 / float2(sw, sh);
+    float2 uv = (float2(id.xy) + 0.5) / float2(w, h);
+    float3 sum = source.SampleLevel(LinearClamp, uv, 0).rgb * 4.0;
+    sum += (source.SampleLevel(LinearClamp, uv + texel * float2(1, 0), 0).rgb + source.SampleLevel(LinearClamp, uv - texel * float2(1, 0), 0).rgb
+        + source.SampleLevel(LinearClamp, uv + texel * float2(0, 1), 0).rgb + source.SampleLevel(LinearClamp, uv - texel * float2(0, 1), 0).rgb) * 2.0;
+    sum += source.SampleLevel(LinearClamp, uv + texel, 0).rgb + source.SampleLevel(LinearClamp, uv - texel, 0).rgb
+        + source.SampleLevel(LinearClamp, uv + texel * float2(1, -1), 0).rgb + source.SampleLevel(LinearClamp, uv + texel * float2(-1, 1), 0).rgb;
+    float weight = asfloat(Pass.z);
+    target[id.xy] = float4(target[id.xy].rgb + sum / 16.0 * weight, 1.0);
+}
+
+float4 PSExposure(FullscreenOut i) : SV_Target
+{
+    Texture2D<float4> scene = ResourceDescriptorHeap[Pass.x];
+    Texture2D<float4> bloom = ResourceDescriptorHeap[Pass.y];
+    float3 c = scene.Load(int3(i.Position.xy, 0)).rgb;
+    float lum = min(max(AdaptedLuminance(Pass.z), 0.2), 10.0);
+    float3 glow = bloom.SampleLevel(LinearClamp, i.Position.xy / ScreenSize.xy, 0).rgb * ExposureParams.z;
+    c *= 0.72 / (lum + 0.001);
+    c *= 1.0 + c / 1.5;
+    c /= 1.0 + c;
+    c += 0.6 * glow;
+    if (Pass.w != 0) c = SrgbEncode(max(c, 0.0));
+    c += (InterleavedNoise(i.Position.xy) - 0.5) / 255.0;
+    return float4(c, 1.0);
+}

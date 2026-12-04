@@ -32,6 +32,7 @@ public sealed partial class D3D12Renderer : IRenderer
     private readonly TargetTexture _skyView;
     private readonly Dictionary<object, GpuTexture> _textures = [];
     private readonly List<GpuMesh> _meshes = [];
+    private IReadOnlyList<GpuMesh> _drawn = [];
     private readonly HashSet<RenderMesh> _posed = new(ReferenceEqualityComparer.Instance);
     private readonly Lock _pending = new();
     private readonly GpuTexture?[] _hair = new GpuTexture?[4];
@@ -169,13 +170,14 @@ public sealed partial class D3D12Renderer : IRenderer
         ApplyScene();
         ApplyPose();
         ApplyHair(frame.Hair);
+        _drawn = frame.View.Slot >= 0 && _meshes.Count > 0 ? [_meshes[frame.View.Slot % _meshes.Count]] : _meshes;
         bool lutsChanged = ApplySkyTables(frame.Sky.Physical);
         _profiler.Pop(_list);
         if (lutsChanged) Flush(slot);
 
         bool reset = _accumFrame is null || _accumVersion != _sceneVersion || frame.Moving || !frame.View.Accumulate
             || frame.Camera != _accumFrame.Camera || !Equals(frame.View, _accumFrame.View) || !Equals(frame.Sky, _accumFrame.Sky)
-            || !ReferenceEquals(frame.Hair, _accumFrame.Hair);
+            || !ReferenceEquals(frame.Hair, _accumFrame.Hair) || !Equals(frame.Paint, _accumFrame.Paint);
         if (reset)
         {
             _accumCount = 0;
@@ -183,6 +185,8 @@ public sealed partial class D3D12Renderer : IRenderer
             _accumVersion = _sceneVersion;
         }
         _frameIndex++;
+        _eye = frame.Camera.Eye;
+        _paint = frame.Paint;
 
         var constants = BuildConstants(frame, targets, out var shadowed);
         ulong frameCb = _ring.Constants(constants);
@@ -211,6 +215,7 @@ public sealed partial class D3D12Renderer : IRenderer
         _profiler.Push(list, "Resolve");
         var source = ResolveAndAccumulate(list, frame, targets);
         _profiler.Pop(list);
+        bool adapting = source < 0 && ExposurePass(list, frame, targets, -1 - source, reset);
         _profiler.Push(list, "Present");
         Present(list, slot, source);
         _profiler.Pop(list);
@@ -227,7 +232,7 @@ public sealed partial class D3D12Renderer : IRenderer
         long textureBytes = 0;
         foreach (var t in _textures.Values) textureBytes += t.Bytes;
         Stats = new RenderStats(clock.Elapsed.TotalMilliseconds, _profiler.FrameMilliseconds, draws, triangles, textureBytes, _accumCount, _device.AdapterName);
-        return frame.View.Accumulate && _accumCount < AccumulateCap;
+        return frame.View.Accumulate && !frame.View.AutoExposure && _accumCount < AccumulateCap || adapting;
     }
 
     private void BeginList(int slot)
@@ -319,7 +324,17 @@ public sealed partial class D3D12Renderer : IRenderer
         var detailNormal = Texture(m.DetailNormal, used);
         var detailControl = Texture(m.DetailControl, used);
         var weave = Texture(m.Weave, used);
+        var terrainMask = Texture(m.TerrainMask, used);
+        var layers = new GpuTexture?[4];
+        int layerCount = 0;
+        for (int k = 0; k < Math.Min(4, m.TerrainLayers.Length); k++)
+        {
+            layers[k] = Texture(m.TerrainLayers[k], used);
+            if (layers[k] is not null) layerCount = k + 1;
+        }
         var flags = DrawFlags.None;
+        if (terrainMask is not null && layerCount > 0) flags |= DrawFlags.Terrain;
+        if (m.Paint is not null) flags |= DrawFlags.Paint;
         if (albedo is not null) flags |= DrawFlags.Albedo;
         if (normal is not null) flags |= DrawFlags.Normal;
         if (specular is not null) flags |= DrawFlags.Specular;
@@ -365,9 +380,14 @@ public sealed partial class D3D12Renderer : IRenderer
             LookScatter = look.Scatter,
             LookGlow = look.Glow,
             WireColour = new Vector4(0.05f, 0.55f, 0.9f, 1f),
+            StrandPiece = m.Strand is { } piece ? new Vector4(1f, piece.StandardBsdf ? 1f : 0f, piece.FresnelScale, piece.Ramped ? 1f : 0f) : new Vector4(1f, 0f, 1f, 0f),
+            TerrainMaskTex = (uint)(terrainMask?.Srv ?? 0),
+            TerrainLayerCount = (flags & DrawFlags.Terrain) != 0 ? (uint)layerCount : 0u,
+            TerrainTex = new UInt4((uint)(layers[0]?.Srv ?? 0), (uint)(layers[1]?.Srv ?? layers[0]?.Srv ?? 0), (uint)(layers[2]?.Srv ?? layers[0]?.Srv ?? 0), (uint)(layers[3]?.Srv ?? layers[2]?.Srv ?? layers[0]?.Srv ?? 0)),
         };
         var (min, max) = mesh.Bounds();
         var center = min.X <= max.X ? Vector3.Transform((min + max) * 0.5f, _scene?.ModelToWorld ?? Matrix4x4.Identity) : Vector3.Zero;
+        if (m.Strand is { } strand) center = Vector3.Transform(strand.Centre, _scene?.ModelToWorld ?? Matrix4x4.Identity);
         return new GpuMesh(_device, mesh, vertices, indices, view)
         {
             IndexCount = (uint)mesh.Indices.Length,
@@ -460,12 +480,15 @@ public sealed partial class D3D12Renderer : IRenderer
 
     public IReadOnlyList<PassTime> PassTimes => _profiler.Passes;
 
+    public int MeshCount => _meshes.Count;
+
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
         _device.WaitIdle();
         _profiler.Dispose();
+        DisposePost();
         foreach (var mesh in _meshes) mesh.Dispose();
         _meshes.Clear();
         foreach (var t in _textures.Values) t.Dispose();

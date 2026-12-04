@@ -113,7 +113,21 @@ public sealed class ScreenTargets : IDisposable
         Resolved = TargetTexture.Colour(device, Pipelines.SceneFormat, width, height, 1, clear, false, "RageForge resolved");
         History = TargetTexture.Colour(device, Format.R32G32B32A32_Float, width, height, 1, default, true, "RageForge history");
         Occlusion = TargetTexture.Depth(device, width, height, 1, 0f, "RageForge occlusion depth");
+        StrandMask = TargetTexture.Colour(device, Pipelines.StrandMaskFormat, width, height, Pipelines.Samples, default, false, "RageForge strand mask");
+        StrandResolved = TargetTexture.Colour(device, Pipelines.StrandMaskFormat, width, height, 1, default, false, "RageForge strand mask resolved");
+        Blurred = TargetTexture.Colour(device, Pipelines.SceneFormat, width, height, 1, default, true, "RageForge hair blur");
+        var bloom = new TargetTexture[BloomLevels];
+        for (int i = 0; i < BloomLevels; i++)
+            bloom[i] = TargetTexture.Colour(device, Pipelines.SceneFormat, Math.Max(1, width >> (3 + i)), Math.Max(1, height >> (3 + i)), 1, default, true, $"RageForge bloom {i}");
+        Bloom = bloom;
     }
+
+    public const int BloomLevels = 5;
+
+    public TargetTexture StrandMask { get; }
+    public TargetTexture StrandResolved { get; }
+    public TargetTexture Blurred { get; }
+    public IReadOnlyList<TargetTexture> Bloom { get; }
 
     public int Width { get; }
     public int Height { get; }
@@ -130,5 +144,9 @@ public sealed class ScreenTargets : IDisposable
         Resolved.Dispose();
         History.Dispose();
         Occlusion.Dispose();
+        StrandMask.Dispose();
+        StrandResolved.Dispose();
+        Blurred.Dispose();
+        foreach (var level in Bloom) level.Dispose();
     }
 }

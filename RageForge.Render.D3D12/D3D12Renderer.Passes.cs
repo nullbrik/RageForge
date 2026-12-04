@@ -100,7 +100,17 @@ public sealed partial class D3D12Renderer
             Misc = new Vector4(frame.View.AlphaReference, frame.View.Wetness, occlusionRadius, 0f),
             Background = new Vector4(Untonemapped(sky.Background.X), Untonemapped(sky.Background.Y), Untonemapped(sky.Background.Z), 1f),
             ViewDirModel = V4(viewDirModel),
+            HairBlur = HairBlurParams(frame, t),
+            ExposureParams = ExposureParameters(frame),
         };
+        if (sky.Gradient is { } gradient && !skyLight)
+        {
+            c.GradientZenith = V4(gradient.Zenith, gradient.Night);
+            c.GradientHorizon = V4(gradient.Horizon, gradient.CloudCover);
+            c.GradientSun = V4(gradient.Sun == Vector3.Zero ? Vector3.UnitY : Vector3.Normalize(gradient.Sun), (float)(frame.Time % 100000.0));
+            c.GradientSunColour = V4(gradient.SunColour, 1f);
+            c.Bindings2.Z |= (uint)FrameFlags.GradientSky;
+        }
         if (physical is not null)
         {
             for (int k = 0; k < 9; k++)
@@ -128,15 +138,34 @@ public sealed partial class D3D12Renderer
         list.SetGraphicsRoot32BitConstants(1, pass.AsSpan());
     }
 
-    private void Draw(ID3D12GraphicsCommandList list, GpuMesh mesh, float alphaReference, ref int draws, ref long triangles)
+    private void Draw(ID3D12GraphicsCommandList list, GpuMesh mesh, float alphaReference, ref int draws, ref long triangles, bool lod = false)
     {
         var constants = mesh.Draw;
         constants.AlphaReference = alphaReference;
+        uint count = mesh.IndexCount;
+        var material = mesh.Source.Material;
+        if (lod && material.Strand is { Indices: { } indices })
+        {
+            int drawn = Math.Clamp(indices(Vector3.Distance(_eye, mesh.Center), (int)count), 0, (int)count);
+            constants.StrandPiece.X = Math.Clamp(count / (float)Math.Max(drawn, 1), 1f, 50f);
+            count = (uint)drawn;
+            if (count == 0) return;
+        }
+        if (material.Paint is { } own) ApplyPaint(ref constants, own, _paint);
         list.SetGraphicsRootConstantBufferView(2, _ring.Constants(constants));
         list.IASetIndexBuffer(mesh.Indices.GPUVirtualAddress, mesh.IndexCount * sizeof(uint), true);
-        list.DrawIndexedInstanced(mesh.IndexCount, 1, 0, 0, 0);
+        list.DrawIndexedInstanced(count, 1, 0, 0, 0);
         draws++;
-        triangles += mesh.IndexCount / 3;
+        triangles += count / 3;
+    }
+
+    private static void ApplyPaint(ref DrawConstants c, PaintLook own, PaintOverrideLook? over)
+    {
+        var f = over?.Finish ?? own;
+        c.PaintBase = new Vector4(1f, own.Metal, f.Roughness >= 0 ? f.Roughness : own.Roughness, over?.Wear ?? f.Wear);
+        c.PaintCoat = new Vector4(f.ClearCoat, f.ClearCoatRoughness, f.FlakeCoverage, f.FlakeSize);
+        c.PaintFilm = new Vector4(f.FilmThickness, f.FilmIor, f.Sheen, f.FlakeOrientation);
+        c.PaintColour = over?.Colour is { } colour ? new Vector4(colour, 1f) : Vector4.Zero;
     }
 
     private void ShadowPass(ID3D12GraphicsCommandList list, FrameRequest frame)
@@ -152,7 +181,7 @@ public sealed partial class D3D12Renderer
         SetPass(list, 0);
         int draws = 0;
         long triangles = 0;
-        foreach (var mesh in _meshes)
+        foreach (var mesh in _drawn)
         {
             if (mesh.Pass is MeshPass.Blend or MeshPass.Decal or MeshPass.Coverage) continue;
             Draw(list, mesh, frame.View.AlphaReference, ref draws, ref triangles);
@@ -174,7 +203,7 @@ public sealed partial class D3D12Renderer
         int draws = 0;
         long triangles = 0;
         ID3D12PipelineState? bound = null;
-        foreach (var mesh in _meshes)
+        foreach (var mesh in _drawn)
         {
             if (mesh.Pass is MeshPass.Blend or MeshPass.Decal) continue;
             bool masked = mesh.Pass is MeshPass.Cutout or MeshPass.Coverage && (mesh.Draw.Flags & DrawFlags.Albedo) != 0;
@@ -194,12 +223,16 @@ public sealed partial class D3D12Renderer
     private void MainPass(ID3D12GraphicsCommandList list, FrameRequest frame, ScreenTargets t, bool skyLight, ref int draws, ref long triangles)
     {
         t.Scene.Transition(list, ResourceStates.RenderTarget);
+        t.StrandMask.Transition(list, ResourceStates.RenderTarget);
         t.SceneDepth.Transition(list, ResourceStates.DepthWrite);
         var rtv = _device.Targets.Cpu(t.Scene.Rtv);
+        var mask = _device.Targets.Cpu(t.StrandMask.Rtv);
         var dsv = _device.Depths.Cpu(t.SceneDepth.Dsv);
-        list.OMSetRenderTargets(rtv, dsv);
+        CpuDescriptorHandle[] targets = [rtv, mask];
+        list.OMSetRenderTargets(2, targets.AsSpan(), false, dsv);
         var bg = frame.Sky.Background;
         list.ClearRenderTargetView(rtv, new Color4(Untonemapped(bg.X), Untonemapped(bg.Y), Untonemapped(bg.Z), 1f));
+        list.ClearRenderTargetView(mask, new Color4(0f, 0f, 0f, 0f));
         list.ClearDepthStencilView(dsv, ClearFlags.Depth, 0f, 0);
         list.RSSetViewport(0, 0, t.Width, t.Height);
         list.RSSetScissorRect(t.Width, t.Height);
@@ -210,30 +243,40 @@ public sealed partial class D3D12Renderer
         if (frame.View.View == DebugView.Overdraw)
         {
             list.SetPipelineState(_pipelines.Overdraw);
-            foreach (var mesh in _meshes) Draw(list, mesh, alphaRef, ref draws, ref triangles);
+            foreach (var mesh in _drawn) Draw(list, mesh, alphaRef, ref draws, ref triangles);
             return;
         }
 
         list.SetPipelineState(_pipelines.PrepassOpaque);
-        foreach (var mesh in _meshes)
+        foreach (var mesh in _drawn)
             if (mesh.Pass == MeshPass.Opaque) Draw(list, mesh, alphaRef, ref draws, ref triangles);
         list.SetPipelineState(_pipelines.PrepassMasked);
-        foreach (var mesh in _meshes)
+        foreach (var mesh in _drawn)
             if (mesh.Pass == MeshPass.Cutout) Draw(list, mesh, alphaRef, ref draws, ref triangles);
 
         list.SetPipelineState(_pipelines.Opaque);
-        foreach (var mesh in _meshes)
+        foreach (var mesh in _drawn)
             if (mesh.Pass is MeshPass.Opaque or MeshPass.Cutout) Draw(list, mesh, alphaRef, ref draws, ref triangles);
         list.SetPipelineState(_pipelines.Coverage);
-        foreach (var mesh in _meshes)
+        foreach (var mesh in _drawn)
             if (mesh.Pass == MeshPass.Coverage) Draw(list, mesh, alphaRef, ref draws, ref triangles);
         list.SetPipelineState(_pipelines.Strand);
-        foreach (var mesh in _meshes)
-            if (mesh.Pass == MeshPass.Strand) Draw(list, mesh, alphaRef, ref draws, ref triangles);
+        _strandsDrawn = false;
+        foreach (var mesh in _drawn)
+            if (mesh.Pass == MeshPass.Strand)
+            {
+                Draw(list, mesh, alphaRef, ref draws, ref triangles, true);
+                _strandsDrawn = true;
+            }
 
         if (skyLight && frame.Sky.Physical is { DrawBackground: true })
         {
             list.SetPipelineState(_pipelines.Sky);
+            list.DrawInstanced(3, 1, 0, 0);
+        }
+        else if (frame.Sky.Gradient is not null)
+        {
+            list.SetPipelineState(_pipelines.GradientSky);
             list.DrawInstanced(3, 1, 0, 0);
         }
         else if (frame.View.Grid && _gridCount > 0)
@@ -245,10 +288,10 @@ public sealed partial class D3D12Renderer
         }
 
         list.SetPipelineState(_pipelines.Decal);
-        foreach (var mesh in _meshes)
+        foreach (var mesh in _drawn)
             if (mesh.Pass == MeshPass.Decal) Draw(list, mesh, alphaRef, ref draws, ref triangles);
         var eye = frame.Camera.Eye;
-        var blended = _meshes.Where(m => m.Pass == MeshPass.Blend).OrderByDescending(m => Vector3.DistanceSquared(m.Center, eye)).ToList();
+        var blended = _drawn.Where(m => m.Pass == MeshPass.Blend).OrderByDescending(m => Vector3.DistanceSquared(m.Center, eye)).ToList();
         if (blended.Count > 0)
         {
             list.SetPipelineState(_pipelines.Blend);
@@ -258,27 +301,54 @@ public sealed partial class D3D12Renderer
         if (frame.View.View == DebugView.Wireframe)
         {
             list.SetPipelineState(_pipelines.Wire);
-            foreach (var mesh in _meshes)
+            foreach (var mesh in _drawn)
                 if (mesh.Pass != MeshPass.Strand) Draw(list, mesh, alphaRef, ref draws, ref triangles);
         }
     }
 
-    private int ResolveAndAccumulate(ID3D12GraphicsCommandList list, FrameRequest frame, ScreenTargets t)
+    private TargetTexture ResolveScene(ID3D12GraphicsCommandList list, ScreenTargets t)
     {
         t.Scene.Transition(list, ResourceStates.ResolveSource);
         t.Resolved.Transition(list, ResourceStates.ResolveDest);
         list.ResolveSubresource(t.Resolved.Resource, 0, t.Scene.Resource, 0, Pipelines.SceneFormat);
         t.Scene.Transition(list, ResourceStates.RenderTarget);
+        if (!_strandsDrawn) return t.Resolved;
+        _profiler.Push(list, "Hair blur");
+        t.StrandMask.Transition(list, ResourceStates.ResolveSource);
+        t.StrandResolved.Transition(list, ResourceStates.ResolveDest);
+        list.ResolveSubresource(t.StrandResolved.Resource, 0, t.StrandMask.Resource, 0, Pipelines.StrandMaskFormat);
+        t.StrandMask.Transition(list, ResourceStates.RenderTarget);
+        t.StrandResolved.Transition(list, ResourceStates.NonPixelShaderResource);
+        t.Resolved.Transition(list, ResourceStates.NonPixelShaderResource);
+        t.SceneDepth.Transition(list, ResourceStates.NonPixelShaderResource);
+        t.Blurred.Transition(list, ResourceStates.UnorderedAccess);
+        list.SetPipelineState(_pipelines.HairBlur);
+        uint[] pass = [(uint)t.Resolved.Srv, (uint)t.StrandResolved.Srv, (uint)t.SceneDepth.Srv, (uint)t.Blurred.Uav];
+        list.SetComputeRoot32BitConstants(1, pass.AsSpan());
+        list.Dispatch((uint)(t.Width + 7) / 8, (uint)(t.Height + 7) / 8, 1);
+        t.SceneDepth.Transition(list, ResourceStates.DepthWrite);
+        _profiler.Pop(list);
+        return t.Blurred;
+    }
+
+    private int ResolveAndAccumulate(ID3D12GraphicsCommandList list, FrameRequest frame, ScreenTargets t)
+    {
+        var resolved = ResolveScene(list, t);
+        if (frame.View.AutoExposure)
+        {
+            resolved.Transition(list, ShaderRead);
+            return -1 - resolved.Srv;
+        }
         if (!frame.View.Accumulate)
         {
-            t.Resolved.Transition(list, ShaderRead);
-            return t.Resolved.Srv;
+            resolved.Transition(list, ShaderRead);
+            return resolved.Srv;
         }
-        t.Resolved.Transition(list, ResourceStates.NonPixelShaderResource);
+        resolved.Transition(list, ResourceStates.NonPixelShaderResource);
         t.History.Transition(list, ResourceStates.UnorderedAccess);
         float weight = 1f / Math.Min(_accumCount + 1, AccumulateCap);
         list.SetPipelineState(_pipelines.Accumulate);
-        uint[] pass = [(uint)t.Resolved.Srv, (uint)t.History.Uav, BitConverter.SingleToUInt32Bits(weight), 0];
+        uint[] pass = [(uint)resolved.Srv, (uint)t.History.Uav, BitConverter.SingleToUInt32Bits(weight), 0];
         list.SetComputeRoot32BitConstants(1, pass.AsSpan());
         list.Dispatch((uint)(t.Width + 7) / 8, (uint)(t.Height + 7) / 8, 1);
         t.History.Transition(list, ShaderRead);
@@ -295,8 +365,16 @@ public sealed partial class D3D12Renderer
         list.RSSetViewport(0, 0, _targets!.Width, _targets.Height);
         list.RSSetScissorRect(_targets.Width, _targets.Height);
         list.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
-        list.SetPipelineState(_pipelines.Tonemap);
-        SetPass(list, (uint)source, BitConverter.SingleToUInt32Bits(1f));
+        if (source < 0)
+        {
+            list.SetPipelineState(_pipelines.Exposure);
+            SetPass(list, (uint)(-1 - source), (uint)_targets.Bloom[0].Srv, (uint)_lumAdapted.Srv, _encodeOutput ? 1u : 0u);
+        }
+        else
+        {
+            list.SetPipelineState(_pipelines.Tonemap);
+            SetPass(list, (uint)source, BitConverter.SingleToUInt32Bits(1f));
+        }
         list.DrawInstanced(3, 1, 0, 0);
         if (_captureRequested)
         {
