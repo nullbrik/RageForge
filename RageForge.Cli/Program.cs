@@ -43,6 +43,9 @@ if (TextureCommands.Run(args) is { } textureResult)
 if (ShaderDbCommands.Run(args) is { } shaderDbResult)
     return shaderDbResult;
 
+if (AnimCommands.Run(args) is { } animResult)
+    return animResult;
+
 if (Gta5Commands.Run(args) is { } gta5Result)
     return gta5Result;
 
@@ -200,6 +203,8 @@ Console.WriteLine();
 TextureCommands.PrintUsage();
 Console.WriteLine();
 ShaderDbCommands.PrintUsage();
+Console.WriteLine();
+AnimCommands.PrintUsage();
 Console.WriteLine();
 Gta5Commands.PrintUsage();
 return args.Length == 0 ? 0 : 1;
