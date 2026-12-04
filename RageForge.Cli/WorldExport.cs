@@ -82,9 +82,8 @@ sealed class WorldLayer : IDisposable
     public static void Coordinate(Utf8JsonWriter w, Vector3 p)
     {
         w.WriteStartArray();
-        w.WriteNumberValue(MathF.Round(p.X, 3));
-        w.WriteNumberValue(MathF.Round(p.Y, 3));
-        w.WriteNumberValue(MathF.Round(p.Z, 3));
+        foreach (float c in new[] { p.X, p.Y, p.Z })
+            w.WriteNumberValue(float.IsFinite(c) ? MathF.Round(c, 3) : 0f);
         w.WriteEndArray();
     }
 
@@ -92,6 +91,12 @@ sealed class WorldLayer : IDisposable
     {
         w.WritePropertyName(name);
         Coordinate(w, v);
+    }
+
+    public static void Number(Utf8JsonWriter w, string name, float value)
+    {
+        if (float.IsFinite(value)) w.WriteNumber(name, value);
+        else w.WriteNull(name);
     }
 
     public static void Hash(Utf8JsonWriter w, string name, uint hash) => w.WriteString(name, hash.ToString("x8"));

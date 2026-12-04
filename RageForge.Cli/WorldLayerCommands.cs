@@ -13,6 +13,7 @@ static partial class WorldLayerCommands
         Func<string, IReadOnlyList<IndexEntry>, string, int>? command = args[0] switch
         {
             "water" => Water,
+            "paths" => Paths,
             "collision" => (root, index, output) => Collision(root, index, output, Area(args, 3)),
             _ => null,
         };
@@ -110,6 +111,119 @@ static partial class WorldLayerCommands
         return 0;
     }
 
+    public static int Paths(string root, IReadOnlyList<IndexEntry> index, string output)
+    {
+        if (RoadNetwork.Load(index, root) is not { } roads)
+        {
+            Console.Error.WriteLine("No road network found.");
+            return 1;
+        }
+        var streets = RoadNetwork.LoadStreetLabels(index, root);
+        var byAddress = new Dictionary<uint, int>();
+        var byKey = new Dictionary<uint, int>();
+        for (int i = 0; i < roads.Nodes.Count; i++)
+        {
+            byAddress.TryAdd(roads.Nodes[i].Address, i);
+            byKey.TryAdd(roads.Nodes[i].Key, i);
+        }
+        void Address(System.Text.Json.Utf8JsonWriter w, string name, uint a) => w.WriteString(name, $"{a & 0xffff}:{a >> 16}");
+        int named = roads.Nodes.Count(n => n.Street != 0 && streets.ContainsKey(n.Street));
+        using (var layer = new WorldLayer(output, "road_nodes"))
+            foreach (var n in roads.Nodes)
+                layer.Point(n.Position, w =>
+                {
+                    w.WriteString("kind", "road_node");
+                    Address(w, "address", n.Address);
+                    Address(w, "key", n.Key);
+                    WorldLayer.Number(w, "speed_ms", n.SpeedLimit);
+                    w.WriteString("road_class", Enum.IsDefined((RoadClass)n.RoadClass) ? ((RoadClass)n.RoadClass).ToString() : $"class{n.RoadClass}");
+                    w.WriteString("grip", Enum.IsDefined((RoadGrip)n.Grip) ? ((RoadGrip)n.Grip).ToString() : $"grip{n.Grip}");
+                    w.WriteNumber("links", n.LinkCount);
+                    w.WriteNumber("density", n.Density);
+                    w.WriteString("flags", n.Flags.ToString("x13"));
+                    w.WriteStartArray("flag_names");
+                    foreach (var f in RoadNetwork.FlagNames(n.Flags, typeof(RoadNodeFlag))) w.WriteStringValue(f);
+                    w.WriteEndArray();
+                    if (n.Street != 0)
+                    {
+                        WorldLayer.Hash(w, "street", n.Street);
+                        if (streets.TryGetValue(n.Street, out var s))
+                        {
+                            w.WriteString("street_key", s.Key);
+                            w.WriteString("street_label", s.Label);
+                        }
+                    }
+                });
+        var meshes = new WorldMeshes();
+        int segments = 0;
+        using (var layer = new WorldLayer(output, "road_links"))
+            foreach (var (from, to, link) in roads.Segments())
+            {
+                layer.Line([from.Position, to.Position], w =>
+                {
+                    w.WriteString("kind", "road_link");
+                    Address(w, "from", from.Address);
+                    Address(w, "to", to.Address);
+                    w.WriteNumber("length", link.Length);
+                    w.WriteNumber("lanes_to", link.LanesTo);
+                    w.WriteNumber("lanes_from", link.LanesFrom);
+                    WorldLayer.Number(w, "speed_ms", MathF.Max(from.SpeedLimit, to.SpeedLimit));
+                    w.WriteString("flags", link.Flags.ToString("x3"));
+                    w.WriteStartArray("flag_names");
+                    foreach (var f in RoadNetwork.FlagNames(link.Flags, typeof(RoadLinkFlag))) w.WriteStringValue(f);
+                    w.WriteEndArray();
+                });
+                var along = to.Position - from.Position;
+                if (along.LengthSquared() < 1e-4f) continue;
+                var side = Vector3.Normalize(Vector3.Cross(along, Vector3.UnitZ)) * MathF.Max(1.5f, 1.75f * (link.LanesTo + link.LanesFrom));
+                string cls = Enum.IsDefined((RoadClass)from.RoadClass) ? ((RoadClass)from.RoadClass).ToString() : "other";
+                meshes.Polygon(cls, Colour(cls), [from.Position - side, from.Position + side, to.Position + side, to.Position - side]);
+                segments++;
+            }
+        int signalised = 0;
+        using (var layer = new WorldLayer(output, "junctions"))
+            foreach (var j in roads.Junctions)
+            {
+                if (!byKey.TryGetValue(j.Node, out int at)) continue;
+                var p = roads.Nodes[at].Position;
+                if (j.Signalised) signalised++;
+                layer.Point(p, w =>
+                {
+                    w.WriteString("kind", "junction");
+                    Address(w, "node_key", j.Node);
+                    w.WriteBoolean("signalised", j.Signalised);
+                    w.WriteNumber("entrances", j.Entrances.Length);
+                    w.WriteStartArray("entrance_nodes");
+                    foreach (var e in j.Entrances)
+                    {
+                        w.WriteStartObject();
+                        Address(w, "key", e.Node);
+                        w.WriteNumber("lane", e.Lane);
+                        w.WriteBoolean("stop", e.Stop);
+                        w.WriteBoolean("yield", e.Yield);
+                        w.WriteNumber("turns", e.Turns.Length);
+                        w.WriteEndObject();
+                    }
+                    w.WriteEndArray();
+                    w.WriteStartArray("phases");
+                    foreach (var ph in j.Phases)
+                    {
+                        w.WriteStartObject();
+                        WorldLayer.Number(w, "duration_s", ph.Duration);
+                        w.WriteStartArray("lights");
+                        foreach (var l in ph.Lights) w.WriteStringValue($"{l.Entity:x16}/{l.Box}");
+                        w.WriteEndArray();
+                        w.WriteEndObject();
+                    }
+                    w.WriteEndArray();
+                });
+                meshes.Marker(j.Signalised ? "signalised_junction" : "junction", j.Signalised ? ((byte)230, (byte)40, (byte)40) : ((byte)240, (byte)240, (byte)240), p + new Vector3(0, 0, 1), 2f);
+            }
+        meshes.Write(Path.Combine(output, "roads.glb"));
+        Console.WriteLine($"{roads.Nodes.Count:N0} nodes ({roads.Nodes.Count(n => n.Street != 0):N0} on a street, {named:N0} with a label), {roads.Links.Count:N0} links, {segments:N0} segments, {roads.Junctions.Count:N0} junctions ({signalised:N0} signalised) -> {output}");
+        return 0;
+    }
+
     private static readonly (string Name, (byte, byte, byte) Colour)[] WaterClasses =
         [("sea", (40, 110, 200)), ("below_sea", (30, 60, 140)), ("inland", (60, 190, 210))];
 
@@ -132,8 +246,8 @@ static partial class WorldLayerCommands
                     w.WriteString("kind", "water_quad");
                     w.WriteString("class", kind.Name);
                     w.WriteString("shape", q.Shape.ToString());
-                    w.WriteNumber("z", q.Z);
-                    w.WriteNumber("area", q.Area);
+                    WorldLayer.Number(w, "z", q.Z);
+                    WorldLayer.Number(w, "area", q.Area);
                     w.WriteBoolean("invisible", q.Invisible);
                     w.WriteBoolean("limited_depth", q.LimitedDepth);
                     w.WriteBoolean("no_stencil", q.NoStencil);
