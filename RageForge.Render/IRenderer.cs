@@ -14,6 +14,8 @@ public sealed record FrameRequest
     public HairTables? Hair { get; init; }
     public bool Moving { get; init; }
     public double Time { get; init; }
+    public PaintOverrideLook? Paint { get; init; }
+    public double DeltaTime { get; init; }
 }
 
 public readonly record struct RenderStats(double CpuMs, double GpuMs, int Draws, long Triangles, long TextureBytes, int AccumulatedFrames, string Adapter);

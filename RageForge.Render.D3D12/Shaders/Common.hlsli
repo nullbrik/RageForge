@@ -6,6 +6,7 @@
 #define FLAG_LOOK 8u
 #define FLAG_OCCLUSION 16u
 #define FLAG_SHADOWS 32u
+#define FLAG_GRADIENT_SKY 64u
 
 #define DRAW_ALBEDO 1u
 #define DRAW_NORMAL 2u
@@ -13,6 +14,8 @@
 #define DRAW_SKIN_DETAIL 8u
 #define DRAW_WEAVE 16u
 #define DRAW_DECAL 32u
+#define DRAW_PAINT 64u
+#define DRAW_TERRAIN 128u
 
 #define SHADING_DEFAULT 0u
 #define SHADING_METAL_ROUGH 1u
@@ -64,6 +67,12 @@ cbuffer FrameConstants : register(b0)
     float4 SkyDraw;
     float4 Background;
     float4 ViewDirModel;
+    float4 GradientZenith;
+    float4 GradientHorizon;
+    float4 GradientSun;
+    float4 GradientSunColour;
+    float4 HairBlur;
+    float4 ExposureParams;
 };
 
 cbuffer PassConstants : register(b1)
@@ -102,6 +111,16 @@ cbuffer DrawConstants : register(b2)
     float4 LookScatter;
     float4 LookGlow;
     float4 WireColour;
+    float4 StrandPiece;
+    float4 PaintBase;
+    float4 PaintCoat;
+    float4 PaintFilm;
+    float4 PaintColour;
+    uint4 TerrainTex;
+    uint TerrainMaskTex;
+    uint TerrainLayerCount;
+    uint DrawPad1;
+    uint DrawPad2;
 };
 
 SamplerState AnisoWrap : register(s0);

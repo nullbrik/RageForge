@@ -29,8 +29,8 @@ public static class RenderMeshAdapter
     {
         int vc = m.Positions.Count;
         var uv = UvOf(m);
-        List<Vec2>? layerUv = null;
-        if ((m.Strands || m.Weave is not null) && m.Uvs.Count > 1 && m.Uvs[1].Uv.Count == vc) layerUv = m.Uvs[1].Uv;
+        List<Vec2>? layerUv = uv is not null && m.Terrain is { LayerUv: { } terrainUv } && terrainUv.Count == vc ? terrainUv : null;
+        if (layerUv is null && (m.Strands || m.Weave is not null) && m.Uvs.Count > 1 && m.Uvs[1].Uv.Count == vc) layerUv = m.Uvs[1].Uv;
         m.KeepVertexAlpha();
         m.KeepVertexTint();
         var alpha = m.VertexAlpha is { } va && va.Length == vc ? va : null;
@@ -92,8 +92,40 @@ public static class RenderMeshAdapter
             SheenRoughness = m.SheenRoughness > 0 ? m.SheenRoughness : 0f,
             Look = new SurfaceLook(look.Model, (int)look.Surface, look.Sheen, look.Coat, look.Lobes, look.Scatter, look.Glow),
             TextureGap = m.Texture is { } t ? (byte)(t.Mip > 0 ? 1 : 0) : m.TextureHashes.Count > 0 || m.TextureHash is not null ? (byte)2 : (byte)0,
+            TerrainMask = terrain ? Texture(m.Terrain!.Mask, textures) : null,
+            TerrainLayers = terrain ? [.. m.Terrain!.Layers.Select(l => Texture(l, textures))] : [],
+            Paint = m.Paint is { } p ? new PaintLook(p.Metal, p.Roughness, p.ClearCoat, p.ClearCoatRoughness, p.FlakeCoverage, p.FlakeSize, p.FlakeOrientation, p.FilmThickness, p.FilmIor, p.Sheen, p.Wear) : null,
+            Strand = m.Strands ? Strand(m) : null,
         };
         return new RenderMesh { Vertices = Vertices(m), Indices = [.. m.Indices], Material = material, Source = m };
+    }
+
+    private static StrandLook Strand(DecodedMesh m)
+    {
+        var low = new Vector3(float.MaxValue);
+        var high = new Vector3(float.MinValue);
+        foreach (var p in m.Positions)
+        {
+            low = Vector3.Min(low, new Vector3(p.X, p.Y, p.Z));
+            high = Vector3.Max(high, new Vector3(p.X, p.Y, p.Z));
+        }
+        var centre = m.Positions.Count == 0 ? Vector3.Zero : (low + high) * 0.5f;
+        if (m.StrandPiece is not { } piece) return new StrandLook(false, false, 1f, centre, null);
+        Func<float, int, int>? indices = null;
+        if (piece.Lod is { } lod && piece.Strands > 0)
+            indices = (distance, count) => count % piece.Strands != 0 ? count : piece.Indices(count, lod.Share(distance, StrandLodRule.ReferenceLines, MathF.Tan(0.4f)));
+        return new StrandLook(piece.Ramped, piece.StandardBsdf, piece.FresnelScale, centre, indices);
+    }
+
+    public static PaintOverrideLook? Paint(PaintOverride? over)
+    {
+        if (over is null) return null;
+        static float Linear(uint b) => MathF.Pow(b / 255f, 2.2f);
+        var f = over.Finish;
+        return new PaintOverrideLook(
+            over.Colour is { } c ? new Vector3(Linear(c & 0xff), Linear((c >> 8) & 0xff), Linear((c >> 16) & 0xff)) : null,
+            f is null ? null : new PaintLook(f.Metal, f.Roughness, f.ClearCoat, f.ClearCoatRoughness, f.FlakeCoverage, f.FlakeSize, f.FlakeOrientation, f.FilmThickness, f.FilmIor, f.Sheen, f.Wear),
+            over.Wear);
     }
 
     private static RenderTexture? Texture(DecodedTexture? texture, Dictionary<object, RenderTexture> cache)

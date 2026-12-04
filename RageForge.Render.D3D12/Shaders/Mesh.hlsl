@@ -13,6 +13,13 @@ struct MeshOut
     float4 Tint : COLOR0;
     float Alpha : ALPHA;
     float Cover : COVER;
+    float3 Ramp : RAMP;
+};
+
+struct MainTargets
+{
+    float4 Colour : SV_Target0;
+    float Strand : SV_Target1;
 };
 
 struct DepthOut
@@ -35,6 +42,8 @@ MeshOut VSMain(uint id : SV_VertexID)
     float3 local = v.Position;
     float3 n = packedNormal.xyz;
     float cover = 1.0;
+    float3 ramp = -1.0;
+    float2 uv = v.Uv0;
     if (Shading == SHADING_STRAND)
     {
         float3 t = normalize(packedNormal.xyz);
@@ -43,19 +52,29 @@ MeshOut VSMain(uint id : SV_VertexID)
         float3 side = cross(t, toEye / dist);
         float sl = length(side);
         side = sl > 1e-5 ? side / sl : 0.0;
-        float own = tint.a * 0.001;
+        float own = tint.a * 0.001 * max(StrandPiece.x, 1.0);
         float hw = min(max(own, dist * EyeModel.w), 0.005);
         cover = saturate(own / max(hw, 1e-9));
         local += side * hw * (v.Uv0.x * 2.0 - 1.0);
+        if (v.Uv0.y < 0.0)
+        {
+            float packed = -v.Uv0.y - 1.0;
+            float pz = floor(packed / 65536.0);
+            float rest = packed - pz * 65536.0;
+            float py = floor(rest / 256.0);
+            ramp = float3((rest - py * 256.0) / 255.0, py / 255.0, pz / 254.0);
+        }
+        uv = float2(v.Uv0.x, 0.5);
     }
     MeshOut o;
     o.World = mul(ModelMatrix, float4(local, 1.0)).xyz;
     o.Normal = Mul3(ModelMatrix, n);
-    o.Uv = v.Uv0;
+    o.Uv = uv;
     o.Uv1 = v.Uv1;
     o.Alpha = packedNormal.w;
     o.Tint = tint;
     o.Cover = cover;
+    o.Ramp = ramp;
     o.Position = mul(ViewProj, float4(o.World, 1.0));
     return o;
 }
@@ -135,6 +154,7 @@ float4 ShadeSurface(MeshOut i, float4 pixel, out float outAlpha)
     gVertexAlpha = i.Alpha;
     gPixel = pixel;
     gDetailNormal = 0.0;
+    gRamp = i.Ramp;
     bool strandMesh = Shading == SHADING_STRAND;
     bool skin = Shading == SHADING_SKIN;
     bool cornea = Shading == SHADING_CORNEA;
@@ -142,6 +162,16 @@ float4 ShadeSurface(MeshOut i, float4 pixel, out float outAlpha)
     bool hasAlbedo = HasFlag(DrawFlags, DRAW_ALBEDO);
     bool hasSpec = HasFlag(DrawFlags, DRAW_SPECULAR);
     float4 base = hasAlbedo ? SampleTex(AlbedoTex, i.Uv) : float4(0.62, 0.64, 0.68, 1.0);
+    bool terrain = HasFlag(DrawFlags, DRAW_TERRAIN) && TerrainLayerCount > 0;
+    if (terrain)
+    {
+        float4 w = lerp(i.Tint, SampleTex(TerrainMaskTex, i.Uv), i.Tint.a);
+        float3 l0 = SampleTex(TerrainTex.x, i.Uv1).rgb;
+        float3 l1 = TerrainLayerCount > 1 ? SampleTex(TerrainTex.y, i.Uv1).rgb : l0;
+        float3 l2 = TerrainLayerCount > 2 ? SampleTex(TerrainTex.z, i.Uv1).rgb : l0;
+        float3 l3 = TerrainLayerCount > 3 ? SampleTex(TerrainTex.w, i.Uv1).rgb : l2;
+        base = float4(lerp(lerp(l0, l1, w.b), lerp(l2, l3, w.b), w.g), 1.0);
+    }
     if (cornea && hasAlbedo && base.a > 0.05)
     {
         float3 cv = normalize(EyePos.xyz - i.World);
@@ -167,7 +197,7 @@ float4 ShadeSurface(MeshOut i, float4 pixel, out float outAlpha)
         }
     }
     if (cornea) base.a = 1.0;
-    base.rgb *= i.Tint.rgb;
+    if (!terrain) base.rgb *= i.Tint.rgb;
     if (AlphaModeId == ALPHA_CUTOUT && base.a <= DrawAlphaRef) discard;
     if (AlphaModeId == ALPHA_COVERAGE && !strandMesh)
     {
@@ -242,11 +272,23 @@ float4 ShadeSurface(MeshOut i, float4 pixel, out float outAlpha)
     float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0) * 0.12;
     float3 color = albedo * (ambient + LightColour.rgb * dKey + float3(0.55, 0.65, 0.8) * dFill) + LightColour.rgb * spec * shade + ambient * rim;
     float rough = 0.75;
+    bool painted = HasFlag(DrawFlags, DRAW_PAINT) && PaintBase.x > 0.5 && i.Tint.a < 0.75;
+    float paintWorn = 0.0;
     if (skin || Studio() && !strandMesh)
     {
         float4 sp = (skin || cornea || metalRough) && hasSpec ? SampleTex(SpecularTex, i.Uv) : float4(0.0, 0.75, 1.0, 1.0);
         rough = clamp(sp.g, 0.04, 1.0);
         float metal = metalRough ? sp.b : 0.0;
+        if (painted)
+        {
+            if (PaintColour.a > 0.5) albedo = PaintColour.rgb;
+            metal = PaintBase.y;
+            rough = clamp(PaintBase.z, 0.04, 1.0);
+            paintWorn = PaintWear(n);
+            albedo = lerp(albedo, float3(0.16, 0.13, 0.10), paintWorn);
+            rough = lerp(rough, 0.9, paintWorn);
+            metal *= 1.0 - paintWorn;
+        }
         float3 hv = normalize(key + v);
         float ndl = max(dot(n, key), 0.0);
         float ndv = max(dot(n, v), 0.0001);
@@ -276,8 +318,9 @@ float4 ShadeSurface(MeshOut i, float4 pixel, out float outAlpha)
             float3 sheenAmbient = sheen * (0.2 + 0.8 * pow(1.0 - ndv, 3.0)) * SkyAround(n) * 0.5;
             color = color * (1.0 - 0.25 * saturate(max(sheen.r, max(sheen.g, sheen.b)))) + sheenDirect + sheenAmbient;
         }
+        if (painted) color = PaintCoatColour(color, albedo, n, v, key, sun, paintWorn);
     }
-    if (HasFlag(Bindings2.z, FLAG_LOOK) && LookModel >= 0 && !skin && !strandMesh)
+    if (HasFlag(Bindings2.z, FLAG_LOOK) && LookModel >= 0 && !skin && !strandMesh && !painted)
     {
         color = SurfaceColour(albedo, n, v, key, sun);
         base.a = SurfaceAlpha(base.a, n, v);
@@ -296,13 +339,16 @@ float4 PSForward(MeshOut i) : SV_Target
     return ShadeSurface(i, i.Position, alpha);
 }
 
-float4 PSStrand(MeshOut i, out uint coverage : SV_Coverage) : SV_Target
+MainTargets PSStrand(MeshOut i, out uint coverage : SV_Coverage)
 {
     coverage = StrandMask(i.Cover, i.Position.xy, i.Uv1);
     if (coverage == 0) discard;
     float alpha;
     float4 c = ShadeSurface(i, i.Position, alpha);
-    return float4(c.rgb, 1.0);
+    MainTargets o;
+    o.Colour = float4(c.rgb, 1.0);
+    o.Strand = 1.0;
+    return o;
 }
 
 float4 PSOverdraw(MeshOut i) : SV_Target

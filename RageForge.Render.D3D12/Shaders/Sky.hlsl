@@ -177,3 +177,40 @@ float4 PSSky(FullscreenOut i) : SV_Target
     }
     return float4(sky, 1.0);
 }
+
+float4 PSGradientSky(FullscreenOut i) : SV_Target
+{
+    float4 far = mul(InvViewProj, float4(i.Ndc, 1.0, 1.0));
+    float3 d = normalize(far.xyz / far.w - EyePos.xyz);
+    float night = GradientZenith.w;
+    float cover = saturate(GradientHorizon.w);
+    float time = GradientSun.w;
+    float3 horizon = GradientHorizon.rgb;
+    float3 sunColour = GradientSunColour.rgb;
+    float h = d.y;
+    float3 sky = lerp(horizon, GradientZenith.rgb, pow(saturate(h), 0.45));
+    if (h < 0.0) sky = lerp(horizon, horizon * 0.45, saturate(-h * 4.0));
+    float3 sun = normalize(GradientSun.xyz);
+    float s = max(dot(d, sun), 0.0);
+    sky += sunColour * (pow(s, 900.0) * 24.0 + pow(s, 12.0) * 0.22 + pow(s, 3.0) * 0.08);
+    float m = max(dot(d, -sun), 0.0);
+    sky += float3(0.75, 0.8, 0.9) * pow(m, 1400.0) * 6.0 * night;
+    if (cover > 0.001 && h > 0.01)
+    {
+        float2 p = d.xz / h * 0.6 + float2(time * 0.004, time * 0.0015);
+        float n = SkyClouds(p);
+        float density = smoothstep(1.0 - cover * 0.85, 1.15 - cover * 0.7, n) * smoothstep(0.01, 0.18, h);
+        float lit = saturate(0.55 + 0.45 * dot(normalize(float3(sun.x, max(sun.y, 0.05), sun.z)), float3(0.0, 1.0, 0.0)));
+        float3 base = lerp(horizon, dot(horizon, 0.333), 0.5);
+        float3 cloud = base * (0.55 + 0.35 * cover) + sunColour * 0.35 * lit * (1.0 - 0.6 * cover);
+        cloud = lerp(cloud, cloud * 0.55, smoothstep(0.6, 1.0, cover) * smoothstep(0.5, 0.9, n));
+        sky = lerp(sky, cloud, density * (1.0 - 0.7 * night));
+    }
+    if (h > 0.0)
+    {
+        float3 cell = floor(d * 900.0);
+        float star = step(0.9985, Hash13(cell));
+        sky += star * smoothstep(0.6, 1.0, night) * smoothstep(0.05, 0.3, h) * (0.2 + 0.5 * Hash13(cell + 7.0));
+    }
+    return float4(sky, 1.0);
+}

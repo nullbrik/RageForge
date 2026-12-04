@@ -28,6 +28,7 @@ public enum FrameFlags : uint
     Look = 8,
     Occlusion = 16,
     Shadows = 32,
+    GradientSky = 64,
 }
 
 [Flags]
@@ -40,6 +41,8 @@ public enum DrawFlags : uint
     SkinDetail = 8,
     Weave = 16,
     Decal = 32,
+    Paint = 64,
+    Terrain = 128,
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -80,6 +83,12 @@ public struct FrameConstants
     public Vector4 SkyDraw;
     public Vector4 Background;
     public Vector4 ViewDirModel;
+    public Vector4 GradientZenith;
+    public Vector4 GradientHorizon;
+    public Vector4 GradientSun;
+    public Vector4 GradientSunColour;
+    public Vector4 HairBlur;
+    public Vector4 ExposureParams;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -114,4 +123,14 @@ public struct DrawConstants
     public Vector4 LookScatter;
     public Vector4 LookGlow;
     public Vector4 WireColour;
+    public Vector4 StrandPiece;
+    public Vector4 PaintBase;
+    public Vector4 PaintCoat;
+    public Vector4 PaintFilm;
+    public Vector4 PaintColour;
+    public UInt4 TerrainTex;
+    public uint TerrainMaskTex;
+    public uint TerrainLayerCount;
+    public uint DrawPad1;
+    public uint DrawPad2;
 }

@@ -9,6 +9,7 @@ static float4 gTint;
 static float gVertexAlpha;
 static float4 gPixel;
 static float2 gDetailNormal;
+static float3 gRamp;
 
 Texture2D<float4> Tex2D(uint index)
 {
@@ -352,28 +353,116 @@ float ScreenOcclusion(float3 n)
 
 float3 StrandLight(float3 colour, float3 t, float3 v, float3 l, float3 sun, float shadow)
 {
+    bool ramped = gRamp.x >= 0.0;
+    float g0 = ramped ? saturate(gRamp.x) : 0.33;
+    float e = ramped ? saturate(gRamp.y) : 0.5;
+    float profile = ramped ? saturate(gRamp.z) : 1.0;
     if (!HasFlag(Bindings2.z, FLAG_HAIR_TABLES))
-        return HairLight(colour, t, v, l, 0.33, 0.5) * sun * shadow + sqrt(colour) * 0.4 * SkyAmbient.rgb;
+        return HairLight(colour, t, v, l, ramped ? clamp(1.0 - g0, 0.12, 0.85) : 0.33, ramped ? clamp(e, 0.15, 0.9) : 0.5) * sun * shadow
+            + sqrt(colour) * 0.4 * SkyAmbient.rgb * (ramped ? 0.65 + 0.35 * profile : 1.0);
     float3 side = normalize(cross(t, v));
-    float u = clamp(gUv.x * 2.0 - 1.0, -1.0, 1.0);
+    float2 q = floor(gPixel.xy) + 5.58824 * fmod(float(Bindings2.w), 64.0);
+    float u = 2.0 * frac(52.9829 * frac(0.0671106 * q.x + 0.00583715 * q.y)) - 1.0;
     float3 tube = normalize(side * u + cross(side, t) * sqrt(max(1.0 - u * u, 0.0)));
     float3 root = normalize(Mul3(ModelMatrix, Octahedral(gUv1)));
-    float g0 = 0.33;
-    float e = 0.5;
-    float y = 0.6067;
-    float3 direct = HairGame(colour, t, tube, root, v, l, g0, y, e) * sun;
+    float y = ramped ? 0.5 + 0.4 * profile : 0.6067;
     float3 sky = SkyAround(t);
-    float o = StrandOpenness();
+    if (StrandPiece.y > 0.5)
+    {
+        float rs = clamp(g0, 0.05, 1.0);
+        float3 f0s = 0.046461 * saturate(StrandPiece.z);
+        float nls = max(dot(tube, l), 0.0);
+        float nvs = max(dot(tube, v), 0.001);
+        float3 hs = normalize(v + l);
+        float nhs = max(dot(tube, hs), 0.0);
+        float a2s = rs * rs * rs * rs;
+        float dds = nhs * nhs * (a2s - 1.0) + 1.0;
+        float ks = (rs + 1.0) * (rs + 1.0) / 8.0;
+        float gs = (nls / (nls * (1.0 - ks) + ks)) * (nvs / (nvs * (1.0 - ks) + ks));
+        float3 frs = f0s + (1.0 - f0s) * pow(1.0 - max(dot(hs, v), 0.0), 5.0);
+        float3 specs = a2s / (3.14159 * dds * dds) * gs * frs / max(4.0 * nls * nvs, 0.001);
+        float shade = HasFlag(Bindings2.z, FLAG_SHADOWS) ? shadow : smoothstep(-0.35, 0.35, dot(root, l));
+        return ((1.0 - frs) * colour / 3.14159 + specs) * sun * nls * shade + sky * (colour + f0s);
+    }
+    float3 direct = HairGame(colour, t, tube, root, v, l, g0, y, e) * sun;
+    float o = sqrt((ramped ? floor(15.0 * profile + 0.5) / 15.0 : 1.0) * StrandOpenness());
     float m = max(0.001, (1.0 - g0) * (1.0 - g0));
     float nv = max(abs(dot(v, tube)), 0.0001);
     float rg = 1.0 - g0;
     float2 env = EnvLookup(nv, 0.5 + 0.5 * rg);
     float eg = max(env.y, 0.001);
-    float f0 = 0.046461;
+    float f0 = 0.046461 * (ramped ? max(0.5, StrandPiece.z) : 1.0);
     float fenv = saturate((0.3 + 1.4 * o) * lerp(0.55 + 0.65 * m, 1.4 + 0.16 * m, m) * (env.x * (1.0 - f0) + eg * f0));
     float3 spec = EnvironmentAround(reflect(-v, tube), saturate(rg)) * ModelAmbient * fenv * (1.0 + (1.0 / eg - 1.0) * f0);
     float3 ambient = sky * colour * HairAmbient(t, v, g0, o) * (1.0 - fenv) + spec;
     return direct * shadow + ambient;
+}
+
+float PaintHash(float3 p)
+{
+    return frac(sin(dot(p, float3(12.9898, 78.233, 37.719))) * 43758.5453);
+}
+
+float PaintValue(float3 p)
+{
+    float3 i = floor(p);
+    float3 f = frac(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = lerp(lerp(PaintHash(i), PaintHash(i + float3(1, 0, 0)), f.x), lerp(PaintHash(i + float3(0, 1, 0)), PaintHash(i + float3(1, 1, 0)), f.x), f.y);
+    float b = lerp(lerp(PaintHash(i + float3(0, 0, 1)), PaintHash(i + float3(1, 0, 1)), f.x), lerp(PaintHash(i + float3(0, 1, 1)), PaintHash(i + float3(1, 1, 1)), f.x), f.y);
+    return lerp(a, b, f.z);
+}
+
+float PaintWear(float3 n)
+{
+    if (PaintBase.w <= 0.0) return 0.0;
+    float3 p = gWorld * 2.5;
+    float m = 0.55 * PaintValue(p) + 0.3 * PaintValue(p * 3.7) + 0.15 * PaintValue(p * 11.0);
+    float low = saturate(-n.y) * 0.35;
+    float edge = 1.0 - PaintBase.w;
+    return smoothstep(edge - 0.08, edge + 0.08, m * 0.85 + low);
+}
+
+float3 PaintCoatColour(float3 color, float3 albedo, float3 n, float3 v, float3 l, float sun, float wear)
+{
+    float ndv = max(dot(n, v), 0.0001);
+    float ndl = max(dot(n, l), 0.0);
+    float3 h = normalize(l + v);
+    if (PaintFilm.x > 0.0)
+    {
+        float ior = max(PaintFilm.y, 1.0);
+        float ct = sqrt(max(1.0 - (1.0 - ndv * ndv) / (ior * ior), 0.0));
+        float3 opd = (2.0 * ior * PaintFilm.x * 400.0 * ct) / float3(650.0, 550.0, 450.0);
+        float3 film = 0.5 + 0.5 * cos(6.28318 * opd);
+        color = lerp(color, color * film * 1.8, 0.25 + 0.55 * (1.0 - ndv));
+    }
+    if (PaintCoat.z > 0.0)
+    {
+        float size = lerp(0.0006, 0.004, saturate(PaintCoat.w / 0.104));
+        float3 cell = floor(gWorld / size);
+        float3 r = float3(PaintHash(cell), PaintHash(cell + 17.0), PaintHash(cell + 41.0));
+        float3 fn = normalize(n + (r - 0.5) * (0.25 + 4.0 * PaintFilm.w));
+        float lit = step(1.0 - 0.6 * PaintCoat.z, r.z);
+        float glint = pow(max(dot(fn, h), 0.0), 500.0) * lit;
+        color += (albedo + 0.25) * LightColour.rgb * glint * 4.0 * sun * ndl * (1.0 - wear);
+    }
+    float coat = PaintCoat.x * (1.0 - wear);
+    if (coat > 0.0)
+    {
+        float cr = clamp(PaintCoat.y, 0.03, 1.0);
+        float a2 = cr * cr * cr * cr;
+        float ndh = max(dot(n, h), 0.0);
+        float dd = ndh * ndh * (a2 - 1.0) + 1.0;
+        float d = a2 / (3.14159 * dd * dd);
+        float fh = 0.04 + 0.96 * pow(1.0 - max(dot(h, v), 0.0), 5.0);
+        float fv = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
+        float spec = d * fh / max(4.0 * ndv, 0.001);
+        float3 env = EnvironmentAround(reflect(-v, n), cr) * (Studio() ? ModelAmbient : 1.0);
+        color = color * (1.0 - fv * coat) + coat * (LightColour.rgb * 3.0 * spec * ndl * sun + env * fv);
+    }
+    if (PaintFilm.z > 0.0)
+        color += PaintFilm.z * pow(1.0 - ndv, 4.0) * 0.3 * SkyAround(n) * albedo;
+    return color;
 }
 
 float WeaveGain(float g)

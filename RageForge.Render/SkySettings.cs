@@ -26,6 +26,8 @@ public sealed record PhysicalSkyData
     public bool DrawBackground { get; init; } = true;
 }
 
+public sealed record GradientSkyData(Vector3 Sun, Vector3 SunColour, Vector3 Zenith, Vector3 Horizon, float Night, float CloudCover);
+
 public sealed record SkySettings
 {
     public Vector3 KeyDirection { get; init; } = Vector3.Normalize(new Vector3(0.45f, 0.75f, 0.35f));
@@ -37,6 +39,7 @@ public sealed record SkySettings
     public Vector3 Background { get; init; } = new(0.11f, 0.11f, 0.125f);
     public bool Studio { get; init; } = true;
     public PhysicalSkyData? Physical { get; init; }
+    public GradientSkyData? Gradient { get; init; }
     public Vector3 FogColour { get; init; }
     public float FogDensity { get; init; }
     public float FogHeight { get; init; }

@@ -28,6 +28,13 @@ public readonly record struct SurfaceLook(int Model, int Surface, Vector4 Sheen,
     public bool Known => Model >= 0;
 }
 
+public sealed record PaintLook(float Metal, float Roughness, float ClearCoat, float ClearCoatRoughness, float FlakeCoverage, float FlakeSize,
+    float FlakeOrientation, float FilmThickness, float FilmIor, float Sheen, float Wear);
+
+public sealed record PaintOverrideLook(Vector3? Colour, PaintLook? Finish, float Wear);
+
+public sealed record StrandLook(bool Ramped, bool StandardBsdf, float FresnelScale, Vector3 Centre, Func<float, int, int>? Indices);
+
 public sealed class RenderMaterial
 {
     public RenderTexture? Albedo { get; init; }
@@ -49,4 +56,8 @@ public sealed class RenderMaterial
     public float SheenRoughness { get; init; }
     public SurfaceLook Look { get; init; } = SurfaceLook.None;
     public byte TextureGap { get; init; }
+    public RenderTexture? TerrainMask { get; init; }
+    public RenderTexture?[] TerrainLayers { get; init; } = [];
+    public PaintLook? Paint { get; init; }
+    public StrandLook? Strand { get; init; }
 }
