@@ -174,7 +174,7 @@ public static class SequenceBlock
     {
         if (raw.Length < 16) return null;
         int words = (int)BinaryPrimitives.ReadUInt32LittleEndian(raw);
-        int offsetBits = raw[4], anchorBits = raw[5], laneWords = raw[6];
+        int offsetBits = raw[4], anchorBits = raw[5], laneWords = BinaryPrimitives.ReadUInt16LittleEndian(raw[6..]);
         float scale = BinaryPrimitives.ReadSingleLittleEndian(raw[8..]), offset = BinaryPrimitives.ReadSingleLittleEndian(raw[12..]);
         if (words < 4 || 4 * words > raw.Length || 4 + Lanes * laneWords > words) return null;
         int prefixWords = words - 4 - Lanes * laneWords;
