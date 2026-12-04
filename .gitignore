@@ -29,9 +29,9 @@ Thumbs.db
 .DS_Store
 
 # Local experiments / exported assets (never commit game assets)
-samples/
-textures/
-export/
+/samples/
+/textures/
+/export/
 *.toc
 *.rpf
 *.ttpf
