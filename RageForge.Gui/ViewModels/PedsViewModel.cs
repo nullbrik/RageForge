@@ -192,6 +192,7 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
             float time = (float)(_playClock.Elapsed.TotalSeconds % duration);
             DriveFace(time);
             poser.Apply(time);
+            StepHair(poser);
             PoseChanged?.Invoke();
         });
         _timer.Start();
@@ -526,8 +527,10 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
         var strandTables = hair is null ? null : await StrandTablesAsync();
         var hairSets = hair is null ? null : await HairSetsAsync();
         var partSkins = await PartSkinsAsync();
+        var hairBodies = hair is null ? null : await HairBodiesAsync();
+        var hairContext = HairContext;
         ct.ThrowIfCancellationRequested();
-        return await Task.Run(() => PedAssembler.Assemble(root, ped, catalog, faces, wardrobe, clothing, hair, skin, decorations, overlays, stitches, strandTables, hairSets, partSkins), ct);
+        return await Task.Run(() => PedAssembler.Assemble(root, ped, catalog, faces, wardrobe, clothing, hair, skin, decorations, overlays, stitches, strandTables, hairSets, partSkins, bodies: hairBodies, hairContext: hairContext), ct);
     }
 
     private async Task ShowAsync(PedCharacter ped)
@@ -550,6 +553,7 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
             Meshes = assembled.Meshes;
             _assembled = assembled;
             CanExport = true;
+            _ = PrepareHairAsync(assembled, _poser);
             _ = BuildExpressionsAsync(assembled, [.. bodies.Select(b => Skeleton.Compose(assembled.Skeletons ?? [], b))]);
             _ = PrepareBodyAsync(ped);
             _ = ListDirtAsync();

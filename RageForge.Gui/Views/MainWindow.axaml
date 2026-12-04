@@ -513,6 +513,24 @@
                                     </Border>
                                 </StackPanel>
                                 <StackPanel>
+                                    <ToggleButton Name="HairSection" Classes="section" IsChecked="False">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <TextBlock Classes="arrow" />
+                                            <TextBlock Text="Hair" FontWeight="SemiBold" />
+                                        </StackPanel>
+                                    </ToggleButton>
+                                    <Border Classes="sectionBody" IsVisible="{Binding #HairSection.IsChecked}">
+                                        <StackPanel Spacing="4">
+                                            <CheckBox Content="Simulate during playback" IsChecked="{Binding SimulateHair}" FontSize="12" />
+                                            <TextBlock Text="Context" FontSize="11" Foreground="#9A9A9A" />
+                                            <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding HairContexts}" SelectedItem="{Binding HairContext}" FontSize="12" />
+                                            <TextBlock Text="Wind (m/s)" FontSize="11" Foreground="#9A9A9A" />
+                                            <Slider Minimum="0" Maximum="20" Value="{Binding HairWind}" />
+                                            <TextBlock Text="{Binding HairInfo}" Foreground="#9A9A9A" FontSize="11" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                                <StackPanel>
                                     <ToggleButton Name="PoseSection" Classes="section" IsChecked="False">
                                         <StackPanel Orientation="Horizontal" Spacing="6">
                                             <TextBlock Classes="arrow" />
