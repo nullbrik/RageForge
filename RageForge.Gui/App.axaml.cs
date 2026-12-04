@@ -96,8 +96,8 @@ public partial class App : Application
             case GameKind.Gta5:
                 SwitchTo(desktop, launcher, CreateMainWindow(new Gta5Source(folder), []));
                 break;
-            default:
-                launcher.ShowStatus("Red Dead Redemption 2 folder saved. RDR2 support is not available yet.");
+            case GameKind.Rdr2:
+                SwitchTo(desktop, launcher, CreateMainWindow(new Rdr2Source(folder), []));
                 break;
         }
     }

@@ -54,9 +54,9 @@ public static class GameFolders
             GameKind.Gta5 => Gta5Game.LooksLikeGameFolder(folder)
                 ? null
                 : "No GTA5.exe and common.rpf in this folder. Pick the GTA V install folder.",
-            GameKind.Rdr2 => File.Exists(Path.Combine(folder, "RDR2.exe"))
+            GameKind.Rdr2 => RageForge.Rdr2.Rdr2Game.LooksLikeGameFolder(folder)
                 ? null
-                : "No RDR2.exe in this folder. Pick the Red Dead Redemption 2 install folder.",
+                : "No RDR2.exe and .rpf archives in this folder. Pick the Red Dead Redemption 2 install folder.",
             _ => HasArchives(folder)
                 ? null
                 : "No .rpf archives in this folder. Pick the folder that contains the game's archives.",

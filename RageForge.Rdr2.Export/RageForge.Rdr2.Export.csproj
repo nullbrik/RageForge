@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\RageForge.Core\RageForge.Core.csproj" />
+    <ProjectReference Include="..\RageForge.Rdr2\RageForge.Rdr2.csproj" />
+    <ProjectReference Include="..\RageForge.Gta5\RageForge.Gta5.csproj" />
+  </ItemGroup>
+
+</Project>

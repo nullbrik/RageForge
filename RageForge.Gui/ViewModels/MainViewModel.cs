@@ -101,14 +101,14 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
 
     public bool CanExport => Source.CanExport;
 
-    public bool CanOpenFiles => Source.Kind == GameKind.Gta5;
+    public bool CanOpenFiles => Source.Kind is GameKind.Gta5 or GameKind.Rdr2;
 
     public async Task OpenFilesAsync(IReadOnlyList<string> paths)
     {
         if (paths.Count == 0) return;
         if (!Source.CanOpenFiles)
         {
-            Status = Source.Kind == GameKind.Gta5 ? "Wait for the GTA V archives to finish loading." : "Opening loose files is only available for GTA V.";
+            Status = Source.Kind is GameKind.Gta5 or GameKind.Rdr2 ? "Wait for the archives to finish loading." : "Opening loose files is only available for GTA V and RDR2.";
             return;
         }
         try
