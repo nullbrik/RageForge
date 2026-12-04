@@ -37,6 +37,7 @@
     <ProjectReference Include="..\RageForge.Gta5\RageForge.Gta5.csproj" />
     <ProjectReference Include="..\RageForge.Gta6.Export\RageForge.Gta6.Export.csproj" />
     <ProjectReference Include="..\RageForge.Rdr2\RageForge.Rdr2.csproj" />
+    <ProjectReference Include="..\RageForge.Rdr2.Export\RageForge.Rdr2.Export.csproj" />
   </ItemGroup>
 
 </Project>
