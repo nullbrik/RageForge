@@ -9,6 +9,7 @@ public sealed partial class MainViewModel
     public const string JobsPage = "jobs";
     public const string StatusPage = "status";
     public const string LibraryPage = "library";
+    public const string MapPage = "map";
     public const string TexturesPage = "textures";
 
     public JobsViewModel Jobs { get; private set; } = null!;
@@ -19,16 +20,19 @@ public sealed partial class MainViewModel
 
     public PaletteViewModel Palette { get; private set; } = null!;
 
+    public MapViewModel Map { get; private set; } = null!;
+
     public TexturesViewModel Textures { get; private set; } = null!;
 
     public IReadOnlyList<(string Page, string Label, string Detail, string Glyph)> NativePages { get; } =
     [
         (LibraryPage, "Library", "Every model as thumbnails", "\uE8F1"),
+        (MapPage, "Map 2D", "Top-down map with terrain, roads, junctions and placements", "\uE826"),
         (TexturesPage, "Textures", "Every texture of the texture stores, with Used by", "\uEB9F"),
     ];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsExplorerMode), nameof(IsJobsPage), nameof(IsStatusPage), nameof(IsLibraryPage), nameof(IsTexturesPage))]
+    [NotifyPropertyChangedFor(nameof(IsExplorerMode), nameof(IsJobsPage), nameof(IsStatusPage), nameof(IsLibraryPage), nameof(IsMapPage), nameof(IsTexturesPage))]
     private string? _page;
 
     public bool IsJobsPage
@@ -55,6 +59,12 @@ public sealed partial class MainViewModel
         set => SetPage(TexturesPage, value);
     }
 
+    public bool IsMapPage
+    {
+        get => Page == MapPage;
+        set => SetPage(MapPage, value);
+    }
+
     private void SetPage(string page, bool on)
     {
         if (on)
@@ -69,6 +79,7 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(IsJobsPage));
         OnPropertyChanged(nameof(IsStatusPage));
         OnPropertyChanged(nameof(IsLibraryPage));
+        OnPropertyChanged(nameof(IsMapPage));
         OnPropertyChanged(nameof(IsTexturesPage));
     }
 
@@ -80,6 +91,7 @@ public sealed partial class MainViewModel
         if (value == JobsPage) _ = Jobs.LoadCommandsAsync();
         if (value == StatusPage) _ = StatusPageModel.RefreshAsync();
         if (value == LibraryPage) Library.Activate();
+        if (value == MapPage) _ = Map.ActivateAsync();
         if (value == TexturesPage) _ = Textures.ActivateAsync();
     }
 
@@ -108,6 +120,7 @@ public sealed partial class MainViewModel
         StatusPageModel = new StatusViewModel(this);
         Library = new LibraryViewModel(this);
         Textures = new TexturesViewModel(this);
+        Map = new MapViewModel(this);
         Palette = new PaletteViewModel(this);
         Jobs.PropertyChanged += (_, e) =>
         {

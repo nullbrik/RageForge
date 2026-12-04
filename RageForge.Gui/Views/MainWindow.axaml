@@ -136,6 +136,12 @@
                         <TextBlock Text="Textures" VerticalAlignment="Center" />
                     </StackPanel>
                 </ToggleButton>
+                <ToggleButton Classes="mode" IsVisible="{Binding IsNativeWorld}" IsChecked="{Binding IsMapPage}" ToolTip.Tip="Top-down map with terrain, roads, junctions and placements">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <TextBlock Classes="icon" Text="&#xE826;" />
+                        <TextBlock Text="Map 2D" VerticalAlignment="Center" />
+                    </StackPanel>
+                </ToggleButton>
                 <Border Width="1" Background="{DynamicResource RfBorder}" Margin="6,3" />
                 <ToggleButton Classes="mode" IsChecked="{Binding IsJobsPage}" ToolTip.Tip="Long tasks with their progress and log">
                     <StackPanel Orientation="Horizontal" Spacing="6">
@@ -547,6 +553,7 @@
         <v:JobsView DataContext="{Binding Jobs}" IsVisible="{Binding $parent[Window].((vm:MainViewModel)DataContext).IsJobsPage}" />
         <v:StatusView DataContext="{Binding StatusPageModel}" IsVisible="{Binding $parent[Window].((vm:MainViewModel)DataContext).IsStatusPage}" />
         <v:LibraryView DataContext="{Binding Library}" IsVisible="{Binding $parent[Window].((vm:MainViewModel)DataContext).IsLibraryPage}" />
+        <v:MapView DataContext="{Binding Map}" IsVisible="{Binding $parent[Window].((vm:MainViewModel)DataContext).IsMapPage}" />
         <v:TexturesView DataContext="{Binding Textures}" IsVisible="{Binding $parent[Window].((vm:MainViewModel)DataContext).IsTexturesPage}" />
 
         <Grid ColumnDefinitions="290,Auto,*" IsVisible="{Binding IsExplorerMode}">

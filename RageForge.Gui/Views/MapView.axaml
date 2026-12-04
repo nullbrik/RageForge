@@ -1,0 +1,86 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RageForge.Gui.ViewModels"
+             xmlns:v="using:RageForge.Gui.Views"
+             x:Class="RageForge.Gui.Views.MapView"
+             x:DataType="vm:MapViewModel">
+    <UserControl.Styles>
+        <StyleInclude Source="/Views/PageStyles.axaml" />
+    </UserControl.Styles>
+    <Grid ColumnDefinitions="280,Auto,*">
+        <DockPanel Grid.Column="0" Background="{DynamicResource RfSurface}">
+            <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="8">
+                <StackPanel>
+                    <ToggleButton Name="LayersSection" Classes="section" IsChecked="True">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Classes="arrow" />
+                            <TextBlock Text="Layers" FontWeight="SemiBold" />
+                        </StackPanel>
+                    </ToggleButton>
+                    <Border Classes="sectionBody" IsVisible="{Binding #LayersSection.IsChecked}">
+                        <StackPanel>
+                            <CheckBox Content="Terrain" IsChecked="{Binding ShowTerrain}" />
+                            <CheckBox Content="Roads" IsChecked="{Binding ShowRoads}" ToolTip.Tip="Coloured by speed limit" />
+                            <CheckBox Content="Junctions" IsChecked="{Binding ShowJunctions}" ToolTip.Tip="Green: with traffic lights" />
+                            <CheckBox Content="Map placements" IsChecked="{Binding ShowPlacements}" />
+                            <CheckBox Content="Interiors" IsChecked="{Binding ShowInteriors}" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+                <StackPanel>
+                    <ToggleButton Name="ToolsSection" Classes="section" IsChecked="True">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Classes="arrow" />
+                            <TextBlock Text="Measure" FontWeight="SemiBold" />
+                        </StackPanel>
+                    </ToggleButton>
+                    <Border Classes="sectionBody" IsVisible="{Binding #ToolsSection.IsChecked}">
+                        <StackPanel Spacing="4">
+                            <ToggleButton Content="Measure distance" IsChecked="{Binding Measuring}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                            <TextBlock Classes="dim" Text="{Binding MeasureText}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+                <StackPanel IsVisible="{Binding SelectedPlace, Converter={x:Static ObjectConverters.IsNotNull}}">
+                    <ToggleButton Name="SelectionSection" Classes="section" IsChecked="True">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Classes="arrow" />
+                            <TextBlock Text="Selection" FontWeight="SemiBold" />
+                        </StackPanel>
+                    </ToggleButton>
+                    <Border Classes="sectionBody" IsVisible="{Binding #SelectionSection.IsChecked}">
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="{Binding SelectedPlace.Name, FallbackValue=''}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            <TextBlock Classes="dim" Text="{Binding SelectedPlace.Kind, FallbackValue=''}" />
+                            <TextBlock Classes="dim" Text="{Binding SelectedPlace.Location, FallbackValue=''}" />
+                            <Button Classes="small accent" Content="Open in World" Command="{Binding OpenInWorldCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+                <TextBox Text="{Binding Search}" PlaceholderText="Find a placement or interior" />
+            </StackPanel>
+            <TextBlock DockPanel.Dock="Bottom" Text="{Binding Info}" Foreground="{DynamicResource RfSubtle}" Margin="8,4" TextWrapping="Wrap" />
+            <ListBox ItemsSource="{Binding SearchHits}" SelectedItem="{Binding SelectedPlace}" Classes="details" Background="{DynamicResource RfSurface}">
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:MapPlace">
+                        <Grid ColumnDefinitions="*,Auto" Margin="8,2" Background="Transparent">
+                            <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="1" Text="{Binding Kind}" Foreground="{DynamicResource RfSubtle}" FontSize="11" VerticalAlignment="Center" Margin="8,0,0,0" />
+                        </Grid>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </DockPanel>
+        <GridSplitter Grid.Column="1" Width="1" Background="{DynamicResource RfBorder}" ResizeDirection="Columns" />
+        <Panel Grid.Column="2">
+            <v:MapCanvas Name="Surface" />
+            <Border VerticalAlignment="Top" HorizontalAlignment="Left" Margin="8" Padding="8,3" CornerRadius="3" Background="#99000000" IsHitTestVisible="False"
+                    IsVisible="{Binding CursorText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <TextBlock Text="{Binding CursorText}" Foreground="#E0FFFFFF" FontFamily="{StaticResource RfMono}" FontSize="11" />
+            </Border>
+            <Border VerticalAlignment="Bottom" HorizontalAlignment="Right" Margin="8" Padding="8,3" CornerRadius="3" Background="#99000000" IsHitTestVisible="False">
+                <TextBlock Text="Drag: pan · Wheel: zoom · Click: select a placement" Foreground="#B0FFFFFF" FontSize="11" />
+            </Border>
+        </Panel>
+    </Grid>
+</UserControl>
