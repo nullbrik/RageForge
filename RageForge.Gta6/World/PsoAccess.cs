@@ -6,7 +6,6 @@ using System.Text;
 
 namespace RageForge.Gta6.World;
 
-
 public static class PsoAccess
 {
     public const uint PointerBlock = 7;
