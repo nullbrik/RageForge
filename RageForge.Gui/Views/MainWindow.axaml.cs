@@ -34,6 +34,19 @@ public partial class MainWindow : Window
         MenuChangeGame.Click += (_, _) => App.BackToLauncher(this);
         MenuExport.Click += async (_, _) => await ExportAsync();
         CtxExport.Click += async (_, _) => await ExportAsync();
+        PedExportButton.Click += async (_, _) =>
+        {
+            if (Vm?.Peds is not { ExportName: { } name } peds) return;
+            if (await ExportModelWindow.AskAsync(this, name, true) is { } choice)
+                await peds.ExportAsync(choice.Folder, choice.What);
+        };
+        ClipExportButton.Click += async (_, _) =>
+        {
+            if (Vm?.Peds is not { CanExportClips: true } peds) return;
+            var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = $"Export {peds.ClipExportName} to...", AllowMultiple = false });
+            if (folders.FirstOrDefault()?.TryGetLocalPath() is { } folder)
+                await peds.ExportClipsAsync(folder);
+        };
         CtxExportModel.Click += (_, _) => Vm?.RequestModelExport(List.SelectedItem as RowItem);
         List.ContextRequested += (_, _) =>
             CtxExportModel.IsVisible = Vm is { } v && List.SelectedItem is RowItem r && v.Source.CanExportModel(r);

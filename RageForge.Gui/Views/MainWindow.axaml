@@ -358,7 +358,7 @@
                     <Border Width="280" Background="#252525" BorderBrush="#151515" BorderThickness="1" CornerRadius="6,0,0,6" Padding="6"
                             VerticalAlignment="Top" IsVisible="{Binding #PedSidebarTab.IsChecked}">
                             <StackPanel Spacing="6">
-                                <StackPanel IsVisible="{Binding HasOutfits}">
+                                <StackPanel>
                                     <ToggleButton Name="OutfitSection" Classes="section" IsChecked="True">
                                         <StackPanel Orientation="Horizontal" Spacing="6">
                                             <TextBlock Classes="arrow" />
@@ -366,8 +366,13 @@
                                         </StackPanel>
                                     </ToggleButton>
                                     <Border Classes="sectionBody" IsVisible="{Binding #OutfitSection.IsChecked}">
-                                        <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding Outfits}" SelectedIndex="{Binding SelectedOutfit}"
-                                                  PlaceholderText="Default outfit" FontSize="12" />
+                                        <StackPanel Spacing="6">
+                                            <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding Outfits}" SelectedIndex="{Binding SelectedOutfit}"
+                                                      PlaceholderText="Default outfit" FontSize="12" IsVisible="{Binding HasOutfits}" />
+                                            <Button Name="PedExportButton" Content="Export character..." HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                                    IsEnabled="{Binding CanExport}" FontSize="12" Padding="10,3"
+                                                    ToolTip.Tip="Export the character with this outfit: one skinned .glb, its parts, PNG textures or raw files" />
+                                        </StackPanel>
                                     </Border>
                                 </StackPanel>
                                 <StackPanel>
@@ -386,9 +391,11 @@
                                             <TextBlock Text="Clip" FontSize="11" Foreground="#9A9A9A" Margin="0,4,0,0" />
                                             <ListBox ItemsSource="{Binding Clips}" SelectedItem="{Binding SelectedClip}" MaxHeight="260"
                                                      Background="#262626" FontSize="12" />
-                                            <Grid ColumnDefinitions="*,Auto" Margin="0,4,0,0">
+                                            <Grid ColumnDefinitions="*,Auto,Auto" Margin="0,4,0,0">
                                                 <TextBlock Text="{Binding AnimationInfo}" Foreground="#9A9A9A" FontSize="11" TextWrapping="Wrap" VerticalAlignment="Center" />
                                                 <Button Grid.Column="1" Content="Stop" Command="{Binding StopAnimationCommand}" Margin="6,0,0,0" FontSize="12" Padding="10,3" />
+                                                <Button Grid.Column="2" Name="ClipExportButton" Content="Export..." IsEnabled="{Binding CanExportClips}" Margin="6,0,0,0" FontSize="12" Padding="10,3"
+                                                        ToolTip.Tip="Export every clip of this dictionary as animated .glb" />
                                             </Grid>
                                         </StackPanel>
                                     </Border>

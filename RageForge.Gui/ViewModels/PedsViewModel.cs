@@ -55,6 +55,10 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
     [ObservableProperty] private ObservableCollection<string> _outfits = [];
     [ObservableProperty] private int _selectedOutfit = -1;
     [ObservableProperty] private bool _hasOutfits;
+    [ObservableProperty] private bool _canExport;
+    [ObservableProperty] private bool _canExportClips;
+
+    private AssembledPed? _assembled;
 
     private ModelWardrobes? _wardrobes;
     private IReadOnlyList<uint> _outfitVariations = [];
@@ -150,6 +154,7 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
         StopAnimation();
         Clips = [];
         _clipDictionary = null;
+        CanExportClips = false;
         if (name is null) return;
         try
         {
@@ -159,6 +164,7 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
             var dictionary = await Task.Run(() => catalog.Open(entry));
             if (SelectedDictionary != name) return;
             _clipDictionary = dictionary;
+            CanExportClips = dictionary is { Clips.Count: > 0 };
             Clips = new ObservableCollection<string>(dictionary?.Clips.Where(c => c.Bindings.Count > 0).Select(c => c.Name).Order() ?? Enumerable.Empty<string>());
             AnimationInfo = dictionary is null ? $"{name}: not a readable clip dictionary" : $"{Clips.Count} clips in {name}";
         }
@@ -420,6 +426,8 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
             _poser = await Task.Run(() => Poser.Create(assembled.Meshes, [.. bodies.Select(b => Skeleton.Compose(assembled.Skeletons ?? [], b))]));
             if (cts.IsCancellationRequested) return;
             Meshes = assembled.Meshes;
+            _assembled = assembled;
+            CanExport = true;
             if (SelectedClip is { } clip) PlayClip(clip);
             long verts = assembled.Meshes.Sum(m => (long)m.Positions.Count);
             Info = $"{ped.Name}    {ped.KindLabel}    {ped.Pieces.Count} pieces    {assembled.Meshes.Count} meshes ({assembled.Textured} textured)    {verts:N0} vertices"
@@ -436,6 +444,47 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
         finally
         {
             if (!cts.IsCancellationRequested) IsLoading = false;
+        }
+    }
+
+    public string? ExportName => _assembled?.Character.Name;
+
+    public async Task ExportAsync(string folder, RageForge.Gta5.Models.Gta5ModelExport what)
+    {
+        if (_assembled is not { } ped) return;
+        StopAnimation();
+        var root = _gameRoot();
+        try
+        {
+            var bodies = await Bodies();
+            var progress = new Progress<string>(_status);
+            var result = await Task.Run(() => RageForge.Gta6.Export.Gta6ModelExporter.ExportPed(ped, root, bodies, folder, what, progress, CancellationToken.None));
+            _status($"{ped.Character.Name}: {result.Files:N0} files exported to {folder}" + (result.Failed > 0 ? $", {result.Failed} failed" : string.Empty));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException)
+        {
+            _status($"Export failed: {ex.Message}");
+        }
+    }
+
+    public string? ClipExportName => _clipDictionary?.Name ?? SelectedDictionary;
+
+    public async Task ExportClipsAsync(string folder)
+    {
+        if (_clipDictionary is not { } clips) return;
+        var root = _gameRoot();
+        var index = _index();
+        string target = Path.Combine(folder, RageForge.Gta5.Writers.GltfWriter.SafeName(ClipExportName ?? "clips"));
+        AnimationInfo = $"Exporting {clips.Clips.Count} clips...";
+        try
+        {
+            int written = await Task.Run(() => RageForge.Gta6.Export.Gta6AnimationExporter.WriteClips(root, index, clips, target, _ => { }));
+            AnimationInfo = $"{written} of {clips.Clips.Count} clips exported";
+            _status($"{written} of {clips.Clips.Count} clips of {ClipExportName} exported to {target}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException or ArgumentException or IndexOutOfRangeException)
+        {
+            AnimationInfo = $"Export failed: {ex.Message}";
         }
     }
 
