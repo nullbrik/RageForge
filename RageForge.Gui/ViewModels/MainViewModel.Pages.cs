@@ -8,13 +8,16 @@ public sealed partial class MainViewModel
 {
     public const string JobsPage = "jobs";
     public const string StatusPage = "status";
+    public const string LibraryPage = "library";
 
     public JobsViewModel Jobs { get; private set; } = null!;
 
     public StatusViewModel StatusPageModel { get; private set; } = null!;
 
+    public LibraryViewModel Library { get; private set; } = null!;
+
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsExplorerMode), nameof(IsJobsPage), nameof(IsStatusPage))]
+    [NotifyPropertyChangedFor(nameof(IsExplorerMode), nameof(IsJobsPage), nameof(IsStatusPage), nameof(IsLibraryPage))]
     private string? _page;
 
     public bool IsJobsPage
@@ -27,6 +30,12 @@ public sealed partial class MainViewModel
     {
         get => Page == StatusPage;
         set => SetPage(StatusPage, value);
+    }
+
+    public bool IsLibraryPage
+    {
+        get => Page == LibraryPage;
+        set => SetPage(LibraryPage, value);
     }
 
     private void SetPage(string page, bool on)
@@ -42,6 +51,7 @@ public sealed partial class MainViewModel
     {
         OnPropertyChanged(nameof(IsJobsPage));
         OnPropertyChanged(nameof(IsStatusPage));
+        OnPropertyChanged(nameof(IsLibraryPage));
     }
 
     partial void OnPageChanged(string? value)
@@ -51,6 +61,7 @@ public sealed partial class MainViewModel
         IsPedsMode = false;
         if (value == JobsPage) _ = Jobs.LoadCommandsAsync();
         if (value == StatusPage) _ = StatusPageModel.RefreshAsync();
+        if (value == LibraryPage) Library.Activate();
     }
 
     public void ShowPage(string page)
@@ -76,6 +87,7 @@ public sealed partial class MainViewModel
     {
         Jobs = new JobsViewModel(() => FolderPath);
         StatusPageModel = new StatusViewModel(this);
+        Library = new LibraryViewModel(this);
         Jobs.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(JobsViewModel.ActiveCount)) OnPropertyChanged(nameof(JobsBadge));
@@ -107,6 +119,7 @@ public sealed partial class MainViewModel
 
     private void DisposePages()
     {
+        Library.Dispose();
         Jobs.Dispose();
     }
 }

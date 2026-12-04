@@ -668,6 +668,7 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
             return;
         }
         if (Source.Open(row) is not { } vm) return;
+        if (row.Entry is { } opened) Library.NoteOpened(opened);
         ViewerRequested?.Invoke(vm);
         _ = vm.LoadAsync();
     }

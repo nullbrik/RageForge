@@ -122,6 +122,12 @@
                         <TextBlock Text="Peds" VerticalAlignment="Center" />
                     </StackPanel>
                 </ToggleButton>
+                <ToggleButton Classes="mode" IsVisible="{Binding IsNativeWorld}" IsChecked="{Binding IsLibraryPage}" ToolTip.Tip="Every model as thumbnails, with favourites and recents">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <TextBlock Classes="icon" Text="&#xE8F1;" />
+                        <TextBlock Text="Library" VerticalAlignment="Center" />
+                    </StackPanel>
+                </ToggleButton>
                 <Border Width="1" Background="{DynamicResource RfBorder}" Margin="6,3" />
                 <ToggleButton Classes="mode" IsChecked="{Binding IsJobsPage}" ToolTip.Tip="Long tasks with their progress and log">
                     <StackPanel Orientation="Horizontal" Spacing="6">
@@ -532,6 +538,7 @@
 
         <v:JobsView DataContext="{Binding Jobs}" IsVisible="{Binding $parent[Window].((vm:MainViewModel)DataContext).IsJobsPage}" />
         <v:StatusView DataContext="{Binding StatusPageModel}" IsVisible="{Binding $parent[Window].((vm:MainViewModel)DataContext).IsStatusPage}" />
+        <v:LibraryView DataContext="{Binding Library}" IsVisible="{Binding $parent[Window].((vm:MainViewModel)DataContext).IsLibraryPage}" />
 
         <Grid ColumnDefinitions="290,Auto,*" IsVisible="{Binding IsExplorerMode}">
 
