@@ -11,7 +11,22 @@ using RageForge.Gta6.Ttpf;
 
 namespace RageForge.Gta6.Peds;
 
-public sealed record Groom(Vector3[] Points, int Strands, int PointsPerStrand, int[] Roots, float Width, uint[] Bones, byte[] BoneIndices, byte[] BoneWeights);
+public sealed record Groom(Vector3[] Points, int Strands, int PointsPerStrand, int[] Roots, float Width, uint[] Bones, byte[] BoneIndices, byte[] BoneWeights)
+{
+    public byte[] TriCounts { get; init; } = [];
+    public uint Seed { get; init; }
+    public float[] Lengths { get; init; } = [];
+    public (float Amount, float Lowest) LengthVariation { get; init; } = (0, 1);
+    public byte[] PickSteps { get; init; } = [];
+    public byte[] Corners { get; init; } = [];
+    public int[] GuideTriangles { get; init; } = [];
+    public Vector2[] RootUvs { get; init; } = [];
+    public (float A, float B) ClumpScale { get; init; } = (1, 1);
+    public byte ClumpType { get; init; }
+    public uint ClumpSeed { get; init; }
+    public float[] Profile { get; init; } = [];
+    public byte[] Taper { get; init; } = [];
+}
 
 public static class Grooms
 {
@@ -37,7 +52,9 @@ public static class Grooms
         var gfx = r.Gfx;
         int A(int i) => (int)BinaryPrimitives.ReadUInt32LittleEndian(gfx.AsSpan(at + 4 * i));
         int B(int i) => (int)BinaryPrimitives.ReadUInt32LittleEndian(gfx.AsSpan(at + 0x30 + 4 * i));
-        int b4 = B(4), b5 = B(5), a4 = A(4), a5 = A(5);
+        int b0 = B(0), b4 = B(4), b5 = B(5), b6 = B(6), a0 = A(0), a1 = A(1), a2 = A(2), a3 = A(3), a4 = A(4), a5 = A(5);
+        uint G32(int o) => o + 4 <= gfx.Length - at ? BinaryPrimitives.ReadUInt32LittleEndian(gfx.AsSpan(at + o)) : 0;
+        ushort G16(int o) => o + 2 <= gfx.Length - at ? BinaryPrimitives.ReadUInt16LittleEndian(gfx.AsSpan(at + o)) : (ushort)0;
         if (b5 <= 0 || b5 + (long)strands * points * 8 > g.Length) return null;
         var positions = new Vector3[strands * points];
         for (int i = 0; i < positions.Length; i++)
@@ -46,35 +63,49 @@ public static class Grooms
             positions[i] = new Vector3(Half(BinaryPrimitives.ReadUInt16LittleEndian(p)), Half(BinaryPrimitives.ReadUInt16LittleEndian(p[2..])), Half(BinaryPrimitives.ReadUInt16LittleEndian(p[4..])));
         }
         var roots = new List<int>();
+        var counts = new List<byte>();
+        bool hasCounts = b6 > 0 && b6 + (long)triangles * 4 <= g.Length;
         if (triangles > 0 && b4 > 0 && b4 + (long)triangles * 6 <= g.Length)
             for (int t = 0; t < triangles; t++)
             {
                 int i0 = BinaryPrimitives.ReadUInt16LittleEndian(g[(b4 + 6 * t)..]), i1 = BinaryPrimitives.ReadUInt16LittleEndian(g[(b4 + 6 * t + 2)..]), i2 = BinaryPrimitives.ReadUInt16LittleEndian(g[(b4 + 6 * t + 4)..]);
-                if (i0 < strands && i1 < strands && i2 < strands) roots.AddRange([i0, i1, i2]);
+                if (i0 >= strands || i1 >= strands || i2 >= strands) continue;
+                roots.AddRange([i0, i1, i2]);
+                if (hasCounts) counts.AddRange(g.Slice(b6 + 4 * t, 4).ToArray());
             }
+        byte[] Section(int offset, int stride) => offset > 0 && offset + (long)strands * stride <= gfx.Length - at ? gfx.AsSpan(at + offset, strands * stride).ToArray() : [];
+        var lengths = b0 > 0 && b0 + (long)strands * 2 <= g.Length ? Enumerable.Range(0, strands).Select(i => Half(G16(b0 + 2 * i))).ToArray() : [];
+        var rootUvs = a2 > 0 && a2 + (long)strands * 4 <= g.Length ? Enumerable.Range(0, strands).Select(i => new Vector2(Half(G16(a2 + 4 * i)), Half(G16(a2 + 4 * i + 2)))).ToArray() : [];
+        var guideTriangles = a1 > 0 && a1 + (long)strands * 4 <= g.Length ? Enumerable.Range(0, strands).Select(i => (int)G16(a1 + 4 * i)).ToArray() : [];
+        float SysByte(int o, float fallback) => o < r.Sys.Length ? r.Sys[o] / 255f : fallback;
         int boneCount = (int)r.U32(0x98);
         var bones = boneCount is > 0 and <= 4096 && r.SysOff(r.U64(0xA0)) is { } bo ? Enumerable.Range(0, boneCount).Select(i => r.U32(bo + 4 * i)).ToArray() : [];
         var indices = a4 > 0 && a4 + (long)strands * SkinSlots <= g.Length ? g.Slice(a4, strands * SkinSlots).ToArray() : new byte[strands * SkinSlots];
         var weights = a5 > 0 && a5 + (long)strands * SkinSlots <= g.Length ? g.Slice(a5, strands * SkinSlots).ToArray() : new byte[strands * SkinSlots];
         float width = Half(r.U16(0xF0)) is var w && float.IsFinite(w) && w is > 0 and < 0.01f ? w : 0f;
-        return new Groom(positions, strands, points, [.. roots], width, bones, indices, weights);
+        return new Groom(positions, strands, points, [.. roots], width, bones, indices, weights)
+        {
+            TriCounts = hasCounts ? [.. counts] : [],
+            Seed = G32(0x7C),
+            Lengths = lengths,
+            LengthVariation = (Half(G16(0x60)), Half(G16(0x62))),
+            PickSteps = Section(a3, 4),
+            Corners = Section(a0, 4),
+            GuideTriangles = guideTriangles,
+            RootUvs = rootUvs,
+            ClumpScale = (SysByte(0x12A, 1), SysByte(0x12B, 1)),
+            ClumpType = 0x12D < r.Sys.Length ? r.Sys[0x12D] : (byte)0,
+            ClumpSeed = G32(0x80),
+            Taper = r.Sys.Length >= 0x120 ? r.Sys.AsSpan(0x110, 16).ToArray() : [],
+            Profile = g.Length >= 0xA0 ? [.. g.Slice(0x90, 16).ToArray().Select(b => b / 255f)] : [],
+        };
     }
 
     public static DecodedMesh Ribbons(Groom groom, (uint Root, uint Tip)[] tone, int perTriangle, float minWidth, int seed)
     {
         int k = groom.PointsPerStrand;
-        var strands = new List<(int A, int B, int C, float WA, float WB)>();
-        for (int s = 0; s < groom.Strands; s++) strands.Add((s, s, s, 1f, 0f));
-        var random = new Random(seed);
-        for (int t = 0; t + 2 < groom.Roots.Length; t += 3)
-        {
-            if (Spread(groom, groom.Roots[t], groom.Roots[t + 1], groom.Roots[t + 2]) > MaxGuideSpread) continue;
-            for (int n = 0; n < perTriangle; n++)
-            {
-                float r1 = MathF.Sqrt(random.NextSingle()), r2 = random.NextSingle();
-                strands.Add((groom.Roots[t], groom.Roots[t + 1], groom.Roots[t + 2], 1 - r1, (1 - r2) * r1));
-            }
-        }
+        float share = MathF.Min(1f, CoatBudget / (float)Math.Max(1, HairGrowth.FullCount(groom) * k));
+        var strands = HairGrowth.Coat(groom, share) ?? Interpolated(groom, perTriangle, seed);
         var positions = new List<Vec3>(strands.Count * k * 2);
         var normals = new List<Vec3>(strands.Count * k * 2);
         var uvs = new List<Vec2>(strands.Count * k * 2);
@@ -83,8 +114,8 @@ public static class Grooms
         var joints = new List<ushort>(strands.Count * k * 8);
         var weights = new List<byte>(strands.Count * k * 8);
         var colours = new List<byte>(strands.Count * k * 8);
-        int variant = 0;
-        float baseWidth = MathF.Max(groom.Width * 4, minWidth);
+        float width = groom.Width > 0 ? groom.Width : DefaultWidth;
+        bool flatTaper = groom.Taper.Length != 16 || groom.Taper.All(t => t == 0);
         var valid = new bool[groom.Strands];
         for (int s = 0; s < groom.Strands; s++)
         {
@@ -97,27 +128,31 @@ public static class Grooms
             }
         }
         var rootNormals = RootNormals(groom);
-        foreach (var (a, b, c, wa, wb) in strands)
+        foreach (var strand in strands)
         {
+            var (a, b, c) = (strand.A, strand.B, strand.C);
             if (!valid[a] || !valid[b] || !valid[c]) continue;
-            var (rootColour, tipColour) = tone[variant++ % tone.Length];
-            var rootNormal = rootNormals[a] * wa + rootNormals[b] * wb + rootNormals[c] * (1 - wa - wb);
+            var (rootColour, tipColour) = tone[strand.Variant % tone.Length];
+            float wa = strand.Weights.X, wb = strand.Weights.Y, wc = strand.Weights.Z;
+            var rootNormal = rootNormals[a] * wa + rootNormals[b] * wb + rootNormals[c] * wc;
             rootNormal = rootNormal.LengthSquared() > 1e-12f ? Vector3.Normalize(rootNormal) : Vector3.UnitZ;
-            float wc = 1 - wa - wb;
             var (sj, sw) = Skin(groom, wa >= wb && wa >= wc ? a : wb >= wc ? b : c);
             uint first = (uint)positions.Count;
+            var line = strand.Points;
+            var tangent = Vector3.UnitZ;
             for (int i = 0; i < k; i++)
             {
-                var p = groom.Points[a * k + i] * wa + groom.Points[b * k + i] * wb + groom.Points[c * k + i] * wc;
-                var q = i + 1 < k ? groom.Points[a * k + i + 1] * wa + groom.Points[b * k + i + 1] * wb + groom.Points[c * k + i + 1] * wc : p + (p - (groom.Points[a * k + i - 1] * wa + groom.Points[b * k + i - 1] * wb + groom.Points[c * k + i - 1] * wc));
-                var tangent = q - p;
-                tangent = tangent.LengthSquared() > 1e-12f ? Vector3.Normalize(tangent) : Vector3.UnitZ;
+                var p = line[i];
+                var step = i + 1 < k ? line[i + 1] - p : p - line[i - 1];
+                if (step.LengthSquared() > 1e-12f) tangent = Vector3.Normalize(step);
                 var side = Vector3.Cross(tangent, rootNormal);
                 if (side.LengthSquared() < 1e-8f) side = Vector3.Cross(tangent, Vector3.UnitX);
-                side = Vector3.Normalize(side) * (baseWidth * (1 - 0.7f * i / Math.Max(1, k - 1)) * 0.5f);
                 float along = i / (float)Math.Max(1, k - 1);
+                float taper = flatTaper ? 1 - 0.6f * along : MathF.Max(groom.Taper[Math.Min((int)(along * 15), 15)] / 255f, 0.15f);
+                float half = width * 0.5f * taper / share;
                 var colour = Ramp(rootColour, tipColour, along);
-                foreach (var (v, across) in new[] { (p - side, 0f), (p + side, 1f) })
+                colour[3] = (byte)Math.Clamp(MathF.Round(half / MaxHalfWidth * 255), 1, 255);
+                foreach (var (v, across) in new[] { (p, 0f), (p, 1f) })
                 {
                     colours.AddRange(colour);
                     uvs.Add(new Vec2(across, along));
@@ -145,6 +180,36 @@ public static class Grooms
             VertexTint = [.. colours],
             Texture = Solid(),
         };
+    }
+
+    private const float CoatBudget = 750_000f;
+    private const float DefaultWidth = 0.0003f;
+    private const float MaxHalfWidth = 0.001f;
+
+    private static List<GrownStrand> Interpolated(Groom groom, int perTriangle, int seed)
+    {
+        int k = groom.PointsPerStrand;
+        var strands = new List<GrownStrand>();
+        Vector3[] Line(int a, int b, int c, Vector3 w)
+        {
+            var line = new Vector3[k];
+            for (int i = 0; i < k; i++) line[i] = groom.Points[a * k + i] * w.X + groom.Points[b * k + i] * w.Y + groom.Points[c * k + i] * w.Z;
+            return line;
+        }
+        for (int s = 0; s < groom.Strands; s++) strands.Add(new GrownStrand(Line(s, s, s, Vector3.UnitX), s, s, s, Vector3.UnitX, (byte)(s & 3)));
+        var random = new Random(seed);
+        for (int t = 0; t + 2 < groom.Roots.Length; t += 3)
+        {
+            if (Spread(groom, groom.Roots[t], groom.Roots[t + 1], groom.Roots[t + 2]) > MaxGuideSpread) continue;
+            for (int n = 0; n < perTriangle; n++)
+            {
+                float r1 = MathF.Sqrt(random.NextSingle()), r2 = random.NextSingle();
+                var w = new Vector3(1 - r1, (1 - r2) * r1, r2 * r1);
+                int a = groom.Roots[t], b = groom.Roots[t + 1], c = groom.Roots[t + 2];
+                strands.Add(new GrownStrand(Line(a, b, c, w), a, b, c, w, (byte)(strands.Count & 3)));
+            }
+        }
+        return strands;
     }
 
     private static Vector3[] RootNormals(Groom groom)
