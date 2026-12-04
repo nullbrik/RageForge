@@ -49,6 +49,14 @@ public static class AwcDecoder
         return result;
     }
 
+    public static DecodedAudio? DecodeStream(byte[] data, AwcStream stream) => stream switch
+    {
+        { Music: true } => null,
+        { Codec: AwcCodec.Pcm16 or AwcCodec.Float32 } => AwcStreams.DecodePcm(data, stream),
+        { Codec: AwcCodec.Opus, Data: { } d } => DecodePackets(Packets(data.AsMemory(d.Offset, d.Size)), 0),
+        _ => null,
+    };
+
     public static List<ReadOnlyMemory<byte>> PacketsOf(ReadOnlyMemory<byte> frames) => Packets(frames);
 
     private static List<ReadOnlyMemory<byte>> Packets(ReadOnlyMemory<byte> frames)
