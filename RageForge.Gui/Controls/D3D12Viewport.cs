@@ -207,6 +207,7 @@ public sealed partial class D3D12Viewport : NativeControlHost, IViewportLook
         {
             _renderer = new D3D12Renderer();
             _renderer.Attach(_window, _pixelWidth, _pixelHeight);
+            AttachWorld(_renderer);
             UploadScene();
         }
         catch (Exception e) when (e is InvalidOperationException or NotSupportedException or SharpGen.Runtime.SharpGenException or FileNotFoundException or DllNotFoundException)
@@ -244,6 +245,7 @@ public sealed partial class D3D12Viewport : NativeControlHost, IViewportLook
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
+        OnWorldPropertyChanged(change);
         if (change.Property == MeshesProperty)
         {
             UploadScene();
@@ -315,6 +317,7 @@ public sealed partial class D3D12Viewport : NativeControlHost, IViewportLook
 
     public void ResetView()
     {
+        if (ResetWorldView()) return;
         _yaw = 0.7f;
         _pan = Vector3.Zero;
         if (StartView is { } start && Meshes is not null)
@@ -347,6 +350,11 @@ public sealed partial class D3D12Viewport : NativeControlHost, IViewportLook
         double now = _clock.Elapsed.TotalSeconds;
         float dt = (float)Math.Clamp(now - _lastFrame, 0, 0.1);
         _lastFrame = now;
+        if (WorldActive)
+        {
+            RenderWorldFrame(renderer, now, dt);
+            return;
+        }
         bool moving = ApplyMovement(dt);
         var frame = new FrameRequest
         {
@@ -484,7 +492,7 @@ public sealed partial class D3D12Viewport : NativeControlHost, IViewportLook
         if (_keys.Contains(0x45) || _keys.Contains(0x20)) move += Vector3.UnitY;
         if (_keys.Contains(0x43)) move -= Vector3.UnitY;
         if (move == Vector3.Zero) return false;
-        float speed = MathF.Max(_radius * 0.35f, 2f) * (_keys.Contains(0x10) ? 4f : 1f) * (_keys.Contains(0x11) ? 0.25f : 1f);
+        float speed = WorldMoveSpeed() * (_keys.Contains(0x10) ? 4f : 1f) * (_keys.Contains(0x11) ? 0.25f : 1f);
         _pan += Vector3.Normalize(move) * speed * dt;
         return true;
     }
@@ -515,7 +523,8 @@ public sealed partial class D3D12Viewport : NativeControlHost, IViewportLook
         {
             var right = new Vector3(MathF.Cos(_yaw), 0, -MathF.Sin(_yaw));
             float k = _distance * 0.0015f;
-            _pan += (-right * dx + Vector3.UnitY * dy) * k;
+            var ahead = -new Vector3(MathF.Sin(_yaw), 0, MathF.Cos(_yaw));
+            _pan += (-right * dx + (_streaming ? ahead : Vector3.UnitY) * dy) * k;
         }
         else
         {
@@ -527,7 +536,7 @@ public sealed partial class D3D12Viewport : NativeControlHost, IViewportLook
 
     private void Wheel(int delta)
     {
-        _distance = Math.Clamp(_distance * (delta > 0 ? 1f / 1.1f : 1.1f), MathF.Min(_radius * 0.05f, 1f), _radius * 40f);
+        _distance = Math.Clamp(_distance * (delta > 0 ? 1f / 1.1f : 1.1f), MathF.Min(_radius * 0.05f, 1f), WorldMaxDistance());
         RequestFrame();
     }
 }
