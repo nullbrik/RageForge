@@ -38,6 +38,9 @@ static class Gta6ExportCommands
         Console.WriteLine("Export:");
         Console.WriteLine("  rageforge export <gameRoot> <name> <outDir> [--model] [--parts] [--textures] [--raw]");
         Console.WriteLine("                                                   Export a model, or a character with its default outfit (default: --model)");
+        Console.WriteLine("      [--obj | --obj-only] [--lod 0|1|2|3|0,2|all] [--tint <row>] [--no-layers]");
+        Console.WriteLine("      character: [--body-shape <control=value,...>] [--body-shape-preset <name|list|none>] [--pose <preset|arm_l=raise/swing,...>]");
+        Console.WriteLine("                 [--expr <control=weight,...>|list] [--no-morphs] [--head-skin <n>] [--clip <dictionary>/<clip>]... [--anim-only] [--in-place]");
         Console.WriteLine("  rageforge extract <gameRoot> <name|filter|archive> <outDir>  Copy indexed files as they are");
         Console.WriteLine("  rageforge textures <gameRoot> <name> [outDir]    List or export the textures of a texture dictionary or model as PNG");
         Console.WriteLine("  rageforge ttpf export <store.ttpf> <outDir> [hash] [--dds]  Export the textures of a store as PNG (and DDS)");
@@ -64,24 +67,104 @@ static class Gta6ExportCommands
             ?? all.Where(e => e.Name.Equals(name, StringComparison.OrdinalIgnoreCase) && accept(e)).MaxBy(e => e.Size);
     }
 
-    private static Gta5ModelExport Options(string[] options)
+    private static (Gta5ModelExport What, Gta6ExportOptions Options) Options(string[] options)
     {
         var what = Gta5ModelExport.None;
-        foreach (var o in options)
-            what |= o switch
+        var o = new Gta6ExportOptions();
+        var clips = new List<string>();
+        string Next(ref int i)
+        {
+            if (i + 1 >= options.Length) throw new InvalidOperationException($"{options[i]} needs a value");
+            return options[++i];
+        }
+        int Number(ref int i)
+        {
+            string name = options[i], text = Next(ref i);
+            return int.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int n) ? n : throw new InvalidOperationException($"{name} expects a number, got '{text}'");
+        }
+        for (int i = 0; i < options.Length; i++)
+        {
+            switch (options[i])
             {
-                "--model" => Gta5ModelExport.Model,
-                "--parts" => Gta5ModelExport.Parts,
-                "--textures" => Gta5ModelExport.Textures,
-                "--raw" => Gta5ModelExport.Raw,
-                _ => throw new InvalidOperationException($"unknown option {o}"),
-            };
-        return what == Gta5ModelExport.None ? Gta5ModelExport.Model : what;
+                case "--model": what |= Gta5ModelExport.Model; break;
+                case "--parts": what |= Gta5ModelExport.Parts; break;
+                case "--textures": what |= Gta5ModelExport.Textures; break;
+                case "--raw": what |= Gta5ModelExport.Raw; break;
+                case "--obj": o = o with { Obj = true }; break;
+                case "--obj-only": o = o with { ObjOnly = true }; break;
+                case "--lod":
+                {
+                    var (lods, all) = Gta6ExportOptions.ParseLods(Next(ref i));
+                    o = o with { Lods = lods, AllLods = all };
+                    break;
+                }
+                case "--tint": o = o with { TintRow = Number(ref i) }; break;
+                case "--no-layers": o = o with { Layers = false }; break;
+                case "--body-shape": o = o with { BodyShape = Next(ref i) }; break;
+                case "--body-shape-preset": o = o with { BodyPreset = Next(ref i) }; break;
+                case "--pose": o = o with { Pose = Next(ref i) }; break;
+                case "--expr":
+                {
+                    string text = Next(ref i);
+                    o = text.Equals("list", StringComparison.OrdinalIgnoreCase)
+                        ? o with { Expressions = new Dictionary<string, float> { ["list"] = 0 } }
+                        : o with { Expressions = Gta6ExportOptions.Weights(text) };
+                    break;
+                }
+                case "--no-morphs": o = o with { Morphs = false }; break;
+                case "--head-skin": o = o with { HeadSkin = Number(ref i) }; break;
+                case "--clip": clips.AddRange(Next(ref i).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)); break;
+                case "--anim-only": o = o with { AnimOnly = true }; break;
+                case "--in-place": o = o with { InPlace = true }; break;
+                default: throw new InvalidOperationException($"unknown option {options[i]}");
+            }
+        }
+        o = o with { Clips = clips };
+        return (what == Gta5ModelExport.None ? Gta5ModelExport.Model : what, o);
+    }
+
+    private static int ExportCharacter(Gta6PedKit kit, RageForge.Gta6.Peds.PedCharacter character, string root, string outDir, Gta5ModelExport what, Gta6ExportOptions options,
+        IProgress<string> progress, out Gta5ExportResult result)
+    {
+        result = new Gta5ExportResult(0, 0);
+        if (options.BodyPreset is { } p && p.Equals("list", StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (var preset in kit.BodyRigs?.Presets ?? [])
+                Console.WriteLine($"{preset.Key,-48} {string.Join(", ", preset.Controls.Where(c => c.Value != 0).Select(c => $"{c.Control}={c.Value:0.###}"))}");
+            return 0;
+        }
+        var catalog = TextureCatalog.Build(root);
+        var bodies = kit.Bodies();
+        if (options.Expressions.ContainsKey("list"))
+        {
+            var ped = kit.Assemble(character, catalog);
+            var look = Gta6PedLook.Prepare(ped, Gta6Glb.PedRig(ped, bodies), bodies, kit, options with { Expressions = new Dictionary<string, float>() });
+            if (look.Expressions is not { } er)
+            {
+                Console.Error.WriteLine($"{character.Name}: no facial expression rig.");
+                return 1;
+            }
+            foreach (var c in er.Controls.Concat(er.PoseControls)) Console.WriteLine(c);
+            return 0;
+        }
+        IReadOnlyList<int> levels = options.AllLods ? [.. Enumerable.Range(0, kit.LodCount(character))] : options.Lods ?? [0];
+        if (levels.Count == 0) levels = [0];
+        int files = 0, failed = 0;
+        foreach (int lod in levels)
+        {
+            var ped = kit.Assemble(character, catalog, lod);
+            string suffix = levels.Count > 1 || lod != 0 ? $"_lod{lod}" : "";
+            var r = Gta6ModelExporter.ExportPed(ped, root, bodies, outDir, what, progress, CancellationToken.None, options, kit, catalog, suffix);
+            files += r.Files;
+            failed += r.Failed;
+        }
+        result = new Gta5ExportResult(files, failed);
+        return -1;
     }
 
     private static int Export(string root, string name, string outDir, string[] options)
     {
-        var what = Options(options);
+        var (what, exportOptions) = Options(options);
         RageForge.Gta6.Rpf9.TocCipher.Use(root);
         try
         {
@@ -101,9 +184,8 @@ static class Gta6ExportCommands
             string label;
             if (kit is not null && character is not null)
             {
-                var catalog = TextureCatalog.Build(root);
-                var ped = kit.Assemble(character, catalog);
-                result = Gta6ModelExporter.ExportPed(ped, root, kit.Bodies(), outDir, what, progress, CancellationToken.None);
+                int code = ExportCharacter(kit, character, root, outDir, what, exportOptions, progress, out result);
+                if (code >= 0) return code;
                 label = $"{character.Name} ({character.KindLabel}, {character.Pieces.Count} parts)";
             }
             else if (entry is not null && model)
@@ -111,8 +193,10 @@ static class Gta6ExportCommands
                 var catalog = TextureCatalog.Build(root);
                 if (what.HasFlag(Gta5ModelExport.Parts))
                     Console.Error.WriteLine($"{entry.Display} is a single model: --parts applies to characters only.");
+                if (exportOptions.Shaped)
+                    Console.Error.WriteLine($"{entry.Display} is a single model: body shape, pose, expressions, head skin and clips apply to characters only.");
                 result = Gta6ModelExporter.Export(entry, root, catalog, Gta6ModelExporter.SkeletonReference(root, all, entry), outDir, what, progress, CancellationToken.None,
-                    VehicleAttachments(root, all));
+                    VehicleAttachments(root, all), exportOptions);
                 label = entry.Display;
             }
             else

@@ -136,6 +136,7 @@ public sealed class DecodedMesh
     }
     public ulong? NormalHash { get; set; }
     public MaterialPass Pass { get; set; }
+    public bool IsCable { get; init; }
 
     public DecodedMesh WithIndices(List<uint> indices)
     {
@@ -341,6 +342,32 @@ public static class MeshDecode
 
         var (indices, dropped) = DecodeMeshlets(ib, v);
 
+        if (h.FloatPositions && normals is null && Stream(2) is { Fmt: 0x63 } fs && fs.Off + 12 * v <= blob.Length)
+        {
+            var directions = new List<Vec3>(v);
+            for (int i = 0; i < v; i++)
+                directions.Add(new Vec3(F32(blob, fs.Off + 12 * i), F32(blob, fs.Off + 12 * i + 4), F32(blob, fs.Off + 12 * i + 8)));
+            var side = uvs.FirstOrDefault(u => u.Item1 == 3).Item2;
+            if (Cable.Widen(positions, directions, side, indices) is { } ribbon)
+                return new DecodedMesh
+                {
+                    Positions = ribbon.Positions,
+                    Normals = ribbon.Normals,
+                    Uvs = [.. uvs.Select(x => (x.Item1, Cable.Twice(x.Item2)))],
+                    Colors = Cable.Twice(colors),
+                    Regions = Cable.Twice(regions),
+                    Colors1 = Cable.Twice(colors1),
+                    Indices = ribbon.Indices,
+                    Dropped = dropped,
+                    IsCable = true,
+                };
+            normals = [.. directions.Select(d =>
+            {
+                float l = MathF.Max(MathF.Sqrt(d.X * d.X + d.Y * d.Y + d.Z * d.Z), 1e-12f);
+                return new Vec3(d.X / l, d.Y / l, d.Z / l);
+            })];
+        }
+
         int mode = h.FloatPositions ? 2 : (0x6c + 4 <= blob.Length ? (int)U32(blob, 0x6c) : 2);
         int hinted = mode switch { 1 => 1, 0 => 4, _ => 0 };
 
@@ -441,5 +468,60 @@ public static class MeshDecode
             Weights = skin?.Weights,
             Links = Stream(Skinning.JointsSlot) is { Fmt: 0x8c } ls && ls.Off + 16L * v <= blob.Length ? blob.Slice(ls.Off, 16 * v).ToArray() : null,
         };
+    }
+}
+
+public static class Cable
+{
+    public const float Radius = 0.02f;
+
+    public sealed record Ribbon(List<Vec3> Positions, List<Vec3> Normals, List<uint> Indices);
+
+    public static List<T> Twice<T>(List<T> list) => [.. list, .. list];
+
+    public static byte[]? Twice(byte[]? data) => data is null ? null : [.. data, .. data];
+
+    private static Vec3? Unit(Vec3 a)
+    {
+        float l = MathF.Sqrt(a.X * a.X + a.Y * a.Y + a.Z * a.Z);
+        return l < 1e-6f ? null : new Vec3(a.X / l, a.Y / l, a.Z / l);
+    }
+
+    private static Vec3 Cross(Vec3 a, Vec3 b) => new(a.Y * b.Z - a.Z * b.Y, a.Z * b.X - a.X * b.Z, a.X * b.Y - a.Y * b.X);
+
+    public static Ribbon? Widen(List<Vec3> positions, List<Vec3> directions, List<Vec2>? side, List<uint> indices, float radius = Radius)
+    {
+        int v = positions.Count;
+        if (v < 4 || side is null || side.Count != v || directions.Count != v) return null;
+        if (side.Any(s => MathF.Abs(MathF.Abs(s.U) - 1f) >= 1e-3f)) return null;
+        var seen = new Dictionary<(uint, uint, uint), int>();
+        foreach (var p in positions)
+        {
+            var key = (BitConverter.SingleToUInt32Bits(p.X), BitConverter.SingleToUInt32Bits(p.Y), BitConverter.SingleToUInt32Bits(p.Z));
+            seen[key] = seen.GetValueOrDefault(key) + 1;
+        }
+        if (seen.Values.Any(c => c != 2)) return null;
+        var flat = new List<Vec3>(2 * v);
+        var flatNormals = new List<Vec3>(2 * v);
+        var upright = new List<Vec3>(v);
+        var uprightNormals = new List<Vec3>(v);
+        for (int i = 0; i < v; i++)
+        {
+            var t = Unit(directions[i]) ?? new Vec3(1, 0, 0);
+            var across = Unit(Cross(t, new Vec3(0, 0, 1))) ?? new Vec3(1, 0, 0);
+            var up = Unit(Cross(across, t)) ?? new Vec3(0, 0, 1);
+            var p = positions[i];
+            float s = side[i].U * radius;
+            flat.Add(new Vec3(p.X + s * across.X, p.Y + s * across.Y, p.Z + s * across.Z));
+            flatNormals.Add(up);
+            upright.Add(new Vec3(p.X + s * up.X, p.Y + s * up.Y, p.Z + s * up.Z));
+            uprightNormals.Add(across);
+        }
+        flat.AddRange(upright);
+        flatNormals.AddRange(uprightNormals);
+        var all = new List<uint>(indices.Count * 2);
+        all.AddRange(indices);
+        all.AddRange(indices.Select(i => i + (uint)v));
+        return new Ribbon(flat, flatNormals, all);
     }
 }
