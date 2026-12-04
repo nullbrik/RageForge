@@ -8,7 +8,7 @@ using RageForge.Gta6.World;
 
 namespace RageForge.Gta6.Peds;
 
-public sealed record PieceLook(uint Layer, IReadOnlyList<(uint Layer, byte[] Mask)> Hides);
+public sealed record PieceLook(uint Layer, IReadOnlyList<(uint Layer, byte[] Mask)> Hides, uint LayerSet = 0);
 
 public readonly record struct WardrobePart(IndexEntry Entry, uint Preset, uint Tone, ulong Albedo = 0, ulong Normal = 0, ulong Material = 0, PieceLook? Look = null);
 
@@ -274,7 +274,7 @@ public sealed class ModelWardrobes
                 if (Drawable(meta, items, item) is { } part)
                 {
                     var (albedo, normal, material) = SkinOf(meta, items, item);
-                    parts.Add(new(part, PresetOf(meta, items, item), ToneOf(meta, items, item), albedo, normal, material, LookOf(meta, items, item, want)));
+                    parts.Add(new(part, PresetOf(meta, items, item), TagOf(meta, items, item, HairToneTag), albedo, normal, material, LookOf(meta, items, item, want)));
                 }
             }
             else if (_variations.TryGetValue(id, out var other))
@@ -317,6 +317,7 @@ public sealed class ModelWardrobes
     private static PieceLook LookOf(MetaReader meta, Dictionary<uint, int> items, int item, uint want)
     {
         var r = meta.Resource;
+        int first = item;
         var def = meta.Struct(StateStruct);
         int nameAt = def is not null && MetaReader.Member(def, StateName) is { } n ? n.Offset : 0;
         int layerAt = def is not null && MetaReader.Member(def, StateLayer) is { } l ? l.Offset : -1;
@@ -346,7 +347,7 @@ public sealed class ModelWardrobes
             uint parent = r.U32(item + 4);
             if (parent == 0 || !items.TryGetValue(parent, out item)) break;
         }
-        return new PieceLook(layer, hides ?? []);
+        return new PieceLook(layer, hides ?? [], TagOf(meta, items, first, HairTag));
     }
 
     private static List<(uint, byte[])> Masks(MetaReader meta, int state)
@@ -362,14 +363,14 @@ public sealed class ModelWardrobes
         return list;
     }
 
-    private static uint ToneOf(MetaReader meta, Dictionary<uint, int> items, int item)
+    private static uint TagOf(MetaReader meta, Dictionary<uint, int> items, int item, uint key)
     {
         var r = meta.Resource;
         for (int guard = 0; guard < 8; guard++)
         {
             foreach (var (entry, def) in meta.Map(ItemStruct, item, Tags))
             {
-                if (r.U32(entry + (MetaReader.Member(def, TagKey)?.Offset ?? 0)) != HairToneTag) continue;
+                if (r.U32(entry + (MetaReader.Member(def, TagKey)?.Offset ?? 0)) != key) continue;
                 foreach (uint value in meta.U32Array(def, entry, TagValues))
                     if (value != 0) return value;
             }

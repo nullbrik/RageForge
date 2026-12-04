@@ -129,7 +129,30 @@ public static class PedAssembler
                 }
             }
         }
+        if (clothing is not null) PaintUnderHair(character, pieces, clothing, catalog);
         return new AssembledPed(character, pieces, source, [.. skeletons.SelectMany(s => s)]);
+    }
+
+    private static readonly string[] BodyHair = ["bodyhair", "genital", "armpit", "leghair", "chesthair"];
+
+    private static void PaintUnderHair(PedCharacter character, IReadOnlyList<DecodedMesh>[] pieces, ClothingLibrary clothing, TextureCatalog catalog)
+    {
+        var paints = new List<HairPaint>();
+        foreach (var piece in character.Pieces)
+        {
+            if (piece.Tone == 0 || BodyHair.Any(w => piece.Name.Contains(w, StringComparison.OrdinalIgnoreCase))) continue;
+            string name = piece.Name.ToLowerInvariant();
+            if (name.EndsWith("_full", StringComparison.Ordinal)) name = name[..^5];
+            uint set = piece.Look is { LayerSet: not 0 } look ? look.LayerSet : RageForge.Core.Hashing.Joaat.Hash(name);
+            paints.AddRange(clothing.UnderPaints(set, piece.Tone, 0));
+        }
+        if (paints.Count == 0) return;
+        var heads = Enumerable.Range(0, pieces.Length).Where(i => character.Pieces[i].Slot == PedSlot.Head).SelectMany(i => pieces[i])
+            .Where(m => !m.Strands && m.Texture is not null).GroupBy(m => m.Texture!.Value.Key);
+        foreach (var group in heads)
+            if (HairUnderPaint.Bake(group.First().Texture!.Value, [.. group], paints, catalog.Decode) is { } painted)
+                foreach (var m in group)
+                    Apply(m, painted, painted.Key);
     }
 
     private static (DecodedTexture Normal, DecodedTexture Control)? SkinDetail(DecodedMesh m, TextureCatalog catalog)
