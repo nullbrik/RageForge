@@ -16,6 +16,8 @@ public sealed record AssembledPed(PedCharacter Character, IReadOnlyList<IReadOnl
 public static class PedAssembler
 {
     public const uint MaterialMaskParam = 0x739e_3d0d;
+    public const uint SpecularParam = 0xc6f4_6e79;
+    public const uint MaterialIdParam = 0x8adb_8480;
     private const ulong SkinKey = 0x534b_494e_0000_0000;
     private const ulong ClothKey = 0x434c_4f54_0000_0000;
     private const int SkinTexels = 4;
@@ -24,7 +26,7 @@ public static class PedAssembler
     private const float RootExtent = 0.12f;
     private const float RootHeight = -0.85f;
 
-    public static AssembledPed Assemble(string gameRoot, PedCharacter character, TextureCatalog catalog, FacePresets faces, Wardrobe? wardrobe = null)
+    public static AssembledPed Assemble(string gameRoot, PedCharacter character, TextureCatalog catalog, FacePresets faces, Wardrobe? wardrobe = null, ClothingLibrary? clothing = null)
     {
         var pieces = new IReadOnlyList<DecodedMesh>[character.Pieces.Count];
         var skeletons = new List<Skeleton>[character.Pieces.Count];
@@ -66,6 +68,9 @@ public static class PedAssembler
                 }
                 else if (slot == PedSlot.Skin && skin is { } s)
                     Apply(m, s, SkinKey ^ face!.Value.Albedo);
+                else if (slot == PedSlot.Clothing && clothing is not null && character.Pieces[i].Preset is var preset and not 0 && clothing.Has(preset)
+                    && Garment(m, catalog, clothing.ColoursOf(preset), preset, cloth) is { } garment)
+                    Apply(m, garment, garment.Key);
                 else if (m.TextureParams.FirstOrDefault(p => p.Param == MaterialMaskParam) is { Hash: not 0 } mask)
                 {
                     ulong key = ClothKey ^ mask.Hash ^ rampKey;
@@ -128,6 +133,54 @@ public static class PedAssembler
             rgba[4 * k + 3] = 255;
         }
         return new DecodedTexture { Rgba = rgba, Width = SkinTexels, Height = SkinTexels, Mip = 0, Key = SkinKey ^ face.Key };
+    }
+
+    private static DecodedTexture? Garment(DecodedMesh m, TextureCatalog catalog, uint?[] colours, uint preset, Dictionary<ulong, DecodedTexture?> cache)
+    {
+        ulong shadeHash = m.TextureParams.FirstOrDefault(p => p.Param == SpecularParam).Hash;
+        if (shadeHash == 0) shadeHash = m.TextureParams.FirstOrDefault(p => p.Param == MaterialMaskParam).Hash;
+        ulong idsHash = m.TextureParams.FirstOrDefault(p => p.Param == MaterialIdParam).Hash;
+        if (shadeHash == 0) return null;
+        uint fallback = colours.FirstOrDefault(c => c is not null) ?? 0x808080u;
+        uint ColourOf(int sub) => colours[Math.Clamp(sub, 0, colours.Length - 1)] ?? colours[0] ?? fallback;
+        if (idsHash == 0 && m.Colors is { } raw && raw.Length == 4 * m.Positions.Count)
+        {
+            var tint = new byte[raw.Length];
+            for (int v = 0; v < m.Positions.Count; v++)
+                BitConverter.TryWriteBytes(tint.AsSpan(4 * v, 4), ColourOf((raw[4 * v + 1] - 2) / 4) | 0xff00_0000);
+            m.Tint = null;
+            m.VertexTint = tint;
+        }
+        ulong key = ClothKey ^ shadeHash ^ (idsHash * 31) ^ ((ulong)preset << 17) ^ (idsHash == 0 ? 1UL : 0UL);
+        if (cache.TryGetValue(key, out var known)) return known;
+        DecodedTexture? result = null;
+        if (catalog.Decode(shadeHash) is { } shade)
+        {
+            var ids = idsHash != 0 ? catalog.Decode(idsHash) : null;
+            var rgba = new byte[shade.Rgba.Length];
+            for (int y = 0, o = 0; y < shade.Height; y++)
+                for (int x = 0; x < shade.Width; x++, o += 4)
+                {
+                    float g = shade.Rgba[o + 1] / 125f;
+                    uint c = 0xffffff;
+                    if (ids is { } id)
+                    {
+                        int ix = (int)(x * id.Width / shade.Width), iy = (int)(y * id.Height / shade.Height);
+                        c = ColourOf((id.Rgba[4 * (iy * (int)id.Width + ix)] * 63 + 127) / 255);
+                    }
+                    else if (m.VertexTint is null)
+                    {
+                        c = fallback;
+                    }
+                    rgba[o] = (byte)Math.Min(255f, (c & 0xff) * g);
+                    rgba[o + 1] = (byte)Math.Min(255f, ((c >> 8) & 0xff) * g);
+                    rgba[o + 2] = (byte)Math.Min(255f, ((c >> 16) & 0xff) * g);
+                    rgba[o + 3] = 255;
+                }
+            result = new DecodedTexture { Rgba = rgba, Width = shade.Width, Height = shade.Height, Mip = 0, Key = key };
+        }
+        cache[key] = result;
+        return result;
     }
 
     public static DecodedTexture Cloth(DecodedTexture mask, ulong key, uint[]? ramp = null)

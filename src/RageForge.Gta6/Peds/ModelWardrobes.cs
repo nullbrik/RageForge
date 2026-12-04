@@ -198,11 +198,13 @@ public sealed class ModelWardrobes
         return _outfits.FirstOrDefault(l => l.Length > 0 && own.Contains(l[0])) is { } list ? list : [];
     }
 
-    public List<IndexEntry>? Parts(ulong modelId, uint variation = 0)
+    public List<IndexEntry>? Parts(ulong modelId, uint variation = 0) => Dressed(modelId, variation)?.Select(p => p.Entry).ToList();
+
+    public List<(IndexEntry Entry, uint Preset)>? Dressed(ulong modelId, uint variation = 0)
     {
-        if (_models.TryGetValue(modelId, out var direct)) return [direct];
+        if (_models.TryGetValue(modelId, out var direct)) return [(direct, 0)];
         if (!_byFileId.TryGetValue(modelId, out var wardrobe)) return null;
-        if (wardrobe.Tag is "dr" or "ft") return [wardrobe];
+        if (wardrobe.Tag is "dr" or "ft") return [(wardrobe, 0)];
         if (Meta(wardrobe) is not { } meta || !meta.Has(VariationStruct)) return null;
         var own = meta.Objects(VariationStruct).Select(o => meta.Resource.U32(o)).ToList();
         var ownSet = own.ToHashSet();
@@ -210,15 +212,15 @@ public sealed class ModelWardrobes
         if (variation != 0 && _variations.ContainsKey(variation)) candidates.Add(variation);
         if (_outfits.FirstOrDefault(l => l.Length > 0 && ownSet.Contains(l[0])) is { } list) candidates.AddRange(list);
         candidates.AddRange(own);
-        List<IndexEntry>? first = null;
+        List<(IndexEntry, uint)>? first = null;
         foreach (uint start in candidates.Distinct().Take(64))
         {
-            var parts = new List<IndexEntry>();
+            var parts = new List<(IndexEntry Entry, uint Preset)>();
             Collect(wardrobe, start, parts, [], 0);
-            parts = [.. parts.Distinct()];
+            parts = [.. parts.DistinctBy(p => p.Entry)];
             if (parts.Count == 0) continue;
             first ??= parts;
-            if (parts.Any(p => IsGarment(p.Name))) return parts;
+            if (parts.Any(p => IsGarment(p.Entry.Name))) return parts;
         }
         return first;
     }
@@ -236,7 +238,7 @@ public sealed class ModelWardrobes
 
     public static bool IsGarment(string name) => !BodyWords.Any(w => name.Contains(w, StringComparison.OrdinalIgnoreCase));
 
-    private void Collect(IndexEntry wardrobe, uint variation, List<IndexEntry> parts, HashSet<uint> seen, int depth)
+    private void Collect(IndexEntry wardrobe, uint variation, List<(IndexEntry Entry, uint Preset)> parts, HashSet<uint> seen, int depth)
     {
         if (depth > 6 || !seen.Add(variation)) return;
         if (Meta(wardrobe) is not { } meta) return;
@@ -254,13 +256,24 @@ public sealed class ModelWardrobes
             uint id = r.U32(link);
             if (items.TryGetValue(id, out int item))
             {
-                if (Drawable(meta, items, item) is { } part) parts.Add(part);
+                if (Drawable(meta, items, item) is { } part) parts.Add((part, PresetOf(meta, items, item)));
             }
             else if (_variations.TryGetValue(id, out var other))
             {
                 Collect(other, id, parts, seen, depth + 1);
             }
         }
+    }
+
+    private static uint PresetOf(MetaReader meta, Dictionary<uint, int> items, int item)
+    {
+        for (int guard = 0; guard < 8; guard++)
+        {
+            if (meta.U32(ItemStruct, item, MaterialPreset) is { } preset and not 0 && !items.ContainsKey(preset)) return preset;
+            uint parent = meta.Resource.U32(item + 4);
+            if (parent == 0 || !items.TryGetValue(parent, out item)) return 0;
+        }
+        return 0;
     }
 
     private IndexEntry? Drawable(MetaReader meta, Dictionary<uint, int> items, int item)

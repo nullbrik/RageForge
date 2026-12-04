@@ -65,9 +65,8 @@ public static class SceneCast
     {
         uint key = Joaat.Hash(handle);
         var ped = objects.FirstOrDefault(o => o.Key == key && o.Kind == SceneObjectKind.Ped);
-        if (ped is { Model: not 0 } && wardrobes?.Parts(ped.Model) is { Count: > 0 } parts)
-            return new CastMember(handle, ped, new PedCharacter(handle, PedKind.Cutscene, string.Empty,
-                [.. parts.Select(p => new PedPiece(p, ModelWardrobes.IsGarment(p.Name) ? PedSlot.Clothing : PedSlot.Part))]), CastMatch.Wardrobe);
+        if (ped is { Model: not 0 } && wardrobes?.Dressed(ped.Model) is { Count: > 0 } parts)
+            return new CastMember(handle, ped, PedLibrary.FromParts(handle, handle, parts, ped.Model) with { Kind = PedKind.Cutscene }, CastMatch.Wardrobe);
         if (ped is { Model: not 0 } && library.FirstOrDefault(c => Murmur3.NameId(c.Name.ToLowerInvariant()) == ped.Model) is { } exact)
             return new CastMember(handle, ped, exact, CastMatch.Model);
         if (library.FirstOrDefault(c => c.Name.Equals("cs_" + handle, StringComparison.OrdinalIgnoreCase) || c.Name.Equals(handle, StringComparison.OrdinalIgnoreCase)) is { } named)

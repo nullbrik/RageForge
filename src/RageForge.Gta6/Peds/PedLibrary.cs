@@ -25,7 +25,7 @@ public enum PedSlot
     Part,
 }
 
-public sealed record PedPiece(IndexEntry Entry, PedSlot Slot)
+public sealed record PedPiece(IndexEntry Entry, PedSlot Slot, uint Preset = 0)
 {
     public string Name => Entry.Name;
 }
@@ -91,22 +91,22 @@ public static partial class PedLibrary
         var dressed = new List<PedCharacter>();
         foreach (var model in wardrobes.Models)
         {
-            if (wardrobes.Parts(model.Id) is not { Count: > 0 } parts) continue;
-            dressed.Add(FromParts(Label(model, parts), model.Name, parts, model.Id));
+            if (wardrobes.Dressed(model.Id) is not { Count: > 0 } parts) continue;
+            dressed.Add(FromParts(Label(model, [.. parts.Select(p => p.Entry)]), model.Name, parts, model.Id));
         }
         var known = dressed.Select(c => c.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var rest = Build(index).Where(c => !known.Contains(c.Name));
         return [.. dressed.Concat(rest).OrderBy(c => c.Kind).ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase)];
     }
 
-    public static PedCharacter FromParts(string label, string? name, IReadOnlyList<IndexEntry> parts, ulong wardrobeId)
+    public static PedCharacter FromParts(string label, string? name, IReadOnlyList<(IndexEntry Entry, uint Preset)> parts, ulong wardrobeId)
     {
         var kind = name is null ? PedKind.World
             : name.StartsWith("cr", StringComparison.Ordinal) && name.Length > 3 && name[3] == '_' ? PedKind.Animal
             : KindOf(name) ?? PedKind.World;
-        string body = parts.Select(p => Split(p.Name)?.Body).FirstOrDefault(b => b is not null) ?? string.Empty;
+        string body = parts.Select(p => Split(p.Entry.Name)?.Body).FirstOrDefault(b => b is not null) ?? string.Empty;
         return new PedCharacter(label, kind, body,
-            [.. parts.Select(p => new PedPiece(p, SlotOf(p.Name)))], wardrobeId);
+            [.. parts.Select(p => new PedPiece(p.Entry, SlotOf(p.Entry.Name), p.Preset))], wardrobeId);
     }
 
     private static PedSlot SlotOf(string name)
