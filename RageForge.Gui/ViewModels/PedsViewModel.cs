@@ -368,6 +368,25 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
         return _hairSets;
     }
 
+    private Task<PartSkins?>? _partSkins;
+    private object? _partSkinsFrom;
+
+    private Task<PartSkins?> PartSkinsAsync()
+    {
+        var index = _index();
+        var root = _gameRoot();
+        if (_partSkins is null || !ReferenceEquals(_partSkinsFrom, index))
+        {
+            _partSkinsFrom = index;
+            _partSkins = Task.Run(() =>
+            {
+                try { return (PartSkins?)PartSkins.Load(root, index); }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException) { return null; }
+            });
+        }
+        return _partSkins;
+    }
+
     private Task<SkinMaterials?>? _skinMaterials;
     private object? _skinMaterialsFrom;
 
@@ -506,8 +525,9 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
         var stitches = await Stitches();
         var strandTables = hair is null ? null : await StrandTablesAsync();
         var hairSets = hair is null ? null : await HairSetsAsync();
+        var partSkins = await PartSkinsAsync();
         ct.ThrowIfCancellationRequested();
-        return await Task.Run(() => PedAssembler.Assemble(root, ped, catalog, faces, wardrobe, clothing, hair, skin, decorations, overlays, stitches, strandTables, hairSets), ct);
+        return await Task.Run(() => PedAssembler.Assemble(root, ped, catalog, faces, wardrobe, clothing, hair, skin, decorations, overlays, stitches, strandTables, hairSets, partSkins), ct);
     }
 
     private async Task ShowAsync(PedCharacter ped)

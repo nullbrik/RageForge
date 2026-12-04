@@ -21,6 +21,12 @@ public sealed class Gta6PedKit
     private readonly Lazy<SkinMaterials?> _skin;
     private readonly Lazy<PedBodyRigs?> _bodyRigs;
     private readonly Lazy<FaceNetworkStore?> _faceNetworks;
+    private readonly Lazy<PedDecorations?> _decorations;
+    private readonly Lazy<SkinOverlays?> _overlays;
+    private readonly Lazy<PedStitches?> _stitches;
+    private readonly Lazy<HairStrandTables?> _strandTables;
+    private readonly Lazy<HairAssetSets?> _hairSets;
+    private readonly Lazy<PartSkins?> _partSkins;
 
     public Gta6PedKit(string root, IReadOnlyList<IndexEntry> index, ModelWardrobes? wardrobes)
     {
@@ -35,6 +41,12 @@ public sealed class Gta6PedKit
         _skin = new(() => Try(() => SkinMaterials.Load(root, index)));
         _bodyRigs = new(() => Try<PedBodyRigs>(LoadBodyRigs));
         _faceNetworks = new(() => Try(() => FaceNetworkStore.Load(root, index.Select(e => e.Archive).Distinct().ToList(), GameIndexer.DefaultIndexDir)));
+        _decorations = new(() => Try(() => PedDecorations.Load(root, index)));
+        _overlays = new(() => Try(() => SkinOverlays.Load(root, index)));
+        _stitches = new(() => Try(() => PedStitches.Load(root, index, GameIndexer.DefaultIndexDir)));
+        _strandTables = new(() => Try(() => HairStrandTables.Load(root, index)));
+        _hairSets = new(() => Try(() => HairAssetSets.Load(root, index, GameIndexer.DefaultIndexDir)));
+        _partSkins = new(() => Try(() => PartSkins.Load(root, index)));
     }
 
     public string Root => _root;
@@ -63,7 +75,8 @@ public sealed class Gta6PedKit
     }
 
     public AssembledPed Assemble(PedCharacter character, TextureCatalog catalog) =>
-        PedAssembler.Assemble(_root, character, catalog, character.Head is null ? FacePresets.Empty : _faces.Value, _wardrobe.Value, _clothing.Value, _hair.Value, _skin.Value);
+        PedAssembler.Assemble(_root, character, catalog, character.Head is null ? FacePresets.Empty : _faces.Value, _wardrobe.Value, _clothing.Value, _hair.Value, _skin.Value,
+            _decorations.Value, _overlays.Value, _stitches.Value, _strandTables.Value, _hairSets.Value, _partSkins.Value);
 
     public AssembledPed Assemble(PedCharacter character, TextureCatalog catalog, int lod)
     {
@@ -127,7 +140,7 @@ public sealed class Gta6PedKit
         return new PedBodyRigs(Rig(BodyShapes.FemaleBodyRig), Rig(BodyShapes.FemaleGarmentRig), Rig(BodyShapes.MaleBodyRig), Rig(BodyShapes.MaleGarmentRig), xml, xml is null ? [] : BodyShapes.Presets(xml));
     }
 
-    private static T? Try<T>(Func<T> load) where T : class
+    private static T? Try<T>(Func<T?> load) where T : class
     {
         try { return load(); }
         catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException) { return null; }
