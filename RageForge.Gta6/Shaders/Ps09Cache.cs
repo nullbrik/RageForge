@@ -27,6 +27,7 @@ public sealed class ShaderEntry
     public required ulong PsoHash { get; init; }
     public (int X, int Y, int Z)? Threads { get; init; }
     public required List<ShaderBinding> Bindings { get; init; }
+    public byte[]? Digest { get; init; }
 
     public string StageTag => Stage switch
     {
@@ -140,11 +141,13 @@ public sealed class Ps09Cache
             meta.TryGetValue(i, out var m);
 
             var bindings = new List<ShaderBinding>();
+            byte[]? digest = null;
             if (m.Bind is { } mb && (uint)mb < (uint)c2)
             {
                 int mo = (int)U32(raw, offC2 + mb * 8);
                 int ms = (int)U32(raw, offC2 + mb * 8 + 4);
                 int start = offMeta + mo;
+                digest = StageDigest(raw, start, ms);
                 for (int k = start; k + 32 <= Math.Min(raw.Length, start + ms); )
                 {
                     if (U32(raw, k) == 0x41)
@@ -171,10 +174,21 @@ public sealed class Ps09Cache
                 PsoHash = m.Hash,
                 Threads = m.Threads,
                 Bindings = bindings,
+                Digest = digest,
             });
         }
 
         return new Ps09Cache(raw, CStr(raw.AsSpan(4, 0x20)), CStr(raw.AsSpan(0x24, 0x20)), c0, c1, codeBase, shaders);
+    }
+
+    public static byte[]? StageDigest(byte[] raw, int start, int size)
+    {
+        if (start < 0 || size <= 16 || (long)start + size > raw.Length) return null;
+        int head = (size - 16) % 32 == 0 ? 16 : 24;
+        if ((size - head) % 32 != 0) return null;
+        for (int k = start + head; k + 32 <= start + size; k += 32)
+            if (U32(raw, k) == 0x43) return raw.AsSpan(k + 4, 16).ToArray();
+        return null;
     }
 
     private static int LocateCodeBase(byte[] raw, int expected)
