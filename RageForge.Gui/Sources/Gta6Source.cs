@@ -443,10 +443,15 @@ public sealed class Gta6Source : IGameSource
     public async Task<int> ExportAsync(IReadOnlyList<RowItem> rows, string outDir, IProgress<string> progress, CancellationToken ct)
     {
         var jobs = new List<(IndexEntry Entry, string Relative)>();
+        var textures = new List<(RageForge.Gta6.Ttpf.TtpfStore Store, List<RageForge.Gta6.Ttpf.TtpfTexture> Textures, string Folder)>();
         foreach (var row in rows)
         {
             if (row.Entry is { } e)
                 jobs.Add((e, FileName(e)));
+            else if (row.Store is { } store && row.Texture is { } texture)
+                textures.Add((store, [texture], outDir));
+            else if (row.Folder is { Kind: NodeKind.TextureStore, Store: { } folderStore } storeFolder)
+                textures.Add((folderStore, [.. folderStore.Textures], Path.Combine(outDir, RageForge.Gta5.Writers.GltfWriter.SafeName(Path.GetFileNameWithoutExtension(storeFolder.Name)))));
             else if (row.Folder is { } folder)
                 foreach (var entry in EntriesOf(folder))
                     jobs.Add((entry, Path.Combine(RageForge.Gta5.Writers.GltfWriter.SafeName(folder.Name), FileName(entry))));
@@ -472,30 +477,19 @@ public sealed class Gta6Source : IGameSource
                 if ((done + failed) % 50 == 0)
                     progress.Report($"Exporting {done + failed:N0}/{jobs.Count:N0}  {entry.Display}");
             }
+            foreach (var (store, list, folder) in textures)
+            {
+                progress.Report($"Exporting {list.Count:N0} textures of {Path.GetFileName(store.Path)} as PNG...");
+                var result = RageForge.Gta6.Export.Gta6MediaExporter.ExportStoreTextures(store, list, folder, false, _ => { }, ct);
+                done += result.Written;
+                failed += result.Failed;
+            }
         }, ct);
         progress.Report($"Exported {done:N0} files to {outDir}{(failed > 0 ? $" ({failed:N0} could not be read)" : string.Empty)}.");
         return done;
     }
 
-    private static string FileName(IndexEntry e)
-    {
-        string ext = e.Kind switch
-        {
-            ResourceKind.Xml => "xml",
-            ResourceKind.Pso => "pso",
-            ResourceKind.Rbf => "rbf",
-            ResourceKind.Gfx => "gfx",
-            ResourceKind.Dds => "dds",
-            ResourceKind.Png => "png",
-            ResourceKind.Text => "txt",
-            ResourceKind.Audio => "awc",
-            ResourceKind.Video => "bk2",
-            ResourceKind.Shader => "psocache",
-            ResourceKind.Resource or ResourceKind.RageObj => e.Tag is { } tag ? $"{tag}.rsc" : "rsc",
-            _ => "bin",
-        };
-        return $"{RageForge.Gta5.Writers.GltfWriter.SafeName(e.Name)}.{ext}";
-    }
+    private static string FileName(IndexEntry e) => RageForge.Gta6.Export.Gta6ModelExporter.FileName(e);
 
     public void Dispose() => _indexCts?.Cancel();
 
@@ -506,191 +500,45 @@ public sealed class Gta6Source : IGameSource
     public Task<RowItem?> OpenFilesAsync(IReadOnlyList<string> paths) =>
         throw new NotSupportedException("Opening loose files is only available for GTA V.");
 
-    public bool ExportHasParts(RowItem row) => false;
+    public bool ExportHasParts(RowItem row) => row.Entry is { } e && RageForge.Gta6.Export.Gta6ModelExporter.IsWardrobe(e);
+
+    private Task<RageForge.Gta6.Export.Gta6PedKit>? _pedKit;
+    private IReadOnlyList<IndexEntry>? _pedKitSource;
+
+    private Task<RageForge.Gta6.Export.Gta6PedKit> PedKit()
+    {
+        lock (_modelEntriesGate)
+        {
+            if (_pedKit is null || !ReferenceEquals(_pedKitSource, _all))
+            {
+                var all = _all;
+                string root = FolderPath;
+                _pedKitSource = all;
+                _pedKit = Task.Run(() => RageForge.Gta6.Export.Gta6PedKit.Load(root, all));
+            }
+            return _pedKit;
+        }
+    }
 
     public async Task<RageForge.Gta5.Models.Gta5ExportResult> ExportModelAsync(RowItem row, string outDir, RageForge.Gta5.Models.Gta5ModelExport what, IProgress<string> progress, CancellationToken ct)
     {
         if (row.Entry is not { } entry) throw new InvalidOperationException("Select a model first.");
         var catalog = await GetCatalogAsync();
-        string archive = Path.Combine(FolderPath, entry.Archive);
-        var fragments = _all.Where(e => e.Tag == "ft").GroupBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.MaxBy(e => e.Size)!, StringComparer.OrdinalIgnoreCase);
         string root = FolderPath;
-        Skeleton? Reference(string name)
+        if (RageForge.Gta6.Export.Gta6ModelExporter.IsWardrobe(entry))
         {
-            if (!fragments.TryGetValue(name, out var f) || f == entry) return null;
-            try { return Skeleton.Find(f.Load(Path.Combine(root, f.Archive))); }
-            catch (Exception ex) when (ex is InvalidDataException or IOException or InvalidOperationException or NotSupportedException) { return null; }
+            progress.Report($"{entry.Display}: reading the wardrobes...");
+            var kit = await PedKit();
+            if (kit.OfWardrobe(entry) is { } character)
+                return await Task.Run(() =>
+                {
+                    progress.Report($"{character.Name}: assembling {character.Pieces.Count} parts...");
+                    var ped = kit.Assemble(character, catalog);
+                    return RageForge.Gta6.Export.Gta6ModelExporter.ExportPed(ped, root, kit.Bodies(), outDir, what, progress, ct);
+                }, ct);
         }
-        return await Task.Run(() => ExportModel(entry, archive, catalog, Reference, outDir, what, progress, ct, Attachments), ct);
-    }
-
-    private static RageForge.Gta5.Models.Gta5ExportResult ExportModel(IndexEntry entry, string archive, TextureCatalog catalog, Func<string, Skeleton?> reference, string outDir, RageForge.Gta5.Models.Gta5ModelExport what, IProgress<string> progress, CancellationToken ct,
-        Func<IndexEntry, RageResource, TextureCatalog, IReadOnlyList<RageForge.Gta6.Model.DecodedMesh>, IReadOnlyList<RageForge.Gta6.Model.DecodedMesh>>? attachments = null)
-    {
-        string stem = RageForge.Gta5.Writers.GltfWriter.SafeName(entry.Name);
-        string root = Path.Combine(outDir, stem);
-        Directory.CreateDirectory(root);
-        int files = 0, failed = 0;
-        void Write(string path, Func<byte[]> build)
-        {
-            ct.ThrowIfCancellationRequested();
-            try
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                File.WriteAllBytes(path, build());
-                files++;
-            }
-            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException)
-            {
-                failed++;
-            }
-        }
-
-        RageResource? resource = null;
-        RageResource Resource() => resource ??= entry.Load(archive);
-        List<RageForge.Gta6.Model.DecodedMesh>? meshes = null;
-        List<RageForge.Gta6.Model.DecodedMesh> Meshes() => meshes ??= RageForge.Gta6.World.WorldShapes.Mesh(Resource()) is { } shape
-            ? [shape]
-            : WithAttachments(RageForge.Gta6.Model.Drawable.ExtractMeshes(Resource(), catalog));
-        List<RageForge.Gta6.Model.DecodedMesh> WithAttachments(List<RageForge.Gta6.Model.DecodedMesh> body)
-        {
-            if (attachments is not null) body.AddRange(attachments(entry, Resource(), catalog, body));
-            return body;
-        }
-        if (what.HasFlag(RageForge.Gta5.Models.Gta5ModelExport.Model))
-        {
-            progress.Report($"{stem}: model...");
-            Write(Path.Combine(root, stem + ".glb"), () => { var own = Skeleton.FindAll(Resource()); return BuildGlb(Meshes(), Rig(entry.Name, own, Meshes(), reference), own); });
-        }
-        if (what.HasFlag(RageForge.Gta5.Models.Gta5ModelExport.Textures))
-        {
-            progress.Report($"{stem}: textures...");
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var m in TryMeshes())
-                foreach (var (texture, suffix) in new[] { (m.Texture, ""), (m.NormalMap, "_n"), (m.SpecularMap, "_s") })
-                    if (texture is { } t && t.Width > 0 && seen.Add(TextureName(m, suffix)))
-                        Write(Path.Combine(root, "textures", TextureName(m, suffix) + ".png"), () => RageForge.Gta5.Writers.PngWriter.Write(t.Rgba, t.Width, t.Height));
-        }
-        if (what.HasFlag(RageForge.Gta5.Models.Gta5ModelExport.Raw))
-        {
-            progress.Report($"{stem}: raw files...");
-            Write(Path.Combine(root, "raw", FileName(entry)), () => entry.ReadAll(archive));
-        }
-        return new RageForge.Gta5.Models.Gta5ExportResult(files, failed);
-
-        List<RageForge.Gta6.Model.DecodedMesh> TryMeshes()
-        {
-            try { return Meshes(); }
-            catch (Exception ex) when (ex is InvalidDataException or IOException or NotSupportedException) { failed++; return []; }
-        }
-    }
-
-    private static string TextureName(RageForge.Gta6.Model.DecodedMesh m, string suffix) =>
-        RageForge.Gta5.Writers.GltfWriter.SafeName((m.TextureName ?? (m.TextureHash is { } h ? h.ToString("x16") : "texture")) + suffix);
-
-    private static uint[]? UsedHashes(RageForge.Gta6.Model.DecodedMesh m, IReadOnlyList<Skeleton> own)
-    {
-        if (m.Joints is not { } joints || m.Weights is not { } weights) return null;
-        var used = new HashSet<uint>();
-        for (int i = 0; i < joints.Length; i++)
-        {
-            if (weights[i] == 0) continue;
-            int j = joints[i];
-            if (m.BonePalette is { } palette)
-            {
-                if (j >= palette.Length) return null;
-                used.Add(palette[j]);
-            }
-            else
-            {
-                if (own.Count == 0 || j >= own[0].Bones.Count) return null;
-                used.Add(own[0].Bones[j].NameHash);
-            }
-        }
-        return [.. used];
-    }
-
-    private static Skeleton? Rig(string name, List<Skeleton> own, List<RageForge.Gta6.Model.DecodedMesh> meshes, Func<string, Skeleton?> reference)
-    {
-        var needed = meshes.Select(m => UsedHashes(m, own)).OfType<uint[]>().SelectMany(h => h).ToHashSet();
-        if (needed.Count == 0) return null;
-        needed.UnionWith(own.SelectMany(sk => sk.Bones).Where(bone => bone.Parent < 0 && bone.ParentHash != 0).Select(bone => bone.ParentHash));
-        var local = Skeleton.Compose(own, null);
-        if (local.Bones.Count > 0 && local.Resolves(needed)) return local;
-        var candidates = new List<string>();
-        for (int cut = name.LastIndexOf('_'); cut > 0; cut = name.LastIndexOf('_', cut - 1))
-            candidates.Add(name[..cut]);
-        candidates.Add("ambient_femalebody");
-        candidates.Add("ambient_malebody");
-        Skeleton? best = local.Bones.Count > 0 ? local : null;
-        int bestCount = best is null ? -1 : needed.Count(h => local.IndexOf(h) is not null);
-        foreach (var candidate in candidates)
-        {
-            if (reference(candidate) is not { } refSkeleton) continue;
-            var composed = Skeleton.Compose(own, refSkeleton);
-            int count = needed.Count(h => composed.IndexOf(h) is not null);
-            if (count == needed.Count) return composed;
-            if (count > bestCount) (best, bestCount) = (composed, count);
-        }
-        return best;
-    }
-
-    private static (ushort[] Joints, float[] Weights)? Skin(RageForge.Gta6.Model.DecodedMesh m, Skeleton? rig, IReadOnlyList<Skeleton> own)
-    {
-        if (rig is null || m.Joints is not { } joints || m.Weights is not { } weights || UsedHashes(m, own) is not { } used || !rig.Resolves(used)) return null;
-        var outJoints = new ushort[joints.Length];
-        var outWeights = new float[joints.Length];
-        for (int v = 0; v < joints.Length / 4; v++)
-        {
-            int sum = weights[4 * v] + weights[4 * v + 1] + weights[4 * v + 2] + weights[4 * v + 3];
-            for (int k = 0; k < 4; k++)
-            {
-                int i = 4 * v + k;
-                if (weights[i] == 0 || sum == 0) continue;
-                uint hash = m.BonePalette is { } palette ? palette[joints[i]] : own[0].Bones[joints[i]].NameHash;
-                outJoints[i] = (ushort)rig.IndexOf(hash)!.Value;
-                outWeights[i] = weights[i] / (float)sum;
-            }
-            if (sum == 0) outWeights[4 * v] = 1;
-        }
-        return (outJoints, outWeights);
-    }
-
-    private static byte[] BuildGlb(List<RageForge.Gta6.Model.DecodedMesh> source, Skeleton? rig = null, List<Skeleton>? own = null)
-    {
-        own ??= [];
-        var meshes = new List<RageForge.Gta5.Writers.GltfMesh>();
-        var materials = new List<RageForge.Gta5.Writers.GltfMaterial>();
-        var byTexture = new Dictionary<(object?, object?, RageForge.Gta5.Writers.GltfAlpha), int>();
-        foreach (var m in source)
-        {
-            if (m.Positions.Count == 0 || m.Indices.Count < 3) continue;
-            var uv = m.Uvs.Count > 0 && m.Uvs[0].Uv.Count == m.Positions.Count ? m.Uvs[0].Uv : null;
-            var alpha = m.TextureCutout ? RageForge.Gta5.Writers.GltfAlpha.Mask : m.IsTranslucent ? RageForge.Gta5.Writers.GltfAlpha.Blend : RageForge.Gta5.Writers.GltfAlpha.Opaque;
-            var texture = uv is null ? null : m.Texture;
-            var normal = uv is null ? null : m.NormalMap;
-            var key = ((object?)texture?.Rgba, (object?)normal?.Rgba, alpha);
-            if (!byTexture.TryGetValue(key, out int material))
-            {
-                material = materials.Count;
-                byTexture[key] = material;
-                materials.Add(new RageForge.Gta5.Writers.GltfMaterial(TextureName(m, string.Empty),
-                    texture is { Width: > 0 } t ? RageForge.Gta5.Writers.PngWriter.Write(t.Rgba, t.Width, t.Height) : null,
-                    normal is { Width: > 0 } n ? RageForge.Gta5.Writers.PngWriter.Write(n.Rgba, n.Width, n.Height) : null, alpha));
-            }
-            var skin = Skin(m, rig, own);
-            meshes.Add(new RageForge.Gta5.Writers.GltfMesh($"mesh_{meshes.Count}",
-                [.. m.Positions.Select(p => new System.Numerics.Vector3(p.X, p.Y, p.Z))],
-                m.Normals is { } normals && normals.Count == m.Positions.Count ? [.. normals.Select(p => new System.Numerics.Vector3(p.X, p.Y, p.Z))] : null,
-                uv is null ? null : [.. uv.Select(p => new System.Numerics.Vector2(p.U, p.V))],
-                [.. m.Indices], material, skin?.Joints, skin?.Weights));
-        }
-        if (meshes.Count == 0) throw new InvalidDataException("no geometry to export.");
-        var bones = meshes.Any(m => m.Joints is not null) && rig is not null
-            ? rig.Bones.Select(b => new RageForge.Gta5.Writers.GltfBone(b.Name, b.Parent, b.Bind)).ToList()
-            : null;
-        return RageForge.Gta5.Writers.GltfWriter.WriteGlb(meshes, materials, bones: bones);
+        var reference = RageForge.Gta6.Export.Gta6ModelExporter.SkeletonReference(root, _all, entry);
+        return await Task.Run(() => RageForge.Gta6.Export.Gta6ModelExporter.Export(entry, root, catalog, reference, outDir, what, progress, ct, Attachments), ct);
     }
 
     public Task<WorldScene> LoadWorldAsync(RowItem row, IProgress<string> progress, CancellationToken ct) =>
