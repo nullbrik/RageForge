@@ -1,4 +1,4 @@
-/* RAGEFORGE - TTPF Store */
+﻿/* RAGEFORGE - TTPF Store */
 
 using System.Buffers.Binary;
 using System.IO.Compression;
@@ -12,6 +12,7 @@ public sealed class TtpfStore
 
     public string Path => _path;
     public ulong VirtSize { get; }
+    public int ChunkCount => _chunks.Length;
     public IReadOnlyList<TtpfTexture> Textures { get; }
 
     private TtpfStore(string path, (ulong, ulong, byte, ulong)[] chunks, ulong virtSize, TtpfTexture[] textures)
@@ -42,7 +43,8 @@ public sealed class TtpfStore
         var table = new byte[8 * n];
         ReadExact(fs, table);
         var chunks = new List<(ulong, ulong, byte, ulong)>(n);
-        for (int i = 0; i < n; i++)
+        long eoff = (0x10 + 8 * n + 0xFF) & ~0xFF;
+        for (int i = 0; i < n && 24 + 8L * i < eoff; i++)
         {
             uint a = BinaryPrimitives.ReadUInt32LittleEndian(table.AsSpan(8 * i));
             uint b = BinaryPrimitives.ReadUInt32LittleEndian(table.AsSpan(8 * i + 4));
@@ -51,7 +53,6 @@ public sealed class TtpfStore
             chunks.Add(Chunk(a, b));
         }
 
-        long eoff = (0x10 + 8 * n + 0xFF) & ~0xFF;
         fs.Position = eoff;
         Span<byte> etpf = stackalloc byte[16];
         ReadExact(fs, etpf);
