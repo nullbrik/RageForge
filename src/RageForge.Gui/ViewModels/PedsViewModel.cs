@@ -1,409 +1,429 @@
-/* RAGEFORGE - Peds View Model */
-
-using System.Collections.ObjectModel;
-using System.IO;
-using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
-using CommunityToolkit.Mvvm.ComponentModel;
-using RageForge.Gta6.Anim;
-using RageForge.Gta6.Index;
-using RageForge.Gta6.Model;
-using RageForge.Gta6.Peds;
-
-namespace RageForge.Gui.ViewModels;
-
-public sealed record PedItem(PedCharacter Character)
-{
-    public string Name => Character.Name;
-    public string Kind => Character.KindLabel;
-    public string Glyph => "";
-}
-
-public sealed partial class PedsViewModel : ViewModelBase, IDisposable
-{
-    private readonly Func<string> _gameRoot;
-    private readonly Func<IReadOnlyList<IndexEntry>> _index;
-    private readonly Func<Task<TextureCatalog>> _catalog;
-    private readonly Action<string> _status;
-    private IReadOnlyList<IndexEntry>? _builtFrom;
-    private List<PedCharacter> _all = [];
-    private Task<FacePresets>? _faces;
-    private IReadOnlyList<IndexEntry>? _facesFrom;
-    private CancellationTokenSource? _filterCts;
-    private CancellationTokenSource? _loadCts;
-
-    public PedsViewModel(Func<string> gameRoot, Func<IReadOnlyList<IndexEntry>> index, Func<Task<TextureCatalog>> catalog, Action<string> status)
-    {
-        _gameRoot = gameRoot;
-        _index = index;
-        _catalog = catalog;
-        _status = status;
-    }
-
-    public IReadOnlyList<string> Filters { get; } = ["All", "People", "Animals"];
-
-    [ObservableProperty] private ObservableCollection<PedItem> _peds = [];
-    [ObservableProperty] private PedItem? _selectedPed;
-    [ObservableProperty] private string _search = string.Empty;
-    [ObservableProperty] private string _filter = "All";
-    [ObservableProperty] private IReadOnlyList<DecodedMesh>? _meshes;
-    [ObservableProperty] private bool _isLoading;
-    [ObservableProperty] private string _info = "Pick a character to assemble it.";
-    [ObservableProperty] private string _listInfo = string.Empty;
-    [ObservableProperty] private ObservableCollection<string> _outfits = [];
-    [ObservableProperty] private int _selectedOutfit = -1;
-    [ObservableProperty] private bool _hasOutfits;
-
-    private ModelWardrobes? _wardrobes;
-    private IReadOnlyList<uint> _outfitVariations = [];
-    private PedCharacter? _base;
-    private bool _changingOutfits;
-
-    partial void OnSelectedOutfitChanged(int value)
-    {
-        if (_changingOutfits || _base is not { WardrobeId: not 0 } ped || _wardrobes is not { } wardrobes || value < 0 || value >= _outfitVariations.Count) return;
-        if (wardrobes.Dressed(ped.WardrobeId, _outfitVariations[value]) is { Count: > 0 } parts)
-            _ = ShowAsync(PedLibrary.FromParts(ped.Name, ped.Name, parts, ped.WardrobeId) with { Kind = ped.Kind });
-    }
-    [ObservableProperty] private string _animationSearch = string.Empty;
-    [ObservableProperty] private ObservableCollection<string> _animationDictionaries = [];
-    [ObservableProperty] private string? _selectedDictionary;
-    [ObservableProperty] private ObservableCollection<string> _clips = [];
-    [ObservableProperty] private string? _selectedClip;
-    [ObservableProperty] private string _animationInfo = "Type part of a dictionary name (e.g. idle, walk, fast_rope).";
-
-    public event Action? PoseChanged;
-
-    private Task<AnimationCatalog>? _animations;
-    private IReadOnlyList<IndexEntry>? _animationsFrom;
-    private Task<List<Skeleton>>? _bodies;
-    private CancellationTokenSource? _animationCts;
-    private ClipDictionary? _clipDictionary;
-    private Poser? _poser;
-    private Avalonia.Threading.DispatcherTimer? _timer;
-    private readonly System.Diagnostics.Stopwatch _playClock = new();
-
-    partial void OnAnimationSearchChanged(string value) => _ = SearchAnimationsAsync();
-
-    partial void OnSelectedDictionaryChanged(string? value) => _ = OpenDictionaryAsync(value);
-
-    partial void OnSelectedClipChanged(string? value) => PlayClip(value);
-
-    private Task<AnimationCatalog> Animations()
-    {
-        var index = _index();
-        var root = _gameRoot();
-        if (_animations is null || !ReferenceEquals(_animationsFrom, index))
-        {
-            _animationsFrom = index;
-            _animations = Task.Run(() => AnimationCatalog.Load(root, index, GameIndexer.DefaultIndexDir));
-        }
-        return _animations;
-    }
-
-    private Task<List<Skeleton>> Bodies()
-    {
-        var index = _index();
-        var root = _gameRoot();
-        return _bodies ??= Task.Run(() => new[] { "ambient_malebody", "ambient_femalebody" }
-            .Select(n => index.Where(e => e.Name.Equals(n, StringComparison.OrdinalIgnoreCase)).MaxBy(e => e.Size))
-            .OfType<IndexEntry>()
-            .Select(e => Skeleton.Find(e.Load(Path.Combine(root, e.Archive), withGfx: false)))
-            .OfType<Skeleton>().ToList());
-    }
-
-    private async Task SearchAnimationsAsync()
-    {
-        _animationCts?.Cancel();
-        _animationCts?.Dispose();
-        var cts = _animationCts = new CancellationTokenSource();
-        var search = AnimationSearch.Trim();
-        try
-        {
-            await Task.Delay(200, cts.Token);
-            if (search.Length < 2)
-            {
-                AnimationDictionaries = [];
-                return;
-            }
-            if (_animations is null || !_animations.IsCompleted) AnimationInfo = "Listing animation dictionaries (first time only)...";
-            var catalog = await Animations();
-            if (cts.IsCancellationRequested) return;
-            var matches = await Task.Run(() => catalog.Dictionaries.Select(d => d.Name)
-                .Where(n => n.Contains(search, StringComparison.OrdinalIgnoreCase)).Take(500).ToList(), cts.Token);
-            AnimationDictionaries = new ObservableCollection<string>(matches);
-            AnimationInfo = $"{matches.Count:N0}{(matches.Count == 500 ? "+" : "")} dictionaries match ({catalog.Dictionaries.Count:N0} in all)";
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
-        {
-            AnimationInfo = ex.Message;
-        }
-    }
-
-    private async Task OpenDictionaryAsync(string? name)
-    {
-        StopAnimation();
-        Clips = [];
-        _clipDictionary = null;
-        if (name is null) return;
-        try
-        {
-            var catalog = await Animations();
-            var entry = catalog.Dictionaries.FirstOrDefault(d => d.Name == name);
-            if (entry is null) return;
-            var dictionary = await Task.Run(() => catalog.Open(entry));
-            if (SelectedDictionary != name) return;
-            _clipDictionary = dictionary;
-            Clips = new ObservableCollection<string>(dictionary?.Clips.Where(c => c.Bindings.Count > 0).Select(c => c.Name).Order() ?? Enumerable.Empty<string>());
-            AnimationInfo = dictionary is null ? $"{name}: not a readable clip dictionary" : $"{Clips.Count} clips in {name}";
-        }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException)
-        {
-            AnimationInfo = $"{name}: {ex.Message}";
-        }
-    }
-
-    private void PlayClip(string? name)
-    {
-        StopAnimation();
-        if (name is null || _poser is null || _clipDictionary?.Clips.FirstOrDefault(c => c.Name == name) is not { } clip) return;
-        _poser.Play(clip);
-        if (_poser.Duration <= 0)
-        {
-            AnimationInfo = $"{name}: no track drives this skeleton";
-            return;
-        }
-        AnimationInfo = $"{name}: {_poser.Duration:F2} s on {_poser.SkinnedMeshes} meshes";
-        _playClock.Restart();
-        _timer = new Avalonia.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(33), Avalonia.Threading.DispatcherPriority.Render, (_, _) =>
-        {
-            if (_poser is not { Duration: > 0 } poser) return;
-            poser.Apply((float)(_playClock.Elapsed.TotalSeconds % poser.Duration));
-            PoseChanged?.Invoke();
-        });
-        _timer.Start();
-    }
-
-    public async Task ShowByNameAsync(string ped, string? animation)
-    {
-        Search = ped;
-        for (int k = 0; k < 600 && !Peds.Any(p => p.Name.Equals(ped, StringComparison.OrdinalIgnoreCase)); k++) await Task.Delay(100);
-        SelectedPed = Peds.FirstOrDefault(p => p.Name.Equals(ped, StringComparison.OrdinalIgnoreCase));
-        if (animation?.Split(':') is not [var dictionary, var clip]) return;
-        AnimationSearch = dictionary;
-        for (int k = 0; k < 1200 && !AnimationDictionaries.Contains(dictionary); k++) await Task.Delay(100);
-        SelectedDictionary = dictionary;
-        for (int k = 0; k < 600 && !Clips.Contains(clip); k++) await Task.Delay(100);
-        for (int k = 0; k < 600 && (IsLoading || _poser is null); k++) await Task.Delay(100);
-        SelectedClip = clip;
-    }
-
-    [CommunityToolkit.Mvvm.Input.RelayCommand]
-    private void StopAnimation()
-    {
-        _timer?.Stop();
-        _timer = null;
-        if (_poser is not null)
-        {
-            _poser.Rest();
-            PoseChanged?.Invoke();
-        }
-    }
-
-    partial void OnSearchChanged(string value) => _ = RefreshAsync(debounce: true);
-
-    partial void OnFilterChanged(string value) => _ = RefreshAsync(debounce: false);
-
-    partial void OnSelectedPedChanged(PedItem? value)
-    {
-        if (value is null) return;
-        _base = value.Character;
-        _changingOutfits = true;
-        _outfitVariations = value.Character.WardrobeId != 0 && _wardrobes is { } w ? w.Outfits(value.Character.WardrobeId) : [];
-        Outfits = new ObservableCollection<string>(_outfitVariations.Select((v, i) => $"Outfit {i + 1}"));
-        HasOutfits = _outfitVariations.Count > 1;
-        SelectedOutfit = -1;
-        _changingOutfits = false;
-        _ = ShowAsync(value.Character);
-    }
-
-    public void Activate()
-    {
-        if (!ReferenceEquals(_builtFrom, _index())) _ = RefreshAsync(debounce: false);
-    }
-
-    private async Task RefreshAsync(bool debounce)
-    {
-        _filterCts?.Cancel();
-        _filterCts?.Dispose();
-        var cts = _filterCts = new CancellationTokenSource();
-        var index = _index();
-        var search = Search.Trim();
-        var filter = Filter;
-        List<PedItem> items;
-        try
-        {
-            if (debounce) await Task.Delay(180, cts.Token);
-            if (!ReferenceEquals(_builtFrom, index))
-            {
-                var root = _gameRoot();
-                (_all, _wardrobes) = await Task.Run(() =>
-                {
-                    try
-                    {
-                        var wardrobes = ModelWardrobes.Load(root, index, RageForge.Gta6.Index.GameIndexer.DefaultIndexDir);
-                        return (PedLibrary.Build(index, wardrobes), wardrobes);
-                    }
-                    catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException)
-                    {
-                        return (PedLibrary.Build(index), (ModelWardrobes?)null);
-                    }
-                }, cts.Token);
-                _builtFrom = index;
-            }
-            var all = _all;
-            items = await Task.Run(() => all
-                .Where(c => filter == "All" || (filter == "Animals") == (c.Kind == PedKind.Animal))
-                .Where(c => search.Length == 0 || c.Name.Contains(search, StringComparison.OrdinalIgnoreCase))
-                .Select(c => new PedItem(c)).ToList(), cts.Token);
-        }
-        catch (OperationCanceledException)
-        {
-            return;
-        }
-        if (cts.IsCancellationRequested) return;
-        Peds = new ObservableCollection<PedItem>(items);
-        ListInfo = index.Count == 0 ? "Open a game folder and load its index first." : $"{items.Count:N0} characters";
-    }
-
-    private Task<FacePresets> Faces()
-    {
-        var index = _index();
-        var root = _gameRoot();
-        if (_faces is null || !ReferenceEquals(_facesFrom, index))
-        {
-            _facesFrom = index;
-            _faces = Task.Run(() =>
-            {
-                try
-                {
-                    return FacePresets.Load(root, index);
-                }
-                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
-                {
-                    return FacePresets.Empty;
-                }
-            });
-        }
-        return _faces;
-    }
-
-    private Task<ClothingLibrary?>? _clothing;
-    private object? _clothingFrom;
-
-    private Task<ClothingLibrary?> Clothing()
-    {
-        var index = _index();
-        var root = _gameRoot();
-        if (_clothing is null || !ReferenceEquals(_clothingFrom, index))
-        {
-            _clothingFrom = index;
-            _clothing = Task.Run(() =>
-            {
-                try { return (ClothingLibrary?)ClothingLibrary.Load(root, index); }
-                catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException) { return null; }
-            });
-        }
-        return _clothing;
-    }
-
-    private Task<RageForge.Gta6.Peds.Wardrobe?>? _wardrobe;
-    private object? _wardrobeFrom;
-
-    private Task<RageForge.Gta6.Peds.Wardrobe?> Wardrobe()
-    {
-        var index = _index();
-        var root = _gameRoot();
-        if (_wardrobe is null || !ReferenceEquals(_wardrobeFrom, index))
-        {
-            _wardrobeFrom = index;
-            _wardrobe = Task.Run(() =>
-            {
-                try
-                {
-                    return (RageForge.Gta6.Peds.Wardrobe?)RageForge.Gta6.Peds.Wardrobe.Load(index, root);
-                }
-                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
-                {
-                    return null;
-                }
-            });
-        }
-        return _wardrobe;
-    }
-
-    private async Task<AssembledPed> AssembleAsync(PedCharacter ped, TextureCatalog catalog, CancellationToken ct)
-    {
-        var faces = ped.Head is null ? FacePresets.Empty : await Faces();
-        ct.ThrowIfCancellationRequested();
-        var root = _gameRoot();
-        var wardrobe = await Wardrobe();
-        ct.ThrowIfCancellationRequested();
-        var clothing = await Clothing();
-        ct.ThrowIfCancellationRequested();
-        return await Task.Run(() => PedAssembler.Assemble(root, ped, catalog, faces, wardrobe, clothing), ct);
-    }
-
-    private async Task ShowAsync(PedCharacter ped)
-    {
-        _loadCts?.Cancel();
-        _loadCts?.Dispose();
-        var cts = _loadCts = new CancellationTokenSource();
-        IsLoading = true;
-        Info = $"Assembling {ped.Name}...";
-        _status($"Peds: assembling {ped.Name} ({ped.Pieces.Count} pieces)...");
-        try
-        {
-            var catalog = await _catalog();
-            var assembled = await AssembleAsync(ped, catalog, cts.Token);
-            if (cts.IsCancellationRequested) return;
-            _timer?.Stop();
-            _timer = null;
-            var bodies = await Bodies();
-            _poser = await Task.Run(() => Poser.Create(assembled.Meshes, [.. bodies.Select(b => Skeleton.Compose(assembled.Skeletons ?? [], b))]));
-            if (cts.IsCancellationRequested) return;
-            Meshes = assembled.Meshes;
-            if (SelectedClip is { } clip) PlayClip(clip);
-            long verts = assembled.Meshes.Sum(m => (long)m.Positions.Count);
-            Info = $"{ped.Name}    {ped.KindLabel}    {ped.Pieces.Count} pieces    {assembled.Meshes.Count} meshes ({assembled.Textured} textured)    {verts:N0} vertices"
-                + (assembled.FaceSource is { } f && f != ped.Head?.Name ? $"    face borrowed from {f}" : string.Empty);
-            _status($"Peds: {ped.Name}: {string.Join(", ", ped.Pieces.Select(p => p.Name))}");
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException or UnauthorizedAccessException)
-        {
-            if (!cts.IsCancellationRequested) Info = $"{ped.Name}: {ex.Message}";
-        }
-        finally
-        {
-            if (!cts.IsCancellationRequested) IsLoading = false;
-        }
-    }
-
-    public void Dispose()
-    {
-        _timer?.Stop();
-        _animationCts?.Cancel();
-        _animationCts?.Dispose();
-        _filterCts?.Cancel();
-        _filterCts?.Dispose();
-        _loadCts?.Cancel();
-        _loadCts?.Dispose();
-    }
-}
+/* RAGEFORGE - Peds View Model */
+
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using CommunityToolkit.Mvvm.ComponentModel;
+using RageForge.Gta6.Anim;
+using RageForge.Gta6.Index;
+using RageForge.Gta6.Model;
+using RageForge.Gta6.Peds;
+
+namespace RageForge.Gui.ViewModels;
+
+public sealed record PedItem(PedCharacter Character)
+{
+    public string Name => Character.Name;
+    public string Kind => Character.KindLabel;
+    public string Glyph => "";
+}
+
+public sealed partial class PedsViewModel : ViewModelBase, IDisposable
+{
+    private readonly Func<string> _gameRoot;
+    private readonly Func<IReadOnlyList<IndexEntry>> _index;
+    private readonly Func<Task<TextureCatalog>> _catalog;
+    private readonly Action<string> _status;
+    private IReadOnlyList<IndexEntry>? _builtFrom;
+    private List<PedCharacter> _all = [];
+    private Task<FacePresets>? _faces;
+    private IReadOnlyList<IndexEntry>? _facesFrom;
+    private CancellationTokenSource? _filterCts;
+    private CancellationTokenSource? _loadCts;
+
+    public PedsViewModel(Func<string> gameRoot, Func<IReadOnlyList<IndexEntry>> index, Func<Task<TextureCatalog>> catalog, Action<string> status)
+    {
+        _gameRoot = gameRoot;
+        _index = index;
+        _catalog = catalog;
+        _status = status;
+    }
+
+    public IReadOnlyList<string> Filters { get; } = ["All", "People", "Animals"];
+
+    [ObservableProperty] private ObservableCollection<PedItem> _peds = [];
+    [ObservableProperty] private PedItem? _selectedPed;
+    [ObservableProperty] private string _search = string.Empty;
+    [ObservableProperty] private string _filter = "All";
+    [ObservableProperty] private IReadOnlyList<DecodedMesh>? _meshes;
+    [ObservableProperty] private bool _isLoading;
+    [ObservableProperty] private string _info = "Pick a character to assemble it.";
+    [ObservableProperty] private string _listInfo = string.Empty;
+    [ObservableProperty] private ObservableCollection<string> _outfits = [];
+    [ObservableProperty] private int _selectedOutfit = -1;
+    [ObservableProperty] private bool _hasOutfits;
+
+    private ModelWardrobes? _wardrobes;
+    private IReadOnlyList<uint> _outfitVariations = [];
+    private PedCharacter? _base;
+    private bool _changingOutfits;
+
+    partial void OnSelectedOutfitChanged(int value)
+    {
+        if (_changingOutfits || _base is not { WardrobeId: not 0 } ped || _wardrobes is not { } wardrobes || value < 0 || value >= _outfitVariations.Count) return;
+        if (wardrobes.Dressed(ped.WardrobeId, _outfitVariations[value]) is { Count: > 0 } parts)
+            _ = ShowAsync(PedLibrary.FromParts(ped.Name, ped.Name, parts, ped.WardrobeId) with { Kind = ped.Kind });
+    }
+    [ObservableProperty] private string _animationSearch = string.Empty;
+    [ObservableProperty] private ObservableCollection<string> _animationDictionaries = [];
+    [ObservableProperty] private string? _selectedDictionary;
+    [ObservableProperty] private ObservableCollection<string> _clips = [];
+    [ObservableProperty] private string? _selectedClip;
+    [ObservableProperty] private string _animationInfo = "Type part of a dictionary name (e.g. idle, walk, fast_rope).";
+
+    public event Action? PoseChanged;
+
+    private Task<AnimationCatalog>? _animations;
+    private IReadOnlyList<IndexEntry>? _animationsFrom;
+    private Task<List<Skeleton>>? _bodies;
+    private CancellationTokenSource? _animationCts;
+    private ClipDictionary? _clipDictionary;
+    private Poser? _poser;
+    private Avalonia.Threading.DispatcherTimer? _timer;
+    private readonly System.Diagnostics.Stopwatch _playClock = new();
+
+    partial void OnAnimationSearchChanged(string value) => _ = SearchAnimationsAsync();
+
+    partial void OnSelectedDictionaryChanged(string? value) => _ = OpenDictionaryAsync(value);
+
+    partial void OnSelectedClipChanged(string? value) => PlayClip(value);
+
+    private Task<AnimationCatalog> Animations()
+    {
+        var index = _index();
+        var root = _gameRoot();
+        if (_animations is null || !ReferenceEquals(_animationsFrom, index))
+        {
+            _animationsFrom = index;
+            _animations = Task.Run(() => AnimationCatalog.Load(root, index, GameIndexer.DefaultIndexDir));
+        }
+        return _animations;
+    }
+
+    private Task<List<Skeleton>> Bodies()
+    {
+        var index = _index();
+        var root = _gameRoot();
+        return _bodies ??= Task.Run(() => new[] { "ambient_malebody", "ambient_femalebody" }
+            .Select(n => index.Where(e => e.Name.Equals(n, StringComparison.OrdinalIgnoreCase)).MaxBy(e => e.Size))
+            .OfType<IndexEntry>()
+            .Select(e => Skeleton.Find(e.Load(Path.Combine(root, e.Archive), withGfx: false)))
+            .OfType<Skeleton>().ToList());
+    }
+
+    private async Task SearchAnimationsAsync()
+    {
+        _animationCts?.Cancel();
+        _animationCts?.Dispose();
+        var cts = _animationCts = new CancellationTokenSource();
+        var search = AnimationSearch.Trim();
+        try
+        {
+            await Task.Delay(200, cts.Token);
+            if (search.Length < 2)
+            {
+                AnimationDictionaries = [];
+                return;
+            }
+            if (_animations is null || !_animations.IsCompleted) AnimationInfo = "Listing animation dictionaries (first time only)...";
+            var catalog = await Animations();
+            if (cts.IsCancellationRequested) return;
+            var matches = await Task.Run(() => catalog.Dictionaries.Select(d => d.Name)
+                .Where(n => n.Contains(search, StringComparison.OrdinalIgnoreCase)).Take(500).ToList(), cts.Token);
+            AnimationDictionaries = new ObservableCollection<string>(matches);
+            AnimationInfo = $"{matches.Count:N0}{(matches.Count == 500 ? "+" : "")} dictionaries match ({catalog.Dictionaries.Count:N0} in all)";
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            AnimationInfo = ex.Message;
+        }
+    }
+
+    private async Task OpenDictionaryAsync(string? name)
+    {
+        StopAnimation();
+        Clips = [];
+        _clipDictionary = null;
+        if (name is null) return;
+        try
+        {
+            var catalog = await Animations();
+            var entry = catalog.Dictionaries.FirstOrDefault(d => d.Name == name);
+            if (entry is null) return;
+            var dictionary = await Task.Run(() => catalog.Open(entry));
+            if (SelectedDictionary != name) return;
+            _clipDictionary = dictionary;
+            Clips = new ObservableCollection<string>(dictionary?.Clips.Where(c => c.Bindings.Count > 0).Select(c => c.Name).Order() ?? Enumerable.Empty<string>());
+            AnimationInfo = dictionary is null ? $"{name}: not a readable clip dictionary" : $"{Clips.Count} clips in {name}";
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException)
+        {
+            AnimationInfo = $"{name}: {ex.Message}";
+        }
+    }
+
+    private void PlayClip(string? name)
+    {
+        StopAnimation();
+        if (name is null || _poser is null || _clipDictionary?.Clips.FirstOrDefault(c => c.Name == name) is not { } clip) return;
+        _poser.Play(clip);
+        if (_poser.Duration <= 0)
+        {
+            AnimationInfo = $"{name}: no track drives this skeleton";
+            return;
+        }
+        AnimationInfo = $"{name}: {_poser.Duration:F2} s on {_poser.SkinnedMeshes} meshes";
+        _playClock.Restart();
+        _timer = new Avalonia.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(33), Avalonia.Threading.DispatcherPriority.Render, (_, _) =>
+        {
+            if (_poser is not { Duration: > 0 } poser) return;
+            poser.Apply((float)(_playClock.Elapsed.TotalSeconds % poser.Duration));
+            PoseChanged?.Invoke();
+        });
+        _timer.Start();
+    }
+
+    public async Task ShowByNameAsync(string ped, string? animation)
+    {
+        Search = ped;
+        for (int k = 0; k < 600 && !Peds.Any(p => p.Name.Equals(ped, StringComparison.OrdinalIgnoreCase)); k++) await Task.Delay(100);
+        SelectedPed = Peds.FirstOrDefault(p => p.Name.Equals(ped, StringComparison.OrdinalIgnoreCase));
+        if (animation?.Split(':') is not [var dictionary, var clip]) return;
+        AnimationSearch = dictionary;
+        for (int k = 0; k < 1200 && !AnimationDictionaries.Contains(dictionary); k++) await Task.Delay(100);
+        SelectedDictionary = dictionary;
+        for (int k = 0; k < 600 && !Clips.Contains(clip); k++) await Task.Delay(100);
+        for (int k = 0; k < 600 && (IsLoading || _poser is null); k++) await Task.Delay(100);
+        SelectedClip = clip;
+    }
+
+    [CommunityToolkit.Mvvm.Input.RelayCommand]
+    private void StopAnimation()
+    {
+        _timer?.Stop();
+        _timer = null;
+        if (_poser is not null)
+        {
+            _poser.Rest();
+            PoseChanged?.Invoke();
+        }
+    }
+
+    partial void OnSearchChanged(string value) => _ = RefreshAsync(debounce: true);
+
+    partial void OnFilterChanged(string value) => _ = RefreshAsync(debounce: false);
+
+    partial void OnSelectedPedChanged(PedItem? value)
+    {
+        if (value is null) return;
+        _base = value.Character;
+        _changingOutfits = true;
+        _outfitVariations = value.Character.WardrobeId != 0 && _wardrobes is { } w ? w.Outfits(value.Character.WardrobeId) : [];
+        Outfits = new ObservableCollection<string>(_outfitVariations.Select((v, i) => $"Outfit {i + 1}"));
+        HasOutfits = _outfitVariations.Count > 1;
+        SelectedOutfit = -1;
+        _changingOutfits = false;
+        _ = ShowAsync(value.Character);
+    }
+
+    public void Activate()
+    {
+        if (!ReferenceEquals(_builtFrom, _index())) _ = RefreshAsync(debounce: false);
+    }
+
+    private async Task RefreshAsync(bool debounce)
+    {
+        _filterCts?.Cancel();
+        _filterCts?.Dispose();
+        var cts = _filterCts = new CancellationTokenSource();
+        var index = _index();
+        var search = Search.Trim();
+        var filter = Filter;
+        List<PedItem> items;
+        try
+        {
+            if (debounce) await Task.Delay(180, cts.Token);
+            if (!ReferenceEquals(_builtFrom, index))
+            {
+                var root = _gameRoot();
+                (_all, _wardrobes) = await Task.Run(() =>
+                {
+                    try
+                    {
+                        var wardrobes = ModelWardrobes.Load(root, index, RageForge.Gta6.Index.GameIndexer.DefaultIndexDir);
+                        return (PedLibrary.Build(index, wardrobes), wardrobes);
+                    }
+                    catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException)
+                    {
+                        return (PedLibrary.Build(index), (ModelWardrobes?)null);
+                    }
+                }, cts.Token);
+                _builtFrom = index;
+            }
+            var all = _all;
+            items = await Task.Run(() => all
+                .Where(c => filter == "All" || (filter == "Animals") == (c.Kind == PedKind.Animal))
+                .Where(c => search.Length == 0 || c.Name.Contains(search, StringComparison.OrdinalIgnoreCase))
+                .Select(c => new PedItem(c)).ToList(), cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        if (cts.IsCancellationRequested) return;
+        Peds = new ObservableCollection<PedItem>(items);
+        ListInfo = index.Count == 0 ? "Open a game folder and load its index first." : $"{items.Count:N0} characters";
+    }
+
+    private Task<FacePresets> Faces()
+    {
+        var index = _index();
+        var root = _gameRoot();
+        if (_faces is null || !ReferenceEquals(_facesFrom, index))
+        {
+            _facesFrom = index;
+            _faces = Task.Run(() =>
+            {
+                try
+                {
+                    return FacePresets.Load(root, index);
+                }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+                {
+                    return FacePresets.Empty;
+                }
+            });
+        }
+        return _faces;
+    }
+
+    private Task<HairLinks?>? _hair;
+    private object? _hairFrom;
+
+    private Task<HairLinks?> Hair()
+    {
+        var index = _index();
+        var root = _gameRoot();
+        if (_hair is null || !ReferenceEquals(_hairFrom, index))
+        {
+            _hairFrom = index;
+            _hair = Task.Run(() =>
+            {
+                try { return (HairLinks?)HairLinks.Load(root, index, RageForge.Gta6.Index.GameIndexer.DefaultIndexDir); }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException) { return null; }
+            });
+        }
+        return _hair;
+    }
+
+    private Task<ClothingLibrary?>? _clothing;
+    private object? _clothingFrom;
+
+    private Task<ClothingLibrary?> Clothing()
+    {
+        var index = _index();
+        var root = _gameRoot();
+        if (_clothing is null || !ReferenceEquals(_clothingFrom, index))
+        {
+            _clothingFrom = index;
+            _clothing = Task.Run(() =>
+            {
+                try { return (ClothingLibrary?)ClothingLibrary.Load(root, index); }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException) { return null; }
+            });
+        }
+        return _clothing;
+    }
+
+    private Task<RageForge.Gta6.Peds.Wardrobe?>? _wardrobe;
+    private object? _wardrobeFrom;
+
+    private Task<RageForge.Gta6.Peds.Wardrobe?> Wardrobe()
+    {
+        var index = _index();
+        var root = _gameRoot();
+        if (_wardrobe is null || !ReferenceEquals(_wardrobeFrom, index))
+        {
+            _wardrobeFrom = index;
+            _wardrobe = Task.Run(() =>
+            {
+                try
+                {
+                    return (RageForge.Gta6.Peds.Wardrobe?)RageForge.Gta6.Peds.Wardrobe.Load(index, root);
+                }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
+                {
+                    return null;
+                }
+            });
+        }
+        return _wardrobe;
+    }
+
+    private async Task<AssembledPed> AssembleAsync(PedCharacter ped, TextureCatalog catalog, CancellationToken ct)
+    {
+        var faces = ped.Head is null ? FacePresets.Empty : await Faces();
+        ct.ThrowIfCancellationRequested();
+        var root = _gameRoot();
+        var wardrobe = await Wardrobe();
+        ct.ThrowIfCancellationRequested();
+        var clothing = await Clothing();
+        var hair = await Hair();
+        ct.ThrowIfCancellationRequested();
+        return await Task.Run(() => PedAssembler.Assemble(root, ped, catalog, faces, wardrobe, clothing, hair), ct);
+    }
+
+    private async Task ShowAsync(PedCharacter ped)
+    {
+        _loadCts?.Cancel();
+        _loadCts?.Dispose();
+        var cts = _loadCts = new CancellationTokenSource();
+        IsLoading = true;
+        Info = $"Assembling {ped.Name}...";
+        _status($"Peds: assembling {ped.Name} ({ped.Pieces.Count} pieces)...");
+        try
+        {
+            var catalog = await _catalog();
+            var assembled = await AssembleAsync(ped, catalog, cts.Token);
+            if (cts.IsCancellationRequested) return;
+            _timer?.Stop();
+            _timer = null;
+            var bodies = await Bodies();
+            _poser = await Task.Run(() => Poser.Create(assembled.Meshes, [.. bodies.Select(b => Skeleton.Compose(assembled.Skeletons ?? [], b))]));
+            if (cts.IsCancellationRequested) return;
+            Meshes = assembled.Meshes;
+            if (SelectedClip is { } clip) PlayClip(clip);
+            long verts = assembled.Meshes.Sum(m => (long)m.Positions.Count);
+            Info = $"{ped.Name}    {ped.KindLabel}    {ped.Pieces.Count} pieces    {assembled.Meshes.Count} meshes ({assembled.Textured} textured)    {verts:N0} vertices"
+                + (assembled.FaceSource is { } f && f != ped.Head?.Name ? $"    face borrowed from {f}" : string.Empty);
+            _status($"Peds: {ped.Name}: {string.Join(", ", ped.Pieces.Select(p => p.Name))}");
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException or UnauthorizedAccessException)
+        {
+            if (!cts.IsCancellationRequested) Info = $"{ped.Name}: {ex.Message}";
+        }
+        finally
+        {
+            if (!cts.IsCancellationRequested) IsLoading = false;
+        }
+    }
+
+    public void Dispose()
+    {
+        _timer?.Stop();
+        _animationCts?.Cancel();
+        _animationCts?.Dispose();
+        _filterCts?.Cancel();
+        _filterCts?.Dispose();
+        _loadCts?.Cancel();
+        _loadCts?.Dispose();
+    }
+}

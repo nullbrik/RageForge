@@ -26,7 +26,10 @@ public static class PedAssembler
     private const float RootExtent = 0.12f;
     private const float RootHeight = -0.85f;
 
-    public static AssembledPed Assemble(string gameRoot, PedCharacter character, TextureCatalog catalog, FacePresets faces, Wardrobe? wardrobe = null, ClothingLibrary? clothing = null)
+    public const uint HairColour = 0x1e2836;
+
+    public static AssembledPed Assemble(string gameRoot, PedCharacter character, TextureCatalog catalog, FacePresets faces, Wardrobe? wardrobe = null, ClothingLibrary? clothing = null,
+        HairLinks? hair = null)
     {
         var pieces = new IReadOnlyList<DecodedMesh>[character.Pieces.Count];
         var skeletons = new List<Skeleton>[character.Pieces.Count];
@@ -40,6 +43,14 @@ public static class PedAssembler
                 var meshes = Drawable.ExtractMeshes(resource, catalog);
                 pieces[i] = character.Pieces[i].Slot == PedSlot.Clothing && AtRoot(meshes) ? [] : meshes;
                 skeletons[i] = Skeleton.FindAll(resource);
+                if (hair?.GroomsOf(e.Name) is { Count: > 0 } grooms)
+                {
+                    var strands = new List<DecodedMesh>();
+                    foreach (var g in grooms)
+                        if (Grooms.Parse(g.Load(Path.Combine(gameRoot, g.Archive), withGfx: true)) is { } groom)
+                            strands.Add(Grooms.Ribbons(groom, HairColour, groom.PointsPerStrand > 6 ? 6 : 1, 0.0012f, (int)(g.Offset & 0x7fffffff)));
+                    if (strands.Count > 0) pieces[i] = strands;
+                }
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException)
             {
