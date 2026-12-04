@@ -5,12 +5,15 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
+using RageForge.Gta6.Audio;
 using RageForge.Gta6.Carve;
 using RageForge.Gta6.Index;
 using RageForge.Gta6.Model;
 using RageForge.Gta6.Vehicles;
 using RageForge.Gta6.Weapons;
 using RageForge.Gta6.World;
+using RageForge.Gui.Audio;
 using RageForge.Gui.Models;
 using RageForge.Gui.ViewModels;
 
@@ -22,6 +25,58 @@ public sealed partial class Gta6Source
     private IReadOnlyList<IndexEntry>? _librarySource;
     private Dictionary<uint, IndexEntry>? _weaponParts;
     private RageForge.Gta6.Peds.ClothingLibrary? _weaponFinishes;
+    private AudioLibrary? _audio;
+    private bool _audioTried;
+    private VehicleVoice? _voice;
+    private readonly object _audioGate = new();
+
+    private AudioLibrary? Audio()
+    {
+        lock (_audioGate)
+        {
+            if (_audioTried) return _audio;
+            _audioTried = true;
+            try { _audio = AudioLibrary.Load(FolderPath, _all, GameIndexer.DefaultIndexDir); }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or ArgumentException or IndexOutOfRangeException or FormatException or UnauthorizedAccessException)
+            {
+                CrashLog.Write("vehicle audio", ex);
+            }
+            return _audio;
+        }
+    }
+
+    private VehicleVoice Voice()
+    {
+        lock (_audioGate)
+        {
+            if (_voice is null)
+            {
+                _voice = new VehicleVoice(Audio);
+                VehicleLights.Voice = _voice;
+            }
+            return _voice;
+        }
+    }
+
+    private void WireSounds(VehicleGarage garage, IndexEntry entry)
+    {
+        uint model = VehicleAssembler.ModelOf(entry.Name);
+        garage.Horn = () => Task.Run(() => Voice().Horn(model));
+        garage.Siren = on => Task.Run(() =>
+        {
+            var voice = Voice();
+            if (VehicleLights.Voice is not { } hook) return "No siren voice";
+            if (!on)
+            {
+                hook.Stop(model);
+                return voice.Status ?? "Siren off";
+            }
+            var pattern = Vehicles() is { } data ? Library().Lights.For(data, model).FirstOrDefault() : null;
+            hook.Start(model, pattern ?? new LightPattern(0, 0, 1f, 0, []));
+            if (!garage.SirenOn) hook.Stop(model);
+            return voice.Status ?? "Siren";
+        });
+    }
 
     private VehicleLibrary Library()
     {
@@ -43,7 +98,11 @@ public sealed partial class Gta6Source
     {
         var garage = row.Entry is { Category: AssetCategory.Vehicles or AssetCategory.Weapons } ? new VehicleGarage() : null;
         var vm = new PreviewViewModel(row, FolderPath, GetCatalogAsync, ModelEntries) { Attachments = (e, r, c, m) => Attachments(e, r, c, m, garage), Garage = garage };
-        if (garage is not null) garage.Reload = vm.ReloadModel;
+        if (garage is not null)
+        {
+            garage.Reload = vm.ReloadModel;
+            if (row.Entry is { Category: AssetCategory.Vehicles } vehicle) WireSounds(garage, vehicle);
+        }
         return vm;
     }
 
@@ -63,7 +122,7 @@ public sealed partial class Gta6Source
                 if (VehiclePlates.Compose(plate, catalog, garage.PlateText, VehicleAssembler.ModelOf(entry.Name)) is { } composed) VehiclePlates.Apply(meshes.Concat(extra), composed);
                 else VehiclePlates.Apply(meshes.Concat(extra), plate, catalog);
             }
-            if (garage?.Livery is VehicleLivery livery) extra.AddRange(VehicleLiveries.Decals([.. meshes, .. extra], livery, catalog, garage.LiveryOptions));
+            if (garage?.Livery is VehicleLivery livery) extra.AddRange(VehicleLiveries.Decals([.. meshes, .. extra], livery, catalog, new Dictionary<uint, int>(garage.LiveryOptions)));
             if (garage is { Filled: false }) FillVehicle(garage, entry, library, data);
             return extra;
         }
@@ -88,7 +147,8 @@ public sealed partial class Gta6Source
         liveries.AddRange(library.Liveries.For(model).Select(l => new GarageChoice($"{MetaJson.Hex(l.Brand)} ({l.Stickers.Count} stickers)", l)));
         var plates = new List<GarageChoice> { new("Model plate", null) };
         plates.AddRange(library.Plates.Plates.Select(p => new GarageChoice(MetaJson.Hex(p.Name), p)));
-        Avalonia.Threading.Dispatcher.UIThread.Post(() => garage.Fill(true, sheet, finishes, colours, liveries, plates, []));
+        var configurations = data.ConfigurationsOf(model).Select((c, i) => new GarageChoice($"{i}  {c.Parts.Length} parts  {ColourLabel(c.BodyColour & 0x00ff_ffff)}", i)).ToList();
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => garage.Fill(true, sheet, finishes, colours, liveries, plates, [], configurations));
     }
 
     private IReadOnlyList<DecodedMesh> WeaponAttachments(IndexEntry entry, RageResource body, TextureCatalog catalog, IReadOnlyList<DecodedMesh> meshes, VehicleGarage? garage)

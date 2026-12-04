@@ -717,6 +717,7 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
     public void Dispose()
     {
         _disposed = true;
+        Garage?.Close();
         _player.Dispose();
         _cts.Cancel();
         _shaderCts?.Cancel();
