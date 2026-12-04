@@ -62,6 +62,8 @@ if (Gta6ExportCommands.Run(args) is { } exportResult)
     return exportResult;
 if (VehicleCommands.Run(args) is { } vehicleResult)
     return vehicleResult;
+if (PhysicsCommands.Run(args) is { } physicsResult)
+    return physicsResult;
 
 if (args is ["index", var gameRoot])
 {
@@ -205,6 +207,7 @@ if (args is ["info", var path])
 
 UserCommands.PrintUsage();
 VehicleCommands.PrintUsage();
+PhysicsCommands.PrintUsage();
 Console.WriteLine();
 Gta6ExportCommands.PrintUsage();
 Console.WriteLine();
