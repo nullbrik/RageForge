@@ -356,8 +356,7 @@
                         </ToggleButton>
                     </StackPanel>
                     <Border Width="280" Background="#252525" BorderBrush="#151515" BorderThickness="1" CornerRadius="6,0,0,6" Padding="6"
-                            MaxHeight="{Binding $parent[Panel].Bounds.Height}" IsVisible="{Binding #PedSidebarTab.IsChecked}">
-                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            VerticalAlignment="Top" IsVisible="{Binding #PedSidebarTab.IsChecked}">
                             <StackPanel Spacing="6">
                                 <StackPanel IsVisible="{Binding HasOutfits}">
                                     <ToggleButton Name="OutfitSection" Classes="section" IsChecked="True">
@@ -395,9 +394,13 @@
                                     </Border>
                                 </StackPanel>
                             </StackPanel>
-                        </ScrollViewer>
                     </Border>
                 </DockPanel>
+                <StackPanel VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="10,0,0,6" IsHitTestVisible="False">
+                    <TextBlock Text="{Binding Info}" Foreground="White" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="Left drag: rotate · Right drag: pan · Wheel: zoom · Double-click: reset"
+                               Foreground="#B0FFFFFF" FontSize="11" />
+                </StackPanel>
             </Panel>
         </Grid>
         </Grid>
