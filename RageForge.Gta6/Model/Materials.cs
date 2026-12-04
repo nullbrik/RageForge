@@ -42,7 +42,9 @@ public static class Materials
 
     private static bool IsNormalFormat(uint dxgi) => dxgi is 82 or 83 or 84;
 
-    private static readonly HashSet<uint> NormalSlots = [0x1e77_bf4c, 0x84c6_9350, 0x58b6_e707, 0x4d56_d7fe, 0x2bb2_ede8];
+    private static readonly HashSet<uint> NormalSlots = [0x1e77_bf4c, 0x84c6_9350, 0x58b6_e707];
+
+    private static readonly HashSet<uint> MaterialSlots = [0x2bb2_ede8, 0x4d56_d7fe];
 
     private static bool IsSrgbFormat(uint dxgi) => dxgi is 29 or 72 or 75 or 78 or 91 or 93 or 99;
 
@@ -173,7 +175,7 @@ public static class Materials
             {
                 bool embSlot = NormalSlots.Contains(r.U32(ent)) && !IsSrgbFormat(emb.Dxgi);
                 if (emb.Width > MinSize && emb.Height > MinSize
-                    && (embSlot && !normalBySlot || normalEmb is null && normalHash is null && IsNormalFormat(emb.Dxgi)))
+                    && (embSlot && !normalBySlot || normalEmb is null && normalHash is null && IsNormalFormat(emb.Dxgi) && !MaterialSlots.Contains(r.U32(ent))))
                 {
                     normalEmb = emb;
                     normalHash = null;
@@ -194,7 +196,7 @@ public static class Materials
             if (catalog?.Find(hash) is not { } info || info.Width <= MinSize || info.Height <= MinSize) continue;
             streamed.Add((r.U32(ent), hash, info.DxgiFormat, info.Width));
             bool hashSlot = NormalSlots.Contains(r.U32(ent)) && !IsSrgbFormat(info.DxgiFormat);
-            if (hashSlot && !normalBySlot || normalEmb is null && normalHash is null && IsNormalFormat(info.DxgiFormat))
+            if (hashSlot && !normalBySlot || normalEmb is null && normalHash is null && IsNormalFormat(info.DxgiFormat) && !MaterialSlots.Contains(r.U32(ent)))
             {
                 normalHash = hash;
                 normalEmb = null;

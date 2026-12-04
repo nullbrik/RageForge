@@ -456,6 +456,14 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
         ApplyWeather();
     }
 
+    public RageForge.Gui.Controls.Atmosphere? AtmosphereFor(string weather, double hours)
+    {
+        if (_timecycles is not { Sunny: { } sunny } t || string.IsNullOrEmpty(weather)) return null;
+        var cycle = t.Cycles.GetValueOrDefault(weather)
+            ?? t.Cycles.Where(c => IsWeather(c.Key) && c.Key.Contains(weather, StringComparison.OrdinalIgnoreCase)).OrderBy(c => c.Key.Length).Select(c => c.Value).FirstOrDefault();
+        return cycle is null ? null : RageForge.Gui.Sources.Gta6Atmosphere.From(cycle, sunny, hours);
+    }
+
     private static bool IsWeather(string name) =>
         !name.StartsWith("CLOUDSCAPE", StringComparison.OrdinalIgnoreCase) && !name.StartsWith("underwater", StringComparison.OrdinalIgnoreCase)
         && !name.Equals("calibration", StringComparison.OrdinalIgnoreCase);

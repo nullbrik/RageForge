@@ -11,6 +11,8 @@ public static class Gta6Atmosphere
 {
     private const string FogDensityName = "local_atmosphere_fog_density";
     private const float MinimumFog = 1e-4f;
+    private const string FogHeightName = "local_atmosphere_fog_height";
+    private const string FogFalloffName = "local_atmosphere_fog_falloff";
 
     public static Atmosphere From(Timecycle cycle, Timecycle reference, double hours)
     {
@@ -36,6 +38,9 @@ public static class Gta6Atmosphere
             HdrScale = baseline.Night,
             CloudCover = Math.Clamp(cycle.HighLevel("cloud_cover") ?? 0f, 0f, 1f),
             FogDensity = cycle.Has(FogDensityName) ? MathF.Max(cycle.Value(FogDensityName, hours), MinimumFog) : baseline.FogDensity,
+            Medium = SkyMedium.From(cycle, hours),
+            FogHeight = cycle.Has(FogHeightName) ? cycle.Value(FogHeightName, hours) : 0f,
+            FogFalloff = cycle.Has(FogFalloffName) ? MathF.Max(cycle.Value(FogFalloffName, hours), 0f) : 0f,
         };
     }
 
