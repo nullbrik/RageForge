@@ -22,6 +22,7 @@ public sealed class Poser
     private SampledChannel?[] _rotation = [];
     private SampledChannel?[] _translation = [];
     private BoneLocal?[] _shape = [];
+    private BoneLocal?[] _face = [];
     private Quaternion?[] _turns = [];
 
     public int SkinnedMeshes => _targets.Count;
@@ -95,12 +96,34 @@ public sealed class Poser
         Restore();
     }
 
+    public void Face(IReadOnlyDictionary<int, BoneLocal> locals)
+    {
+        _face = new BoneLocal?[_rig.Bones.Count];
+        foreach (var (i, l) in locals)
+            if (i >= 0 && i < _face.Length) _face[i] = l;
+        Restore();
+    }
+
+    private BoneLocal? Layer(int i) => i < _face.Length && _face[i] is { } f ? f : i < _shape.Length ? _shape[i] : null;
+
+    public IReadOnlyDictionary<uint, BoneLocal> Locals()
+    {
+        var map = new Dictionary<uint, BoneLocal>();
+        for (int i = 0; i < _rig.Bones.Count; i++)
+        {
+            var b = _rig.Bones[i];
+            uint h = string.IsNullOrEmpty(b.Name) ? b.NameHash : Joaat.Hash(b.Name);
+            map.TryAdd(h, i < _shape.Length && _shape[i] is { } s ? s : new BoneLocal(b.Translation, b.Rotation, b.Scale));
+        }
+        return map;
+    }
+
     private void Restore()
     {
         for (int i = 0; i < _rig.Bones.Count; i++)
         {
             var b = _rig.Bones[i];
-            var shape = i < _shape.Length ? _shape[i] : null;
+            var shape = Layer(i);
             var rotation = shape?.Rotation ?? b.Rotation;
             if (i < _turns.Length && _turns[i] is { } t) rotation = Quaternion.Normalize(RigProgram.Mul(rotation, t));
             _rest[i] = new BoneLocal(shape?.Translation ?? b.Translation, rotation, shape?.Scale ?? b.Scale);
@@ -211,7 +234,7 @@ public sealed class Poser
     {
         var b = _rig.Bones[i];
         if (t < 0 || (_rotation.Length == 0 || _rotation[i] is null) && (_translation.Length == 0 || _translation[i] is null)) return _rest[i];
-        var shape = i < _shape.Length ? _shape[i] : null;
+        var shape = Layer(i);
         var rotation = shape?.Rotation ?? b.Rotation;
         var translation = shape?.Translation ?? b.Translation;
         if (_rotation[i] is { } r)
@@ -270,7 +293,7 @@ public sealed class Poser
     {
         if (done[i]) return;
         int parent = _parent[i];
-        var local = _attached[i] is { } a && (_shape.Length <= i || _shape[i] is null) && (_rotation.Length == 0 || _rotation[i] is null) && (_translation.Length == 0 || _translation[i] is null) ? a : Animated(i, time);
+        var local = _attached[i] is { } a && Layer(i) is null && (_rotation.Length == 0 || _rotation[i] is null) && (_translation.Length == 0 || _translation[i] is null) ? a : Animated(i, time);
         if (parent >= 0 && parent < done.Length && parent != i)
         {
             done[i] = true;

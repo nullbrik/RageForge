@@ -33,6 +33,12 @@ public static partial class BodyShapes
     public const string MaleBodyRig = "anim/rig/generated/source/ped/human/male/body/LOD0_Body_Shapes_Male";
     public const string FemaleGarmentRig = "anim/rig/generated/source/ped/human/female/garment/GarmentSurfaceFemale";
     public const string MaleGarmentRig = "anim/rig/generated/source/ped/human/male/garment/GarmentSurfaceMale";
+    public const string MouthRig = "anim/rig/canonical/source/ped/human/male/body/Mouth_Shapes_Male";
+    public const string KidMouthRig = "anim/rig/canonical/source/ped/human/Kid/body/Mouth_Shapes_Kid";
+    public const string InfantMouthRig = "anim/rig/canonical/source/ped/human/Infant/body/Mouth_Shapes_Infant";
+    public const string TeethRig = "anim/rig/canonical/source/ped/human/male/body/Teeth_Shapes_Male";
+    public const string FemaleFaceRig = "anim/rig/canonical/source/ped/human/female/facial/LOD0_Face_Shapes_Female";
+    public const string MaleFaceRig = "anim/rig/canonical/source/ped/human/male/facial/LOD0_Face_Shapes_Male";
 
     public static IReadOnlyList<BodyControl> Controls { get; } =
     [
@@ -188,10 +194,16 @@ public static partial class BodyShapes
         return null;
     }
 
-    public static RageResource? RigDictionary(string root, IReadOnlyList<IndexEntry> index, string cacheDir)
+    public static RageResource? RigDictionary(string root, IReadOnlyList<IndexEntry> index, string cacheDir) =>
+        RigDictionary(root, index, cacheDir, FemaleBodyRig, "rigdictionary.txt", 1 << 20);
+
+    public static RageResource? FaceRigDictionary(string root, IReadOnlyList<IndexEntry> index, string cacheDir) =>
+        RigDictionary(root, index, cacheDir, MouthRig, "facerigdictionary.txt", 512 << 10);
+
+    private static RageResource? RigDictionary(string root, IReadOnlyList<IndexEntry> index, string cacheDir, string probe, string cacheName, ulong minSize)
     {
-        string cache = Path.Combine(cacheDir, "rigdictionary.txt");
-        var candidates = index.Where(e => e.Archive.EndsWith("anim.rpf", StringComparison.OrdinalIgnoreCase) && e.Size >= 1 << 20 && e.Kind is ResourceKind.RageObj or ResourceKind.Resource)
+        string cache = Path.Combine(cacheDir, cacheName);
+        var candidates = index.Where(e => e.Archive.EndsWith("anim.rpf", StringComparison.OrdinalIgnoreCase) && e.Size >= minSize && e.Kind is ResourceKind.RageObj or ResourceKind.Resource)
             .OrderByDescending(e => e.Size).ToList();
         if (File.Exists(cache) && ulong.TryParse(File.ReadAllText(cache).Trim(), out ulong known) && candidates.FirstOrDefault(e => e.Offset == known) is { } cached)
             candidates.Insert(0, cached);
@@ -200,7 +212,7 @@ public static partial class BodyShapes
             try
             {
                 var r = e.Load(Path.Combine(root, e.Archive), withGfx: false);
-                if (DictionaryRig(r, FemaleBodyRig) is null) continue;
+                if (DictionaryRig(r, probe) is null) continue;
                 Directory.CreateDirectory(cacheDir);
                 File.WriteAllText(cache, e.Offset.ToString());
                 return r;
@@ -212,9 +224,20 @@ public static partial class BodyShapes
         return null;
     }
 
+    public static string MouthRigFor(string skeletonSource) => skeletonSource.ToLowerInvariant() switch
+    {
+        "ambient_kidbody" => KidMouthRig,
+        "ambient_infantbody" => InfantMouthRig,
+        _ => MouthRig,
+    };
+
     public static uint BoneHash(Bone b) => string.IsNullOrEmpty(b.Name) ? b.NameHash : Joaat.Hash(b.Name);
 
-    public static Dictionary<int, BoneLocal> Shape(Skeleton skeleton, IEnumerable<RigProgram> rigs, IReadOnlyDictionary<uint, float> inputs)
+    public static Dictionary<int, BoneLocal> Shape(Skeleton skeleton, IEnumerable<RigProgram> rigs, IReadOnlyDictionary<uint, float> inputs) =>
+        Shape(skeleton, rigs, inputs, null, null);
+
+    public static Dictionary<int, BoneLocal> Shape(Skeleton skeleton, IEnumerable<RigProgram> rigs, IReadOnlyDictionary<uint, float> inputs,
+        IReadOnlyDictionary<uint, Vector2>? controls, IReadOnlyDictionary<uint, BoneLocal>? start)
     {
         var byHash = new Dictionary<uint, int>();
         for (int i = 0; i < skeleton.Bones.Count; i++) byHash.TryAdd(BoneHash(skeleton.Bones[i]), i);
@@ -222,11 +245,11 @@ public static partial class BodyShapes
         foreach (var (h, i) in byHash)
         {
             var b = skeleton.Bones[i];
-            locals[h] = new BoneLocal(b.Translation, b.Rotation, b.Scale);
+            locals[h] = start is not null && start.TryGetValue(h, out var s) ? s : new BoneLocal(b.Translation, b.Rotation, b.Scale);
         }
         var changed = new Dictionary<int, BoneLocal>();
         foreach (var rig in rigs)
-            foreach (var (c, v) in rig.Run(locals, inputs))
+            foreach (var (c, v) in rig.Run(locals, inputs, controls))
             {
                 var cur = locals.TryGetValue(c.Hash, out var l) ? l : new BoneLocal(Vector3.Zero, Quaternion.Identity, Vector3.One);
                 var next = c.Kind switch
@@ -237,10 +260,14 @@ public static partial class BodyShapes
                     _ => cur,
                 };
                 locals[c.Hash] = next;
-                if (byHash.TryGetValue(c.Hash, out int bi) && !Same(next, skeleton.Bones[bi])) changed[bi] = next;
+                if (byHash.TryGetValue(c.Hash, out int bi) && (start is not null && start.TryGetValue(c.Hash, out var was) ? !Same(next, was) : !Same(next, skeleton.Bones[bi]))) changed[bi] = next;
             }
         return changed;
     }
+
+    private static bool Same(BoneLocal l, BoneLocal b) =>
+        Vector3.DistanceSquared(l.Translation, b.Translation) < 1e-12f && Vector3.DistanceSquared(l.Scale, b.Scale) < 1e-12f
+        && MathF.Abs(MathF.Abs(Quaternion.Dot(l.Rotation, b.Rotation)) - 1) < 1e-6f;
 
     private static bool Same(BoneLocal l, Bone b) =>
         Vector3.DistanceSquared(l.Translation, b.Translation) < 1e-12f && Vector3.DistanceSquared(l.Scale, b.Scale) < 1e-12f
