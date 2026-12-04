@@ -149,7 +149,7 @@ public static class Rpf9Carver
                 }
             }
             else if (win[i] == (byte)'A' && AwcFile.HasMagic(win.AsSpan(i, winLen - i))
-                && AwcFile.Parse(win.AsSpan(i, winLen - i)) is { } awc
+                && (AwcFile.ParseStrict(win.AsSpan(i, winLen - i)) ?? AwcFile.Parse(win.AsSpan(i, winLen - i))) is { } awc
                 && (ulong)awc.Extent <= fileSize - pos)
             {
                 blobs.Add(new RawBlob(pos, (ulong)awc.Extent, ResourceKind.Audio, $"{awc.Streams.Count}st"));
