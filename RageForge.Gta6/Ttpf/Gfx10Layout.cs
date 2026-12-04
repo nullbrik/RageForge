@@ -22,11 +22,14 @@ public readonly struct MipPlace
 
 public sealed class Gfx10Layout
 {
-    private readonly (bool IsX, int Bit)[] _eq;
+    private const int AxisX = 0, AxisY = 1, AxisZ = 2;
+
+    private readonly (int Axis, int Bit)[] _eq;
     private readonly uint _bpe;
 
     public uint BlockWidth { get; }
     public uint BlockHeight { get; }
+    public uint BlockDepth { get; }
     public ulong BlockBytes { get; }
     public MipPlace[] Mips { get; }
     public uint Slices { get; private set; }
@@ -35,22 +38,25 @@ public sealed class Gfx10Layout
     public ulong Base { get; private set; }
     public ulong Total { get; private set; }
 
-    private Gfx10Layout((bool, int)[] eq, uint bpe, uint bw, uint bh, ulong bs, MipPlace[] mips, ulong sliceBytes)
+    public bool IsVolume => BlockDepth > 1;
+
+    private Gfx10Layout((int Axis, int Bit)[] eq, uint bpe, uint bw, uint bh, uint bd, ulong bs, MipPlace[] mips, ulong sliceBytes, uint slices, ulong total)
     {
         _eq = eq;
         _bpe = bpe;
         BlockWidth = bw;
         BlockHeight = bh;
+        BlockDepth = bd;
         BlockBytes = bs;
         Mips = mips;
-        Slices = 1;
+        Slices = slices;
         SliceBytes = sliceBytes;
-        Total = sliceBytes;
+        Total = total;
     }
 
-    private static (bool, int)[]? Equation(Swizzle sw, uint bpe)
+    private static (int Axis, int Bit)[]? Equation(Swizzle sw, uint bpe)
     {
-        const bool X = true, Y = false;
+        const int X = AxisX, Y = AxisY;
         return (sw, bpe) switch
         {
             (Swizzle.S4K, 16) => [(Y, 0), (Y, 1), (X, 0), (X, 1), (Y, 2), (X, 2), (Y, 3), (X, 3)],
@@ -62,39 +68,60 @@ public sealed class Gfx10Layout
             (Swizzle.D64K, 8) => [(X, 0), (Y, 0), (X, 1), (X, 2), (Y, 1), (Y, 2), (X, 3), (Y, 3), (X, 4), (Y, 4), (X, 5), (Y, 5), (X, 6)],
             (Swizzle.D64K, 4) => [(X, 0), (X, 1), (Y, 0), (Y, 1), (X, 2), (Y, 2), (Y, 3), (X, 3), (Y, 4), (X, 4), (Y, 5), (X, 5), (Y, 6), (X, 6)],
             (Swizzle.D64K, 2) => [(X, 0), (X, 1), (X, 2), (Y, 0), (Y, 1), (Y, 2), (X, 3), (Y, 3), (X, 4), (Y, 4), (X, 5), (Y, 5), (X, 6), (Y, 6), (X, 7)],
-            (Swizzle.D64K, 1) => [(Y, 0), (Y, 1), (Y, 2), (X, 1), (X, 0), (X, 2), (Y, 3), (X, 3), (X, 4), (Y, 4), (X, 5), (Y, 5), (X, 6), (Y, 6), (X, 7), (Y, 7)],
+            (Swizzle.D64K, 1) => [(X, 0), (X, 1), (X, 2), (Y, 1), (Y, 0), (Y, 2), (X, 3), (Y, 3), (Y, 4), (X, 4), (Y, 5), (X, 5), (Y, 6), (X, 6), (Y, 7), (X, 7)],
+            _ => null,
+        };
+    }
+
+    private static (int Axis, int Bit)[]? VolumeEquation(Swizzle sw, uint bpe)
+    {
+        const int X = AxisX, Y = AxisY, Z = AxisZ;
+        return (sw, bpe) switch
+        {
+            (Swizzle.S4K, 16) => [(Z, 0), (Y, 0), (X, 0), (Z, 1), (Y, 1), (X, 1), (Z, 2), (Y, 2)],
+            (Swizzle.S4K, 8) => [(X, 0), (Z, 0), (Y, 0), (X, 1), (Z, 1), (Y, 1), (X, 2), (Z, 2), (Y, 2)],
+            (Swizzle.S4K, 4) => [(X, 0), (Y, 0), (Z, 0), (Y, 1), (X, 1), (Z, 1), (Y, 2), (X, 2), (Z, 2), (Y, 3)],
+            (Swizzle.S4K, 2) => [(X, 0), (Z, 0), (Y, 0), (Z, 1), (Y, 1), (X, 1), (Z, 2), (Y, 2), (X, 2), (Z, 3), (Y, 3)],
+            (Swizzle.S4K, 1) => [(X, 0), (X, 1), (Z, 0), (Y, 0), (Z, 1), (Y, 1), (X, 2), (Z, 2), (Y, 2), (X, 3), (Z, 3), (Y, 3)],
             _ => null,
         };
     }
 
     private static uint DivCeil(uint a, uint b) => (a + b - 1) / b;
 
-    public static Gfx10Layout? Create(Swizzle sw, uint w, uint h, uint mips, uint bpe)
+    private static uint AxisBits((int Axis, int Bit)[] eq, int axis) => (uint)eq.Count(e => e.Axis == axis);
+
+    public static Gfx10Layout? Create(Swizzle sw, uint w, uint h, uint mips, uint bpe) => Create(sw, w, h, 1, mips, bpe);
+
+    public static Gfx10Layout? Create(Swizzle sw, uint w, uint h, uint blockDim, uint mips, uint bpe)
     {
         var eq = Equation(sw, bpe);
         if (eq is null)
             return null;
 
-        uint nx = (uint)eq.Count(e => e.Item1);
-        uint bw = 1u << (int)nx;
-        uint bh = 1u << (eq.Length - (int)nx);
+        uint bw = 1u << (int)AxisBits(eq, AxisX);
+        uint bh = 1u << (int)AxisBits(eq, AxisY);
         ulong bs = (ulong)bw * bh * bpe;
         int log2 = BitOperations.Log2(bs);
         uint maxTail = log2 <= 11 ? (uint)(1 + (1 << (log2 - 9))) : (uint)(log2 - 4);
         uint tw = bw / 2, th = bh;
         uint nm = Math.Max(mips, 1);
+        uint bd = Math.Max(blockDim, 1);
 
         var dims = new (uint W, uint H)[nm];
-        for (uint i = 0; i < nm; i++)
-            dims[i] = (Math.Max(w >> (int)i, 1), Math.Max(h >> (int)i, 1));
+        for (int i = 0; i < nm; i++)
+            dims[i] = (DivCeil(Math.Max(w >> i, 1), bd), DivCeil(Math.Max(h >> i, 1), bd));
 
         int first = (int)nm;
-        for (int i = 0; i < nm; i++)
+        if (nm > 1)
         {
-            if (dims[i].W <= tw && dims[i].H <= th && nm - (uint)i <= maxTail)
+            for (int i = 0; i < nm; i++)
             {
-                first = i;
-                break;
+                if (dims[i].W <= tw && dims[i].H <= th && nm - (uint)i <= maxTail)
+                {
+                    first = i;
+                    break;
+                }
             }
         }
 
@@ -131,11 +158,65 @@ public sealed class Gfx10Layout
             place[k] = place[k] with { Offset = 0, IsTail = true, TailX = mx * b256.X, TailY = my * b256.Y };
         }
 
-        return new Gfx10Layout(eq, bpe, bw, bh, bs, place, off);
+        return new Gfx10Layout(eq, bpe, bw, bh, 1, bs, place, off, 1, off);
+    }
+
+    private static readonly ulong[] VolumeTailSlots = [2048, 768, 512, 256, 0];
+
+    public static Gfx10Layout? CreateVolume(Swizzle sw, uint w, uint h, uint depth, uint mips, uint bpe)
+    {
+        var eq = VolumeEquation(sw, bpe);
+        if (eq is null)
+            return null;
+
+        uint bw = 1u << (int)AxisBits(eq, AxisX);
+        uint bh = 1u << (int)AxisBits(eq, AxisY);
+        uint bd = 1u << (int)AxisBits(eq, AxisZ);
+        ulong bs = (ulong)bw * bh * bd * bpe;
+        int nm = (int)Math.Max(mips, 1);
+        uint d = Math.Max(depth, 1);
+        if (nm > 1 && bpe != 1 && bpe != 16)
+            return null;
+
+        var dims = new (uint W, uint H)[nm];
+        for (int i = 0; i < nm; i++)
+            dims[i] = (Math.Max(w >> i, 1), Math.Max(h >> i, 1));
+
+        int first = nm;
+        if (nm > 1)
+            first = Array.FindIndex(dims, p => p.W <= bw && p.H <= bh / 2) is var f and >= 0 ? f : nm;
+        if (nm - first > VolumeTailSlots.Length)
+            return null;
+
+        var place = new MipPlace[nm];
+        for (int i = 0; i < nm; i++)
+            place[i] = new MipPlace { Width = dims[i].W, Height = dims[i].H };
+
+        ulong off = first < nm ? bs : 0;
+        for (int i = first - 1; i >= 0; i--)
+        {
+            place[i] = place[i] with { Offset = off };
+            off += DivCeil(dims[i].W, bw) * (ulong)DivCeil(dims[i].H, bh) * bs;
+        }
+
+        for (int k = first; k < nm; k++)
+        {
+            ulong e = VolumeTailSlots[k - first] / bpe;
+            var c = new uint[3];
+            for (int bit = 0; bit < eq.Length; bit++)
+                c[eq[bit].Axis] |= (uint)((e >> bit) & 1) << eq[bit].Bit;
+            if (c[AxisZ] != 0)
+                return null;
+            place[k] = place[k] with { Offset = 0, IsTail = true, TailX = c[AxisX], TailY = c[AxisY] };
+        }
+
+        return new Gfx10Layout(eq, bpe, bw, bh, bd, bs, place, off, d, off * DivCeil(d, bd));
     }
 
     public Gfx10Layout WithSlices(uint n)
     {
+        if (IsVolume)
+            return this;
         n = Math.Max(n, 1);
         Total = SliceBytes * n;
         Slices = n;
@@ -144,6 +225,8 @@ public sealed class Gfx10Layout
 
     public Gfx10Layout? WithCubeCopies(uint slices, uint copies, ulong? baseOverride)
     {
+        if (IsVolume)
+            return null;
         int first = Array.FindIndex(Mips, p => p.IsTail);
         bool tail = first >= 0;
         if (first < 0)
@@ -176,16 +259,22 @@ public sealed class Gfx10Layout
         return this;
     }
 
+    public uint SlicesAt(int m) => IsVolume ? Math.Max(Slices >> m, 1) : Slices;
+
     private ulong LevelBytes(int m)
     {
         var p = Mips[m];
         if (p.IsTail)
             return BlockBytes;
+        if (IsVolume)
+            return DivCeil(p.Width, BlockWidth) * (ulong)DivCeil(p.Height, BlockHeight) * BlockBytes;
         return (ulong)(DivCeil(p.Width, BlockWidth) * BlockWidth) * (DivCeil(p.Height, BlockHeight) * BlockHeight) * _bpe;
     }
 
     private ulong LevelStart(int m, uint s)
     {
+        if (IsVolume)
+            return (s / BlockDepth) * SliceBytes + Mips[m].Offset;
         if (SliceMajor)
         {
             ulong off = Mips[m].IsTail ? 0 : Mips[m].Offset;
@@ -195,13 +284,13 @@ public sealed class Gfx10Layout
         return b + (ulong)s * LevelBytes(m);
     }
 
-    private ulong InBlock(uint x, uint y)
+    private ulong InBlock(uint x, uint y, uint z)
     {
         ulong a = 0;
         for (int k = 0; k < _eq.Length; k++)
         {
-            var (isx, bit) = _eq[k];
-            uint v = isx ? x : y;
+            var (axis, bit) = _eq[k];
+            uint v = axis switch { AxisX => x, AxisY => y, _ => z };
             a |= (ulong)((v >> bit) & 1) << k;
         }
         return a;
@@ -217,12 +306,13 @@ public sealed class Gfx10Layout
     {
         var p = Mips[m];
         ulong baseAddr = LevelStart(m, s);
+        uint z = IsVolume ? s % BlockDepth : 0;
         if (p.IsTail)
-            return baseAddr + InBlock(x + p.TailX, y + p.TailY) * _bpe;
+            return baseAddr + InBlock(x + p.TailX, y + p.TailY, z) * _bpe;
 
         ulong pitch = DivCeil(p.Width, BlockWidth);
         ulong blk = (ulong)(y / BlockHeight) * pitch + x / BlockWidth;
-        return baseAddr + blk * BlockBytes + InBlock(x % BlockWidth, y % BlockHeight) * _bpe;
+        return baseAddr + blk * BlockBytes + InBlock(x % BlockWidth, y % BlockHeight, z) * _bpe;
     }
 
     public byte[] UntileSlice(ReadOnlySpan<byte> src, int m, uint slice)
@@ -234,11 +324,11 @@ public sealed class Gfx10Layout
         {
             for (uint x = 0; x < p.Width; x++)
             {
-                int s = (int)Addr(m, slice, x, y);
-                if (s >= 0 && s + b <= src.Length)
+                ulong s = Addr(m, slice, x, y);
+                if (s + (ulong)b <= (ulong)src.Length)
                 {
                     int d = (int)(y * p.Width + x) * b;
-                    src.Slice(s, b).CopyTo(outBuf.AsSpan(d, b));
+                    src.Slice((int)s, b).CopyTo(outBuf.AsSpan(d, b));
                 }
             }
         }

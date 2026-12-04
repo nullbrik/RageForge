@@ -21,9 +21,20 @@ public sealed class TtpfTexture
 
     public uint TileMode => (D1 >> 24) & 0xF;
 
-    public uint DeclaredMips => TileMode is >= 9 and <= 12
-        ? Math.Max(D0 >> 28, 1)
-        : (D0 >> 28) + 1;
+    public uint Kind => (D1 >> 20) & 0xF;
+
+    public bool IsVolume => Kind == 6;
+
+    public bool IsCube => Kind == 4;
+
+    public uint Depth => IsVolume ? Slices : 1;
+
+    public uint DeclaredMips => TileMode switch
+    {
+        >= 9 and <= 12 => Math.Clamp((D0 >> 28) + TileMode - 9, 1, FullMipChain),
+        1 when D0 >> 28 == 1 => 1,
+        _ => (D0 >> 28) + 1,
+    };
 
     public uint Mips => _mips ?? DeclaredMips;
 
@@ -33,7 +44,7 @@ public sealed class TtpfTexture
 
     public bool FitMipsTo(ulong span)
     {
-        if (TileMode > 3 || Layout is not { } current || current.Total == span) return false;
+        if (TileMode > 3 || IsVolume || Layout is not { } current || current.Total == span) return false;
         var sw = GetSwizzle();
         if (sw is null) return false;
         var fmt = Format;
@@ -41,7 +52,7 @@ public sealed class TtpfTexture
         uint? fit = null;
         for (uint m = 1; m <= FullMipChain; m++)
         {
-            if (Gfx10Layout.Create(sw.Value, DivCeil(Width, bd), DivCeil(Height, bd), m, fmt.BytesPerElem()) is not { } l) continue;
+            if (Gfx10Layout.Create(sw.Value, Width, Height, bd, m, fmt.BytesPerElem()) is not { } l) continue;
             if (l.WithSlices(Slices).Total != span) continue;
             if (fit is not null) return false;
             fit = m;
@@ -91,7 +102,9 @@ public sealed class TtpfTexture
             return null;
 
         uint bd = fmt.BlockDim();
-        var l = Gfx10Layout.Create(sw.Value, DivCeil(Width, bd), DivCeil(Height, bd), Mips, fmt.BytesPerElem());
+        if (IsVolume)
+            return Gfx10Layout.CreateVolume(sw.Value, DivCeil(Width, bd), DivCeil(Height, bd), Slices, Mips, fmt.BytesPerElem());
+        var l = Gfx10Layout.Create(sw.Value, Width, Height, bd, Mips, fmt.BytesPerElem());
         if (l is null)
             return null;
 
