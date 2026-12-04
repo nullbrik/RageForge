@@ -46,6 +46,8 @@ if (TextureCommands.Run(args) is { } textureResult)
 if (ShaderDbCommands.Run(args) is { } shaderDbResult)
     return shaderDbResult;
 
+if (PedCommands.Run(args) is { } pedResult)
+    return pedResult;
 if (AnimCommands.Run(args) is { } animResult)
     return animResult;
 
@@ -220,6 +222,7 @@ TextureCommands.PrintUsage();
 Console.WriteLine();
 ShaderDbCommands.PrintUsage();
 Console.WriteLine();
+PedCommands.PrintUsage();
 AnimCommands.PrintUsage();
 Console.WriteLine();
 AudioCommands.PrintUsage();
