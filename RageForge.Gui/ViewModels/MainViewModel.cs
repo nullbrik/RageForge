@@ -240,6 +240,113 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
             ModelExportRequested?.Invoke(row);
     }
 
+    private Task<RageForge.Gta6.Anim.Cutscenes>? _cutscenes;
+    private IReadOnlyList<RageForge.Gta6.Index.IndexEntry>? _cutscenesSource;
+
+    private Gta6Source? WorldDataSource()
+    {
+        if (Gta6 is { HasIndex: true } gta6) return gta6;
+        Status = "Load or build the index first (Index menu).";
+        return null;
+    }
+
+    private async Task RunExportAsync(string label, Func<IProgress<string>, string> work)
+    {
+        IsBusy = true;
+        try
+        {
+            bool finished = false;
+            var progress = new Progress<string>(s =>
+            {
+                if (!finished) Status = s;
+            });
+            Status = $"{label}...";
+            var result = await Task.Run(() => work(progress));
+            finished = true;
+            Status = result;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException or ArgumentException or IndexOutOfRangeException)
+        {
+            Status = $"{label} failed: {ex.Message}";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    public async Task ExportHeightMapAsync(string path)
+    {
+        if (WorldDataSource() is not { } gta6) return;
+        var all = gta6.All;
+        string root = gta6.FolderPath;
+        await RunExportAsync("Height map export", _ =>
+        {
+            if (RageForge.Gta6.World.HeightMap.Load(all, root) is not { } map) return "No world height map found in common.rpf.";
+            File.WriteAllBytes(path, RageForge.Gta6.Export.Gta6WorldExporter.HeightMapPng(map));
+            return $"{RageForge.Gta6.Export.Gta6WorldExporter.Describe(map)} -> {path}";
+        });
+    }
+
+    public async Task ExportRoadsAsync(string path)
+    {
+        if (WorldDataSource() is not { } gta6) return;
+        var all = gta6.All;
+        string root = gta6.FolderPath;
+        await RunExportAsync("Road network export", _ =>
+        {
+            if (RageForge.Gta6.World.RoadNetwork.Load(all, root) is not { } roads) return "No road network found.";
+            var (glb, segments) = RageForge.Gta6.Export.Gta6WorldExporter.RoadsGlb(roads);
+            File.WriteAllBytes(path, glb);
+            return $"{roads.Nodes.Count:N0} nodes, {roads.Links.Count:N0} links, {segments:N0} road segments -> {path}";
+        });
+    }
+
+    private Task<RageForge.Gta6.Anim.Cutscenes> Cutscenes(Gta6Source gta6)
+    {
+        var all = gta6.All;
+        if (_cutscenes is null || !ReferenceEquals(_cutscenesSource, all))
+        {
+            string root = gta6.FolderPath;
+            _cutscenesSource = all;
+            _cutscenes = Task.Run(() => RageForge.Gta6.Anim.Cutscenes.Load(root, all, RageForge.Gta6.Index.GameIndexer.DefaultIndexDir));
+        }
+        return _cutscenes;
+    }
+
+    public async Task<IReadOnlyList<string>> CutsceneNamesAsync()
+    {
+        if (WorldDataSource() is not { } gta6) return [];
+        try
+        {
+            Status = "Listing cutscenes...";
+            var names = (await Cutscenes(gta6)).Scenes.ToList();
+            Status = $"{names.Count:N0} cutscenes";
+            return names;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            _cutscenes = null;
+            Status = $"Cannot list the cutscenes: {ex.Message}";
+            return [];
+        }
+    }
+
+    public async Task ExportCutsceneAsync(string name, string folder)
+    {
+        if (WorldDataSource() is not { } gta6) return;
+        var catalog = await Cutscenes(gta6);
+        var all = gta6.All;
+        string root = gta6.FolderPath;
+        await RunExportAsync($"Cutscene {name}", progress =>
+        {
+            var result = RageForge.Gta6.Export.Gta6AnimationExporter.Cutscene(root, all, catalog, name, folder, progress.Report);
+            return result is null
+                ? $"{name}: no readable clip dictionary."
+                : $"{result.Name}: {result.Written} of {result.Clips} clips written to {folder}, {result.Unresolved} windows without animation, {result.Peds} peds and {result.Props} props in the scene files";
+        });
+    }
+
     public async Task ExportModelAsync(RowItem row, string folder, RageForge.Gta5.Models.Gta5ModelExport what)
     {
         IsBusy = true;

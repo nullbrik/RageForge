@@ -34,6 +34,24 @@ public partial class MainWindow : Window
         MenuChangeGame.Click += (_, _) => App.BackToLauncher(this);
         MenuExport.Click += async (_, _) => await ExportAsync();
         CtxExport.Click += async (_, _) => await ExportAsync();
+        MenuExportHeightMap.Click += async (_, _) =>
+        {
+            if (Vm is { } vm && await SaveAsync("Export height map", "gta6_heightmap.png", "PNG image", "*.png") is { } path)
+                await vm.ExportHeightMapAsync(path);
+        };
+        MenuExportRoads.Click += async (_, _) =>
+        {
+            if (Vm is { } vm && await SaveAsync("Export road network", "gta6_roads.glb", "glTF binary", "*.glb") is { } path)
+                await vm.ExportRoadsAsync(path);
+        };
+        MenuExportCutscene.Click += async (_, _) =>
+        {
+            if (Vm is not { } vm) return;
+            var scenes = await vm.CutsceneNamesAsync();
+            if (scenes.Count == 0) return;
+            if (await CutsceneWindow.AskAsync(this, scenes) is { } choice)
+                await vm.ExportCutsceneAsync(choice.Scene, choice.Folder);
+        };
         PedExportButton.Click += async (_, _) =>
         {
             if (Vm?.Peds is not { ExportName: { } name } peds) return;
@@ -247,6 +265,18 @@ public partial class MainWindow : Window
         var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Export to", AllowMultiple = false });
         if (folders.FirstOrDefault()?.TryGetLocalPath() is not { } outDir) return;
         await vm.ExportAsync(rows, outDir);
+    }
+
+    private async Task<string?> SaveAsync(string title, string suggested, string kind, string pattern)
+    {
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = title,
+            SuggestedFileName = suggested,
+            DefaultExtension = System.IO.Path.GetExtension(suggested),
+            FileTypeChoices = [new FilePickerFileType(kind) { Patterns = [pattern] }],
+        });
+        return file?.TryGetLocalPath();
     }
 
     private async Task CopyAsync(Func<RowItem, string> pick)

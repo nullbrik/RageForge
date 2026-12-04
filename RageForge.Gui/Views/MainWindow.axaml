@@ -25,6 +25,9 @@
                 <MenuItem Header="_Change game..." Name="MenuChangeGame" />
                 <Separator IsVisible="{Binding CanExport}" />
                 <MenuItem Header="_Export selection..." Name="MenuExport" InputGesture="Ctrl+E" HotKey="Ctrl+E" IsVisible="{Binding CanExport}" />
+                <MenuItem Header="Export _height map..." Name="MenuExportHeightMap" IsVisible="{Binding IsNativeWorld}" />
+                <MenuItem Header="Export _road network..." Name="MenuExportRoads" IsVisible="{Binding IsNativeWorld}" />
+                <MenuItem Header="Export _cutscene..." Name="MenuExportCutscene" IsVisible="{Binding IsNativeWorld}" />
                 <Separator />
                 <MenuItem Header="E_xit" Name="MenuExit" />
             </MenuItem>
