@@ -14,6 +14,7 @@ static class TextureCommands
         ["texture-users", "build", var root] => BuildUsers(root),
         ["texture-users", var root, var texture] => Users(root, texture),
         ["texture-gaps", var root, ..] => Gaps(root, args.Length >= 4 && args[2] == "--out" ? args[3] : null),
+        ["ttpf", ..] => TtpfCommands.Run(args),
         _ => null,
     };
 
@@ -23,6 +24,7 @@ static class TextureCommands
         Console.WriteLine("  rageforge texture-users build <gameRoot>          Index which models and materials use each texture");
         Console.WriteLine("  rageforge texture-users <gameRoot> <hash|name>    Materials and models that use a texture");
         Console.WriteLine("  rageforge texture-gaps <gameRoot> [--out f.tsv]   BCPack textures with flat or low mips, with their users");
+        TtpfCommands.PrintUsage();
     }
 
     private static int BuildUsers(string root)
