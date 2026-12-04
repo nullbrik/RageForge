@@ -129,6 +129,12 @@
                         <TextBlock Text="{Binding JobsBadge}" VerticalAlignment="Center" />
                     </StackPanel>
                 </ToggleButton>
+                <ToggleButton Classes="mode" IsChecked="{Binding IsStatusPage}" ToolTip.Tip="Index, caches, texture gaps and disk use">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <TextBlock Classes="icon" Text="&#xE9D9;" />
+                        <TextBlock Text="Status" VerticalAlignment="Center" />
+                    </StackPanel>
+                </ToggleButton>
             </StackPanel>
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" IsVisible="{Binding !IsExplorerMode}">
                 <Button Classes="tool" Command="{Binding ToggleThemeCommand}" ToolTip.Tip="{Binding ThemeTip}">
@@ -525,6 +531,7 @@
         </Panel>
 
         <v:JobsView DataContext="{Binding Jobs}" IsVisible="{Binding $parent[Window].((vm:MainViewModel)DataContext).IsJobsPage}" />
+        <v:StatusView DataContext="{Binding StatusPageModel}" IsVisible="{Binding $parent[Window].((vm:MainViewModel)DataContext).IsStatusPage}" />
 
         <Grid ColumnDefinitions="290,Auto,*" IsVisible="{Binding IsExplorerMode}">
 

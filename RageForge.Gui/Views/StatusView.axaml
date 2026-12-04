@@ -1,0 +1,132 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:RageForge.Gui.ViewModels"
+             x:Class="RageForge.Gui.Views.StatusView"
+             x:DataType="vm:StatusViewModel"
+             Background="{DynamicResource RfSurface}">
+    <UserControl.Styles>
+        <StyleInclude Source="/Views/PageStyles.axaml" />
+    </UserControl.Styles>
+    <UserControl.Resources>
+        <DataTemplate x:Key="StatusRowTemplate" x:DataType="vm:StatusRow">
+            <Grid ColumnDefinitions="260,140,*">
+                <TextBlock Classes="cell" Text="{Binding Name}" />
+                <TextBlock Classes="cell" Grid.Column="1" Text="{Binding Value}" />
+                <TextBlock Classes="cell dim" Grid.Column="2" Text="{Binding Detail}" />
+            </Grid>
+        </DataTemplate>
+    </UserControl.Resources>
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Background="{DynamicResource RfChrome}" BorderBrush="{DynamicResource RfBorder}" BorderThickness="0,0,0,1" Padding="8,4">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="Status" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Classes="tool" Command="{Binding RefreshCommand}" ToolTip.Tip="Refresh">
+                    <TextBlock Classes="icon" Text="&#xE72C;" />
+                </Button>
+            </Grid>
+        </Border>
+        <ScrollViewer>
+            <StackPanel Spacing="6" Margin="10" MaxWidth="900" HorizontalAlignment="Left" MinWidth="560">
+                <StackPanel>
+                    <ToggleButton Name="GameSection" Classes="section" IsChecked="True">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Classes="arrow" />
+                            <TextBlock Text="Game" FontWeight="SemiBold" />
+                        </StackPanel>
+                    </ToggleButton>
+                    <Border Classes="sectionBody" IsVisible="{Binding #GameSection.IsChecked}">
+                        <StackPanel Spacing="4">
+                            <ItemsControl ItemsSource="{Binding Game}" ItemTemplate="{StaticResource StatusRowTemplate}" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+                <StackPanel>
+                    <ToggleButton Name="ArchivesSection" Classes="section" IsChecked="False">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Classes="arrow" />
+                            <TextBlock Text="{Binding ArchivesHeader}" FontWeight="SemiBold" />
+                        </StackPanel>
+                    </ToggleButton>
+                    <Border Classes="sectionBody" IsVisible="{Binding #ArchivesSection.IsChecked}">
+                        <StackPanel Spacing="4">
+                            <Button Classes="small" Content="Index the missing archives" Command="{Binding IndexMissingCommand}" IsVisible="{Binding HasMissingArchives}" HorizontalAlignment="Left" />
+                            <ScrollViewer MaxHeight="260">
+                            <ItemsControl ItemsSource="{Binding Archives}" ItemTemplate="{StaticResource StatusRowTemplate}" />
+                            </ScrollViewer>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+                <StackPanel>
+                    <ToggleButton Name="LibrarySection" Classes="section" IsChecked="True">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Classes="arrow" />
+                            <TextBlock Text="Library" FontWeight="SemiBold" />
+                        </StackPanel>
+                    </ToggleButton>
+                    <Border Classes="sectionBody" IsVisible="{Binding #LibrarySection.IsChecked}">
+                        <StackPanel Spacing="4">
+                            <ItemsControl ItemsSource="{Binding Library}" ItemTemplate="{StaticResource StatusRowTemplate}" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+                <StackPanel>
+                    <ToggleButton Name="TexturesSection" Classes="section" IsChecked="True">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Classes="arrow" />
+                            <TextBlock Text="Textures" FontWeight="SemiBold" />
+                        </StackPanel>
+                    </ToggleButton>
+                    <Border Classes="sectionBody" IsVisible="{Binding #TexturesSection.IsChecked}">
+                        <StackPanel Spacing="4">
+                            <ItemsControl ItemsSource="{Binding Textures}" ItemTemplate="{StaticResource StatusRowTemplate}" />
+                            <Button Classes="small" Content="Build the texture users index" Command="{Binding BuildTextureUsersCommand}" IsVisible="{Binding IsNative}" HorizontalAlignment="Left" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+                <StackPanel>
+                    <ToggleButton Name="GapsSection" Classes="section" IsChecked="True">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Classes="arrow" />
+                            <TextBlock Text="Texture gaps (BCPack)" FontWeight="SemiBold" />
+                        </StackPanel>
+                    </ToggleButton>
+                    <Border Classes="sectionBody" IsVisible="{Binding #GapsSection.IsChecked}">
+                        <StackPanel Spacing="4">
+                            <TextBlock Classes="dim" Text="{Binding GapsInfo}" TextWrapping="Wrap" />
+                            <ItemsControl ItemsSource="{Binding Gaps}" ItemTemplate="{StaticResource StatusRowTemplate}" />
+                            <Button Classes="small" Content="Compute the texture gaps report" Command="{Binding ComputeGapsCommand}" IsVisible="{Binding IsNative}" HorizontalAlignment="Left" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+                <StackPanel>
+                    <ToggleButton Name="DiskSection" Classes="section" IsChecked="True">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Classes="arrow" />
+                            <TextBlock Text="Disk use" FontWeight="SemiBold" />
+                        </StackPanel>
+                    </ToggleButton>
+                    <Border Classes="sectionBody" IsVisible="{Binding #DiskSection.IsChecked}">
+                        <StackPanel Spacing="4">
+                            <TextBlock Classes="dim" Text="{Binding DiskInfo}" TextWrapping="Wrap" />
+                            <ItemsControl ItemsSource="{Binding Disk}" ItemTemplate="{StaticResource StatusRowTemplate}" />
+                            <Button Classes="small" Content="Measure again" Command="{Binding MeasureCommand}" HorizontalAlignment="Left" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+                <StackPanel>
+                    <ToggleButton Name="MemorySection" Classes="section" IsChecked="True">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Classes="arrow" />
+                            <TextBlock Text="Memory" FontWeight="SemiBold" />
+                        </StackPanel>
+                    </ToggleButton>
+                    <Border Classes="sectionBody" IsVisible="{Binding #MemorySection.IsChecked}">
+                        <StackPanel Spacing="4">
+                            <ItemsControl ItemsSource="{Binding Memory}" ItemTemplate="{StaticResource StatusRowTemplate}" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</UserControl>
