@@ -48,6 +48,8 @@ public static partial class ShadingModels
 
     private const uint SpecularFresnel = 0x27b9_b2fa;
     private const uint LayerFresnel = 0x0f0e_a676;
+    private const uint Fresnel = 0xb5fe_3acb;
+    private const uint GrazingRoughness = 0x8f29_6ec1;
     private const uint SheenBlend = 0x803a_49c2;
     private const uint SheenColour = 0x574b_9ecb;
     private const uint SheenRoughness = 0xa199_7d41;
@@ -171,7 +173,7 @@ public static partial class ShadingModels
         }
         if (surface == SurfaceKind.Paint && coat.X <= 0f) coat = coat with { X = 1f, Y = CoatRoughness };
 
-        if (lobes.W <= 0f && (Scalar(constants, SpecularFresnel) ?? Scalar(constants, LayerFresnel)) is { } fresnel)
+        if (lobes.W <= 0f && (Scalar(constants, Fresnel) ?? Scalar(constants, SpecularFresnel) ?? Scalar(constants, LayerFresnel)) is { } fresnel)
             lobes.Z = Math.Clamp(0.04f + 0.04f * fresnel, 0f, 0.98f);
 
         bool cloth = name.Contains("fabric", StringComparison.Ordinal) || name.Contains("cloth", StringComparison.Ordinal) || name.Contains("sheen", StringComparison.Ordinal);
@@ -207,6 +209,7 @@ public static partial class ShadingModels
 
         if (Colour(constants, EmissiveTint) is { } tint && MathF.Max(tint.X, MathF.Max(tint.Y, tint.Z)) > 1e-4f)
             glow = new Vector4(tint, 1f);
+        glow.W = Math.Clamp(Scalar(constants, GrazingRoughness) ?? 0f, -1f, 1f);
 
         return new MaterialLook(model, surface, sheen, coat, lobes, scatter, glow);
     }

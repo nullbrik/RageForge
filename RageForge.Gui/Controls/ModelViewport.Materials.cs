@@ -115,6 +115,7 @@ public sealed partial class ModelViewport
             float ndv = max(dot(n, v), 1e-4);
             float ndh = max(dot(n, h), 0.0);
             float vdh = max(dot(v, h), 0.0);
+            rough = clamp(rough * (1.0 + uLookGlow.w * pow(1.0 - ndv, 10.0)), 0.04, 1.0);
             float aniso = clamp(uLookScatter.z, 0.0, 0.95);
             float dist;
             vec3 envNormal = n;
