@@ -8,6 +8,8 @@ using RageForge.Gta6.World;
 
 namespace RageForge.Gta6.Peds;
 
+public readonly record struct WardrobePart(IndexEntry Entry, uint Preset, uint Tone);
+
 public sealed record WardrobeModel(ulong Id, string? Name, IndexEntry Wardrobe)
 {
     public string Label => Name ?? $"ped_{Id:x16}";
@@ -33,6 +35,7 @@ public sealed class ModelWardrobes
     public const uint GarmentTag = 0x2a8cdb1d;
     public const uint LashTag = 0x2cd31b46;
     public const uint MaterialPreset = 0xe13ebaf8;
+    public const uint HairToneTag = 0xf7b14eb8;
     private const string Archive = "packs.rpf";
     private const int CacheVersion = 1;
 
@@ -200,11 +203,11 @@ public sealed class ModelWardrobes
 
     public List<IndexEntry>? Parts(ulong modelId, uint variation = 0) => Dressed(modelId, variation)?.Select(p => p.Entry).ToList();
 
-    public List<(IndexEntry Entry, uint Preset)>? Dressed(ulong modelId, uint variation = 0)
+    public List<WardrobePart>? Dressed(ulong modelId, uint variation = 0)
     {
-        if (_models.TryGetValue(modelId, out var direct)) return [(direct, 0)];
+        if (_models.TryGetValue(modelId, out var direct)) return [new(direct, 0, 0)];
         if (!_byFileId.TryGetValue(modelId, out var wardrobe)) return null;
-        if (wardrobe.Tag is "dr" or "ft") return [(wardrobe, 0)];
+        if (wardrobe.Tag is "dr" or "ft") return [new(wardrobe, 0, 0)];
         if (Meta(wardrobe) is not { } meta || !meta.Has(VariationStruct)) return null;
         var own = meta.Objects(VariationStruct).Select(o => meta.Resource.U32(o)).ToList();
         var ownSet = own.ToHashSet();
@@ -212,10 +215,10 @@ public sealed class ModelWardrobes
         if (variation != 0 && _variations.ContainsKey(variation)) candidates.Add(variation);
         if (_outfits.FirstOrDefault(l => l.Length > 0 && ownSet.Contains(l[0])) is { } list) candidates.AddRange(list);
         candidates.AddRange(own);
-        List<(IndexEntry, uint)>? first = null;
+        List<WardrobePart>? first = null;
         foreach (uint start in candidates.Distinct().Take(64))
         {
-            var parts = new List<(IndexEntry Entry, uint Preset)>();
+            var parts = new List<WardrobePart>();
             Collect(wardrobe, start, parts, [], 0);
             parts = [.. parts.DistinctBy(p => p.Entry)];
             if (parts.Count == 0) continue;
@@ -238,7 +241,7 @@ public sealed class ModelWardrobes
 
     public static bool IsGarment(string name) => !BodyWords.Any(w => name.Contains(w, StringComparison.OrdinalIgnoreCase));
 
-    private void Collect(IndexEntry wardrobe, uint variation, List<(IndexEntry Entry, uint Preset)> parts, HashSet<uint> seen, int depth)
+    private void Collect(IndexEntry wardrobe, uint variation, List<WardrobePart> parts, HashSet<uint> seen, int depth)
     {
         if (depth > 6 || !seen.Add(variation)) return;
         if (Meta(wardrobe) is not { } meta) return;
@@ -256,7 +259,7 @@ public sealed class ModelWardrobes
             uint id = r.U32(link);
             if (items.TryGetValue(id, out int item))
             {
-                if (Drawable(meta, items, item) is { } part) parts.Add((part, PresetOf(meta, items, item)));
+                if (Drawable(meta, items, item) is { } part) parts.Add(new(part, PresetOf(meta, items, item), ToneOf(meta, items, item)));
             }
             else if (_variations.TryGetValue(id, out var other))
             {
@@ -271,6 +274,23 @@ public sealed class ModelWardrobes
         {
             if (meta.U32(ItemStruct, item, MaterialPreset) is { } preset and not 0 && !items.ContainsKey(preset)) return preset;
             uint parent = meta.Resource.U32(item + 4);
+            if (parent == 0 || !items.TryGetValue(parent, out item)) return 0;
+        }
+        return 0;
+    }
+
+    private static uint ToneOf(MetaReader meta, Dictionary<uint, int> items, int item)
+    {
+        var r = meta.Resource;
+        for (int guard = 0; guard < 8; guard++)
+        {
+            foreach (var (entry, def) in meta.Map(ItemStruct, item, Tags))
+            {
+                if (r.U32(entry + (MetaReader.Member(def, TagKey)?.Offset ?? 0)) != HairToneTag) continue;
+                foreach (uint value in meta.U32Array(def, entry, TagValues))
+                    if (value != 0) return value;
+            }
+            uint parent = r.U32(item + 4);
             if (parent == 0 || !items.TryGetValue(parent, out item)) return 0;
         }
         return 0;

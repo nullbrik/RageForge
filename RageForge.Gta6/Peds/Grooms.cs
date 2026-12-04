@@ -60,7 +60,7 @@ public static class Grooms
         return new Groom(positions, strands, points, [.. roots], width, bones, indices, weights);
     }
 
-    public static DecodedMesh Ribbons(Groom groom, uint colourRgb, int perTriangle, float minWidth, int seed)
+    public static DecodedMesh Ribbons(Groom groom, (uint Root, uint Tip)[] tone, int perTriangle, float minWidth, int seed)
     {
         int k = groom.PointsPerStrand;
         var strands = new List<(int A, int B, int C, float WA, float WB)>();
@@ -81,6 +81,8 @@ public static class Grooms
         var indices = new List<uint>(strands.Count * (k - 1) * 12);
         var joints = new List<ushort>(strands.Count * k * 8);
         var weights = new List<byte>(strands.Count * k * 8);
+        var colours = new List<byte>(strands.Count * k * 8);
+        int variant = 0;
         float baseWidth = MathF.Max(groom.Width * 4, minWidth);
         var valid = new bool[groom.Strands];
         for (int s = 0; s < groom.Strands; s++)
@@ -97,6 +99,7 @@ public static class Grooms
         foreach (var (a, b, c, wa, wb) in strands)
         {
             if (!valid[a] || !valid[b] || !valid[c]) continue;
+            var (rootColour, tipColour) = tone[variant++ % tone.Length];
             var rootNormal = rootNormals[a] * wa + rootNormals[b] * wb + rootNormals[c] * (1 - wa - wb);
             rootNormal = rootNormal.LengthSquared() > 1e-12f ? Vector3.Normalize(rootNormal) : Vector3.UnitZ;
             float wc = 1 - wa - wb;
@@ -111,14 +114,14 @@ public static class Grooms
                 var side = Vector3.Cross(tangent, rootNormal);
                 if (side.LengthSquared() < 1e-8f) side = Vector3.Cross(tangent, Vector3.UnitX);
                 side = Vector3.Normalize(side) * (baseWidth * (1 - 0.7f * i / Math.Max(1, k - 1)) * 0.5f);
-                var normal = Vector3.Normalize(Vector3.Cross(side, tangent));
-                if (Vector3.Dot(normal, rootNormal) < 0) normal = -normal;
                 float along = i / (float)Math.Max(1, k - 1);
+                var colour = Ramp(rootColour, tipColour, along);
                 foreach (var (v, across) in new[] { (p - side, 0f), (p + side, 1f) })
                 {
+                    colours.AddRange(colour);
                     uvs.Add(new Vec2(across, along));
                     positions.Add(new Vec3(v.X, v.Y, v.Z));
-                    normals.Add(new Vec3(normal.X, normal.Y, normal.Z));
+                    normals.Add(new Vec3(tangent.X, tangent.Y, tangent.Z));
                     joints.AddRange(sj);
                     weights.AddRange(sw);
                 }
@@ -127,26 +130,18 @@ public static class Grooms
                 indices.AddRange([v0, v2, v1, v1, v2, v3, v0, v1, v2, v1, v3, v2]);
             }
         }
-        var colours = new byte[positions.Count * 4];
-        for (int v = 0; v < positions.Count; v++)
-        {
-            colours[4 * v] = (byte)(colourRgb & 0xff);
-            colours[4 * v + 1] = (byte)((colourRgb >> 8) & 0xff);
-            colours[4 * v + 2] = (byte)((colourRgb >> 16) & 0xff);
-            colours[4 * v + 3] = 255;
-        }
         return new DecodedMesh
         {
             Positions = positions,
             Normals = normals,
             Uvs = [(0u, uvs)],
-            FixedNormals = true,
+            Strands = true,
             Indices = indices,
             Joints = [.. joints],
             Weights = [.. weights],
             BonePalette = groom.Bones,
-            VertexTint = colours,
-            Texture = Solid(colourRgb),
+            VertexTint = [.. colours],
+            Texture = Solid(),
         };
     }
 
@@ -196,7 +191,20 @@ public static class Grooms
         return float.IsFinite(worst) ? worst : float.MaxValue;
     }
 
-    private static DecodedTexture Solid(uint rgb)
+    private static byte[] Ramp(uint root, uint tip, float t)
+    {
+        var colour = new byte[4];
+        for (int c = 0; c < 3; c++)
+        {
+            float a = MathF.Pow(((root >> (8 * c)) & 0xff) / 255f, 2.4f), b = MathF.Pow(((tip >> (8 * c)) & 0xff) / 255f, 2.4f);
+            float mixed = MathF.Pow(a + (b - a) * t, 1 / 2.4f);
+            colour[c] = (byte)(mixed * 255 + 0.5f);
+        }
+        colour[3] = 255;
+        return colour;
+    }
+
+    private static DecodedTexture Solid()
     {
         var rgba = new byte[4 * 4 * 4];
         for (int i = 0; i < 16; i++)

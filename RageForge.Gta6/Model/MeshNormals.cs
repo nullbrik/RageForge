@@ -11,6 +11,8 @@ public static class MeshNormals
         int vc = m.Positions.Count;
         var pos = m.Positions;
         var idx = m.Indices;
+        if (m.Strands && m.Normals is { } strands && strands.Count == vc)
+            return [.. strands.Select(n => SafeNormalize(new Vector3(n.X, n.Y, n.Z)))];
         var faces = new Vector3[vc];
         for (int t = 0; t + 2 < idx.Count; t += 3)
         {

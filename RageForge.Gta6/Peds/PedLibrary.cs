@@ -25,7 +25,7 @@ public enum PedSlot
     Part,
 }
 
-public sealed record PedPiece(IndexEntry Entry, PedSlot Slot, uint Preset = 0)
+public sealed record PedPiece(IndexEntry Entry, PedSlot Slot, uint Preset = 0, uint Tone = 0)
 {
     public string Name => Entry.Name;
 }
@@ -99,14 +99,14 @@ public static partial class PedLibrary
         return [.. dressed.Concat(rest).OrderBy(c => c.Kind).ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase)];
     }
 
-    public static PedCharacter FromParts(string label, string? name, IReadOnlyList<(IndexEntry Entry, uint Preset)> parts, ulong wardrobeId)
+    public static PedCharacter FromParts(string label, string? name, IReadOnlyList<WardrobePart> parts, ulong wardrobeId)
     {
         var kind = name is null ? PedKind.World
             : name.StartsWith("cr", StringComparison.Ordinal) && name.Length > 3 && name[3] == '_' ? PedKind.Animal
             : KindOf(name) ?? PedKind.World;
         string body = parts.Select(p => Split(p.Entry.Name)?.Body).FirstOrDefault(b => b is not null) ?? string.Empty;
         return new PedCharacter(label, kind, body,
-            [.. parts.Select(p => new PedPiece(p.Entry, SlotOf(p.Entry.Name), p.Preset))], wardrobeId);
+            [.. parts.Select(p => new PedPiece(p.Entry, SlotOf(p.Entry.Name), p.Preset, p.Tone))], wardrobeId);
     }
 
     private static PedSlot SlotOf(string name)

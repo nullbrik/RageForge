@@ -17,17 +17,29 @@ public sealed class ClothingLibrary
     public const uint Colours = 0xfc24d9c5;
     public const uint TileTint = 0xf574261b;
     public const int SubMaterials = 8;
+    public const uint HairPresetStruct = 0x6f03dd54;
+    public const uint HairSetStruct = 0xcb8380c7;
+    public const uint HairRoot = 0x143a8221;
+    public const uint HairTip = 0x88466a37;
+    private static readonly uint[] HairSlots = [0x115ff942, 0xb308b4a8, 0xc13c74b5, 0xeda9786c];
 
     private sealed record Record(uint[] Bases, (uint Name, uint Value, byte Index, byte Sub)[] Colours);
 
     private readonly Dictionary<uint, Record> _bases;
     private readonly Dictionary<uint, Record> _presets;
 
-    private ClothingLibrary(Dictionary<uint, Record> bases, Dictionary<uint, Record> presets)
+    private readonly Dictionary<uint, (uint Root, uint Tip)> _hairPresets;
+    private readonly Dictionary<uint, uint[]> _hairSets;
+
+    private ClothingLibrary(Dictionary<uint, Record> bases, Dictionary<uint, Record> presets, Dictionary<uint, (uint, uint)> hairPresets, Dictionary<uint, uint[]> hairSets)
     {
         _bases = bases;
         _presets = presets;
+        _hairPresets = hairPresets;
+        _hairSets = hairSets;
     }
+
+    public int HairPresets => _hairPresets.Count;
 
     public int Presets => _presets.Count;
 
@@ -35,12 +47,17 @@ public sealed class ClothingLibrary
     {
         var bases = new Dictionary<uint, Record>();
         var presets = new Dictionary<uint, Record>();
+        var hairPresets = new Dictionary<uint, (uint, uint)>();
+        var hairSets = new Dictionary<uint, uint[]>();
         foreach (var e in index.Where(e => e.Archive == "data.rpf" && e.Kind == ResourceKind.Pso))
         {
             byte[] data;
             try { data = e.ReadAll(Path.Combine(root, e.Archive)); }
             catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or ArgumentException) { continue; }
-            if (data.AsSpan().IndexOf(BitConverter.GetBytes(Root)) < 0 || PsoFile.Parse(data) is not { } pso || !pso.Structs.ContainsKey(Root)) continue;
+            bool clothing = data.AsSpan().IndexOf(BitConverter.GetBytes(Root)) >= 0, hair = data.AsSpan().IndexOf(BitConverter.GetBytes(HairPresetStruct)) >= 0;
+            if (!clothing && !hair || PsoFile.Parse(data) is not { } pso) continue;
+            ReadHair(pso, hairPresets, hairSets);
+            if (!pso.Structs.ContainsKey(Root)) continue;
             foreach (var bucket in pso.Structs.Values)
             {
                 if (MetaReader.Member(bucket, Occupancy) is not { } occupancy || MetaReader.Member(bucket, Entries) is not { } entries) continue;
@@ -57,7 +74,26 @@ public sealed class ClothingLibrary
                     }
             }
         }
-        return new ClothingLibrary(bases, presets);
+        return new ClothingLibrary(bases, presets, hairPresets, hairSets);
+    }
+
+    private static void ReadHair(PsoFile pso, Dictionary<uint, (uint, uint)> presets, Dictionary<uint, uint[]> sets)
+    {
+        if (pso.Structs.TryGetValue(HairPresetStruct, out var preset) && MetaReader.Member(preset, HairRoot) is { } root && MetaReader.Member(preset, HairTip) is { } tip)
+            foreach (int o in pso.Objects(HairPresetStruct))
+                presets.TryAdd(pso.U32(o), (Rgb(pso.U32(o + root.Offset)), Rgb(pso.U32(o + tip.Offset))));
+        if (!pso.Structs.TryGetValue(HairSetStruct, out var set)) return;
+        var slots = HairSlots.Select(h => MetaReader.Member(set, h)?.Offset).ToArray();
+        if (slots.Any(s => s is null)) return;
+        foreach (int o in pso.Objects(HairSetStruct))
+            sets.TryAdd(pso.U32(o), [.. slots.Select(s => pso.U32(o + s!.Value))]);
+    }
+
+    public (uint Root, uint Tip)[]? HairTone(uint name)
+    {
+        if (!_hairPresets.TryGetValue(name, out var own)) return null;
+        var set = _hairSets.GetValueOrDefault(name);
+        return [.. Enumerable.Range(0, HairSlots.Length).Select(i => set is not null && _hairPresets.TryGetValue(set[i], out var p) ? p : own)];
     }
 
     private static Record Read(PsoFile pso, SchemaStruct def, int at)

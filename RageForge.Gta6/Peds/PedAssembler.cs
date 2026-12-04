@@ -45,11 +45,11 @@ public static class PedAssembler
                 skeletons[i] = Skeleton.FindAll(resource);
                 if (hair?.GroomsOf(e.Name) is { Count: > 0 } grooms)
                 {
+                    var tone = clothing?.HairTone(character.Pieces[i].Tone) ?? [(HairColour, HairColour)];
                     var strands = new List<DecodedMesh>();
                     foreach (var g in grooms)
                         if (Grooms.Parse(g.Load(Path.Combine(gameRoot, g.Archive), withGfx: true)) is { } groom)
-                            strands.Add(Grooms.Ribbons(groom, HairColour, groom.PointsPerStrand > 6 ? 6 : 1, 0.0012f, (int)(g.Offset & 0x7fffffff)));
-                    if (Environment.GetEnvironmentVariable("RF_MAXV") is { } maxv) strands.RemoveAll(m => m.Positions.Count > int.Parse(maxv));
+                            strands.Add(Grooms.Ribbons(groom, tone, groom.PointsPerStrand > 6 ? 6 : 1, 0.0012f, (int)(g.Offset & 0x7fffffff)));
                     if (strands.Count > 0) pieces[i] = strands;
                 }
             }
