@@ -22,6 +22,8 @@ public readonly record struct Atmosphere(
     float HdrScale = 0f,
     float CloudCover = 0f)
 {
+    public SkyMedium? Medium { get; init; }
+
     public static Atmosphere At(double hours)
     {
         float a = (float)((hours - 6.0) / 12.0 * Math.PI);

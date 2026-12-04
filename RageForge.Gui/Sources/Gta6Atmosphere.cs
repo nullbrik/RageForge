@@ -36,6 +36,7 @@ public static class Gta6Atmosphere
             HdrScale = baseline.Night,
             CloudCover = Math.Clamp(cycle.HighLevel("cloud_cover") ?? 0f, 0f, 1f),
             FogDensity = cycle.Has(FogDensityName) ? MathF.Max(cycle.Value(FogDensityName, hours), MinimumFog) : baseline.FogDensity,
+            Medium = SkyMedium.From(cycle, hours),
         };
     }
 
