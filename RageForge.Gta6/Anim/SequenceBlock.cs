@@ -106,10 +106,22 @@ public static class SequenceBlock
         }
         if (pos != HeaderSize + dataOffset) return null;
 
+        int rawBytes = 4 * slotsOf[3].Length;
+        if (rawBytes > 0)
+        {
+            if (stride < rawBytes) return null;
+            for (int f = 0; f < frames; f++)
+            {
+                int row = HeaderSize + dataOffset + f * stride;
+                for (int k = 0; k < slotsOf[3].Length; k++)
+                    if (slotsOf[3][k] < slotCount) slots[slotsOf[3][k]][f] = BinaryPrimitives.ReadSingleLittleEndian(block[(row + 4 * k)..]);
+            }
+        }
+
         if (quantised.Length + tables.Length > 0)
             for (int f = 0; f < frames; f++)
             {
-                var frame = block.Slice(HeaderSize + dataOffset + f * stride, stride);
+                var frame = block.Slice(HeaderSize + dataOffset + f * stride + rawBytes, stride - rawBytes);
                 int bit = 0;
                 for (int k = 0; k < quantised.Length; k++)
                 {
