@@ -6,6 +6,60 @@ namespace RageForge.Gta6.Peds;
 
 public readonly record struct GrownStrand(Vector3[] Points, int A, int B, int C, Vector3 Weights, byte Variant);
 
+public readonly record struct StrandStyle(float Bend, float Fade, float Noise, float Curl, float NoiseFrequency, float CurlFrequency)
+{
+    public bool Flat => (Noise == 0 || NoiseFrequency == 0) && (Curl == 0 || CurlFrequency == 0);
+}
+
+public sealed record StyleRecord(Vector2 Low, Vector2 High, uint[] Samples)
+{
+    public Vector3 At(float u)
+    {
+        int n = Samples.Length;
+        if (n == 0) return new Vector3(0, 0, u);
+        static Vector3 D(uint v) => new((v & 1023) / 1023f, ((v >> 10) & 1023) / 1023f, (v >> 20) / 4095f);
+        float x = Math.Clamp(u, 0f, 1f) * (n - 1);
+        int i = Math.Min((int)x, Math.Max(n - 2, 0));
+        var a = D(Samples[i]);
+        var b = D(Samples[Math.Min(i + 1, n - 1)]);
+        var m = Vector3.Lerp(a, b, Math.Clamp(x - i, 0f, 1f));
+        return new Vector3(Low.X + (High.X - Low.X) * m.X, Low.Y + (High.Y - Low.Y) * m.Y, m.Z);
+    }
+
+    public void Apply(Vector3[] pts, Func<float, Vector3> up)
+    {
+        int k = pts.Length;
+        if (k < 2 || Samples.Length == 0) return;
+        var arc = new float[k];
+        for (int j = 1; j < k; j++) arc[j] = arc[j - 1] + (pts[j] - pts[j - 1]).Length();
+        float total = arc[k - 1];
+        if (total <= 1e-6f) return;
+        var source = (Vector3[])pts.Clone();
+        for (int j = 0; j < k; j++)
+        {
+            var shape = At(j / (float)(k - 1));
+            float z = Math.Clamp(shape.Z, 0f, 1f);
+            float s = z * total;
+            int i = 1;
+            while (i < k - 1 && arc[i] <= s) i++;
+            float segment = MathF.Max(arc[i] - arc[i - 1], 1e-9f);
+            var e = source[i] - source[i - 1];
+            var basePoint = source[i - 1] + e * Math.Clamp((s - arc[i - 1]) / segment, 0f, 1f);
+            var t = e / MathF.Max(e.Length(), 1e-9f);
+            var axis = up(z);
+            var across = axis - t * Vector3.Dot(axis, t);
+            float length = across.Length();
+            if (length < 1e-6f)
+            {
+                pts[j] = basePoint;
+                continue;
+            }
+            across /= length;
+            pts[j] = basePoint + across * shape.X + Vector3.Cross(across, t) * shape.Y;
+        }
+    }
+}
+
 public static class HairGrowth
 {
     private const float Tiny = 0.0009765625f;
@@ -69,6 +123,88 @@ public static class HairGrowth
         }
     }
 
+    public static readonly Vector2[] DirectionTable =
+    [
+        new(-0.610765994f, 0.449018002f), new(-0.343364f, -0.941099226f), new(0.897336006f, -0.923520625f), new(-0.0722979978f, 0.386516005f),
+        new(0.27097401f, -0.138035998f), new(0.267190009f, -0.87481302f), new(-0.757622004f, -0.492110014f), new(-0.995300114f, 0.0967739969f),
+        new(-0.121434003f, -0.450300008f), new(-0.429242015f, -0.0210880004f), new(-0.934080005f, 0.929441988f), new(-0.998046815f, -0.960753202f),
+        new(-0.540026009f, -0.274147987f), new(-0.677601993f, -0.859920025f), new(0.350566f, 0.179662004f), new(-0.735037982f, 0.196873993f),
+        new(-0.659474015f, 0.73082602f), new(0.501875997f, -0.756280005f), new(-0.00613400014f, -0.972716391f), new(0.704397976f, -0.226659998f),
+        new(-0.292275995f, 0.55497998f), new(-0.0329900011f, 0.132054001f), new(0.0993380025f, -0.63438803f), new(-0.429610014f, -0.673879981f),
+        new(0.158178002f, 0.595264018f), new(-0.817743421f, -0.222205997f), new(-0.976195574f, 0.511582017f), new(-0.939023972f, -0.705435991f),
+        new(-0.186194003f, -0.164159998f), new(0.572618008f, -0.514634013f), new(-0.367655993f, 0.264503986f), new(-0.0195620004f, -0.741752028f),
+        new(0.218482003f, -0.00705000013f), new(-0.286233991f, -0.646899998f), new(0.816096008f, -0.675284028f), new(-0.516282022f, 0.701834023f),
+        new(0.209266007f, 0.264564008f), new(0.700673997f, -0.958738983f), new(-0.520982027f, 0.87023598f), new(0.691457987f, -0.724478006f),
+        new(0.464094013f, 0.00302199996f), new(-0.075534001f, -0.326151997f), new(0.448042005f, -0.444808006f), new(-0.0362260006f, 0.616566002f),
+        new(-0.936216414f, 0.363628f), new(-0.889950216f, 0.216711998f), new(-0.553758025f, 0.0368960015f), new(-0.785700023f, 0.835322022f),
+        new(-0.582934022f, -0.546249986f), new(0.725149989f, -0.515428007f), new(0.383648008f, -0.271768004f), new(-0.0707120001f, -0.0163880009f),
+        new(0.166843995f, -0.234533995f), new(0.42869401f, 0.321512014f), new(0.228676006f, -0.364360005f), new(-0.969359398f, -0.383525997f),
+        new(0.974120021f, -0.76079601f), new(-0.314859986f, -0.215430006f), new(0.0630199984f, -0.384319991f), new(-0.782648027f, 0.53263998f),
+        new(0.502488017f, -0.933713794f), new(-0.608142018f, 0.220679998f), new(0.569872022f, -0.0992759988f), new(0.128330007f, 0.132175997f),
+    ];
+
+    private static uint Scramble(uint st)
+    {
+        uint w = ((st >> (int)((st >> 28) + 4)) ^ st) * 277803737u;
+        return (w >> 22) ^ w;
+    }
+
+    public static Vector2 StyleOffset(StrandStyle style, uint seed, float draw, float s)
+    {
+        var n = Vector2.Zero;
+        if (style.NoiseFrequency != 0 && style.Noise != 0)
+        {
+            float x = 4 * s * style.NoiseFrequency;
+            uint i = (uint)x;
+            float f = x - MathF.Floor(x);
+            uint s0 = (seed + i) * 747796405u + 2891336453u;
+            uint s1 = s0 + 747796405u;
+            var a = DirectionTable[Scramble(s0) & 63];
+            var c = DirectionTable[Scramble(s1) & 63];
+            n = (a + f * (c - a)) * style.Noise;
+        }
+        if (style.CurlFrequency != 0 && style.Curl != 0)
+        {
+            float x = style.CurlFrequency * s + draw;
+            float phase = MathF.Tau * (x - MathF.Truncate(x));
+            n += new Vector2(MathF.Sin(phase), MathF.Cos(phase)) * style.Curl;
+        }
+        float k = style.Fade == 0 ? 1 : Math.Clamp(2 * s / style.Fade - 1, 0f, 1f);
+        return n * k;
+    }
+
+    public static void ApplyCurl(Vector3[] points, StrandStyle style, uint seed, float draw, Vector3 axis)
+    {
+        if (style.Flat || points.Length < 2) return;
+        var walk = (Vector3[])points.Clone();
+        Vector3? first = null;
+        for (int j = 1; j < walk.Length && first is null; j++)
+            if ((walk[j] - walk[j - 1]).Length() > 1e-9f) first = walk[j] - walk[j - 1];
+        if (first is not { } t) return;
+        float s = 0;
+        for (int j = 0; j < walk.Length; j++)
+        {
+            if (j > 0)
+            {
+                var e = walk[j] - walk[j - 1];
+                float l = e.Length();
+                if (l > 1e-9f)
+                {
+                    t = e;
+                    s += l;
+                }
+            }
+            var tn = Vector3.Normalize(t);
+            var x = axis - tn * Vector3.Dot(axis, tn);
+            float xl = x.Length();
+            if (xl < 1e-9f) continue;
+            x /= xl;
+            var y = Vector3.Cross(tn, x);
+            var o = StyleOffset(style, seed, draw, s);
+            points[j] = walk[j] + o.X * x + o.Y * y;
+        }
+    }
+
     public static byte Variant(float draw, Vector3 steps) =>
         (byte)((draw < steps.X ? 0 : 1) + (draw < steps.Y ? 0 : 1) + (draw < steps.Z ? 0 : 1));
 
@@ -94,6 +230,94 @@ public static class HairGrowth
             used += step;
             p += e * (step / le);
             output[j] = p;
+        }
+        return output;
+    }
+
+    public static Vector3[]? Settle(Groom groom)
+    {
+        if (groom.Simulation is not { } sim) return null;
+        int k = groom.PointsPerStrand;
+        int n = groom.Points.Length;
+        if (k < 2 || sim.Compliance.Length != n || sim.Rest.Length != n || sim.PointW.Length != n || sim.Leash.Length is not 0 && sim.Leash.Length != n) return null;
+        const float Dt = 0.06f;
+        var gravity = new Vector3(0, 0, -9.8f);
+        float exponent = 3f * sim.LeashExponent / 255f;
+        float lo = MathF.Max(0.8f - 0.00235f * sim.LeashExponent, 0f), hi = MathF.Min(1.2f + 0.00235f * sim.LeashExponent, 2f);
+        float timeScale = lo + 15f * Dt * (hi - lo);
+        float damp = Math.Clamp(1f - Dt * sim.Damping, 1e-6f, 1f);
+        static Vector3 Unit(Vector3 v, Vector3 fallback) { float l = v.Length(); return l > 1e-9f ? v / l : fallback; }
+        var output = (Vector3[])groom.Points.Clone();
+        var x = new Vector3[k];
+        var start = new Vector3[k];
+        var velocity = new Vector3[k];
+        for (int s = 0; s < groom.Strands; s++)
+        {
+            int at = s * k;
+            var b = groom.Points.AsSpan(at, k);
+            float A(int j) => MathF.Max(sim.PointW[at + j], 0f);
+            float C(int j) => sim.Compliance[at + j];
+            float L(int j) => MathF.Max(sim.Rest[at + j], 1e-6f);
+            float Radius(int j) => sim.Leash.Length == 0 ? 4f * A(j) * C(j) : sim.Leash[at + j];
+            float Pull(int j, float distance)
+            {
+                float c = exponent > 0 ? C(j) * timeScale * MathF.Min(MathF.Pow(Radius(j) / MathF.Max(distance, 1e-9f), exponent), 1e6f) : C(j);
+                return 1f / (1f + A(j) * c / (Dt * Dt));
+            }
+            bool finite = true;
+            for (int j = 0; j < k && finite; j++) finite = float.IsFinite(b[j].X) && float.IsFinite(b[j].Y) && float.IsFinite(b[j].Z);
+            if (!finite) continue;
+            x[0] = b[0];
+            for (int j = 1; j < k; j++) x[j] = x[j - 1] + Unit(b[j] - b[j - 1] + gravity * (C(j) * A(j)), -Vector3.UnitZ) * L(j);
+            Array.Clear(velocity);
+            float total = L(0);
+            for (int step = 0; step < 300; step++)
+            {
+                Array.Copy(x, start, k);
+                for (int j = 1; j < k; j++)
+                {
+                    velocity[j] = (velocity[j] + gravity * (Dt * 0.5f)) * damp;
+                    var p = start[j] + velocity[j] * Dt;
+                    x[j] = p + (b[j] - p) * Pull(j, (p - b[j]).Length());
+                }
+                float remaining = total;
+                for (int j = 1; j < k; j++)
+                {
+                    float lj = L(j);
+                    float ahead = 0;
+                    if (j + 1 < k)
+                    {
+                        float stretch = (x[j + 1] - x[j]).Length() / L(j + 1) - 1f;
+                        ahead = Math.Clamp(stretch * 2f * Math.Clamp(1f - lj / MathF.Max(remaining, 1e-6f), 0f, 1f), 0f, 1f);
+                    }
+                    remaining -= lj;
+                    var toward = j + 1 < k ? x[j] - x[j - 1] + (x[j + 1] - x[j]) * ahead : x[j] - x[j - 1];
+                    x[j] = x[j - 1] + Unit(toward, b[j] - b[j - 1]) * lj;
+                    if (sim.BendOn && j >= 2)
+                    {
+                        var u = Unit(b[j - 2] - b[j - 1], Vector3.UnitZ);
+                        var w = Unit(x[j - 2] - x[j - 1], u);
+                        float cq = Vector3.Dot(u, w);
+                        var axis = Vector3.Cross(u, w);
+                        var rest = b[j] - b[j - 1];
+                        var target = cq > -0.999f ? rest * cq + Vector3.Cross(axis, rest) + axis * (Vector3.Dot(axis, rest) / (1 + cq)) : rest;
+                        float cb = MathF.Max(MathF.Max(sim.Bend[at + j], 0f), 0.001f * MathF.Min(1f / (360f * Dt), 1f));
+                        float h = 0.5f / (1f + A(j) * cb / (Dt * Dt));
+                        var delta = (target - (x[j] - x[j - 1])) * h;
+                        x[j] += delta;
+                        x[j - 1] -= delta;
+                    }
+                }
+                float moved = 0;
+                for (int j = 1; j < k; j++)
+                {
+                    var d = x[j] - start[j];
+                    velocity[j] = d / Dt;
+                    moved = MathF.Max(moved, d.Length());
+                }
+                if (moved < 5e-5f) break;
+            }
+            x.CopyTo(output, at);
         }
         return output;
     }
@@ -142,6 +366,57 @@ public static class HairGrowth
             return new GrownStrand(points, a, b, c, w, variant);
         }
 
+        bool shaped = groom.Styles.Length > 0 && groom.Twist.Length == groom.Strands * 4;
+        void Shape(Vector3[] line, Vector3 nr, float d, (int Guide, float Weight)[] guides, Vector3? frame)
+        {
+            if (!shaped || line.Length < 2) return;
+            int pick;
+            if (groom.StyleSteps.Length == groom.Strands * 4)
+            {
+                float Sum(int q) => guides.Sum(g => g.Weight * groom.StyleSteps[4 * g.Guide + q] / 255f);
+                pick = Math.Min(Variant(d, new Vector3(Sum(0), Sum(1), Sum(2))), groom.Styles.Length - 1);
+            }
+            else
+            {
+                pick = Math.Min((int)(d * groom.Styles.Length), groom.Styles.Length - 1);
+            }
+            var knots = new float[4];
+            for (int q = 0; q < 4; q++) knots[q] = guides.Sum(g => g.Weight * (groom.Twist[4 * g.Guide + q] * (MathF.Tau / 255f) - MathF.PI));
+            var e1 = Unit(Vector3.Cross(nr, MathF.Abs(nr.Z) < 0.9f ? Vector3.UnitZ : Vector3.UnitX), Vector3.UnitX);
+            var e2 = Vector3.Cross(nr, e1);
+            float x7919 = d * 7919f;
+            float phi = (x7919 - MathF.Floor(x7919)) * MathF.Tau;
+            var r0 = frame ?? e1 * MathF.Cos(phi) + e2 * MathF.Sin(phi);
+            int count = line.Length;
+            var tangents = new Vector3[count];
+            for (int j = 0; j < count; j++) tangents[j] = Unit(line[Math.Min(j + 1, count - 1)] - line[Math.Max(j - 1, 0)], nr);
+            groom.Styles[pick].Apply(line, z =>
+            {
+                float x = z * 3;
+                int s = Math.Min((int)x, 2);
+                float th = knots[s] + (knots[s + 1] - knots[s]) * (x - s);
+                var t = tangents[Math.Min((int)MathF.Round(z * (count - 1), MidpointRounding.AwayFromZero), count - 1)];
+                var nn = Unit(r0 - t * Vector3.Dot(r0, t), nr);
+                var b = Vector3.Cross(t, nn);
+                return nn * MathF.Cos(th) + b * MathF.Sin(th);
+            });
+        }
+        Vector3 PlaneAxis(Vector3[] line, int t)
+        {
+            var nr = Normal(t);
+            var (a, b, _) = Tri(t);
+            var edge = Unit(pts[b * k] - pts[a * k], Vector3.UnitX);
+            var head = line.Length > 1 ? line[1] - line[0] : Vector3.Zero;
+            var inPlane = head - nr * Vector3.Dot(head, nr);
+            var heading = Unit(inPlane.LengthSquared() > 1e-12f ? inPlane : edge - nr * Vector3.Dot(edge, nr), edge);
+            return Unit(Vector3.Cross(nr, heading), heading);
+        }
+        (int, float)[] Guides(int t, Vector3 w)
+        {
+            var (a, b, c) = Tri(t);
+            return [(a, w.X), (b, w.Y), (c, w.Z)];
+        }
+
         var density = new byte[tris];
         for (int t = 0; t < tris; t++) density[t] = groom.TriCounts[4 * t];
         int top = density.Max();
@@ -156,6 +431,8 @@ public static class HairGrowth
                 draws.Next();
                 float dVar = draws.Next();
                 var points = Grow(k, LengthAt(ti, w, dLen), j => Blend(ti, w, j));
+                ApplyCurl(points, groom.Curl, seed, dLen, PlaneAxis(points, ti));
+                Shape(points, Normal(ti), dVar, Guides(ti, w), null);
                 output.Add(Strand(points, ti, w, Variant(dVar, Steps(ti, w))));
             }
 
@@ -324,6 +601,8 @@ public static class HairGrowth
                     float len = groom.Lengths.Length == groom.Strands ? Length(groom.Lengths[idx], dLen, groom.LengthVariation) : float.MaxValue;
                     var points = WalkTransport(centre, fa, fb, radius, tx, ty, len, nr);
                     var w = TriangleWeights(t, points[0], idx);
+                    ApplyCurl(points, groom.Curl, mseed, dLen, fb);
+                    Shape(points, nr, dVar, [(idx, 1f)], fa);
                     output.Add(Strand(points, t, w, Variant(dVar, Steps(t, w))));
                 }
             }
@@ -360,6 +639,8 @@ public static class HairGrowth
                     float tx = (draws.Next() * 2 - 1) * groom.ClumpScale.A, ty = (draws.Next() * 2 - 1) * groom.ClumpScale.B;
                     float dLen = draws.Next(), dVar = draws.Next();
                     var points = Walk(centre, fa, fb, radius, tx, ty, LengthAt(ti, b, dLen), nr);
+                    ApplyCurl(points, groom.Curl, mseed, dLen, fb);
+                    Shape(points, nr, dVar, Guides(ti, b), null);
                     output.Add(Strand(points, ti, b, Variant(dVar, Steps(ti, b))));
                 }
             }

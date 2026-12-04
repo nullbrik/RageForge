@@ -26,7 +26,18 @@ public sealed record Groom(Vector3[] Points, int Strands, int PointsPerStrand, i
     public uint ClumpSeed { get; init; }
     public float[] Profile { get; init; } = [];
     public byte[] Taper { get; init; } = [];
+    public StrandStyle Curl { get; init; }
+    public StyleRecord[] Styles { get; init; } = [];
+    public byte[] Twist { get; init; } = [];
+    public byte[] StyleSteps { get; init; } = [];
+    public uint ContextPreset { get; init; }
+    public uint LodPreset { get; init; }
+    public ulong MaterialMap { get; init; }
+    public GroomSimulation? Simulation { get; init; }
 }
+
+
+public sealed record GroomSimulation(float[] PointW, float[] Compliance, float[] Bend, float[] Rest, float[] Leash, byte LeashExponent, bool BendOn, float Damping);
 
 public static class Grooms
 {
@@ -83,8 +94,18 @@ public static class Grooms
         var indices = a4 > 0 && a4 + (long)strands * SkinSlots <= g.Length ? g.Slice(a4, strands * SkinSlots).ToArray() : new byte[strands * SkinSlots];
         var weights = a5 > 0 && a5 + (long)strands * SkinSlots <= g.Length ? g.Slice(a5, strands * SkinSlots).ToArray() : new byte[strands * SkinSlots];
         float width = Half(r.U16(0xF0)) is var w && float.IsFinite(w) && w is > 0 and < 0.01f ? w : 0f;
+        float SysHalf(int o) => Half(r.U16(o)) is var v && float.IsFinite(v) && MathF.Abs(v) < 1e4f ? v : 0f;
+        var curl = r.Sys.Length >= 0x110 ? new StrandStyle(SysHalf(0xF8), SysHalf(0xFA), SysHalf(0xFC), SysHalf(0xFE), SysHalf(0x100), SysHalf(0x102)) : default;
         return new Groom(positions, strands, points, [.. roots], width, bones, indices, weights)
         {
+            Curl = curl,
+            Styles = StyleRecords(gfx, at, (int)G32(0x20)),
+            Twist = Section((int)G32(0x24), 4),
+            StyleSteps = Section((int)G32(0x28), 4),
+            ContextPreset = r.Sys.Length >= 0xCC ? r.U32(0xC8) : 0,
+            LodPreset = r.Sys.Length >= 0xD0 ? r.U32(0xCC) : 0,
+            MaterialMap = r.Sys.Length >= 0x90 ? r.U64(0x88) : 0,
+            Simulation = Simulation(g, strands, points, b5, B(1), B(2), B(3), G32(0x50), G32(0x70), SysHalf(0xF6)),
             TriCounts = hasCounts ? [.. counts] : [],
             Seed = G32(0x7C),
             Lengths = lengths,
@@ -101,9 +122,68 @@ public static class Grooms
         };
     }
 
+    private static StyleRecord[] StyleRecords(byte[] gfx, int at, int start)
+    {
+        if (start <= 0) return [];
+        uint U32(int o) => at + o + 4 <= gfx.Length && o >= 0 ? BinaryPrimitives.ReadUInt32LittleEndian(gfx.AsSpan(at + o)) : 0;
+        float H(int o) => at + o + 2 <= gfx.Length ? Half(BinaryPrimitives.ReadUInt16LittleEndian(gfx.AsSpan(at + o))) : float.NaN;
+        int length = gfx.Length - at;
+        int end = length;
+        for (int o = 0; o < 0x50; o += 4)
+            if ((int)U32(o) is var p && p > start) end = Math.Min(end, p);
+        var records = new List<StyleRecord>();
+        int s = start;
+        while (s + 12 <= end && records.Count < 4)
+        {
+            var low = new Vector2(H(s), H(s + 2));
+            var high = new Vector2(H(s + 4), H(s + 6));
+            var samples = new List<uint>();
+            int q = s + 8;
+            for (; q + 4 <= end; q += 4)
+            {
+                uint v = U32(q);
+                if (samples.Count > 0 && v >> 20 < samples[^1] >> 20) break;
+                samples.Add(v);
+            }
+            if (!float.IsFinite(low.X) || !float.IsFinite(low.Y) || !float.IsFinite(high.X) || !float.IsFinite(high.Y) || samples.Count < 2) break;
+            if (records.Count > 0 && records[0].Samples.Length != samples.Count) break;
+            records.Add(new StyleRecord(low, high, [.. samples]));
+            s = q;
+        }
+        return [.. records];
+    }
+
+    private static GroomSimulation? Simulation(ReadOnlySpan<byte> g, int strands, int k, int positions, int b1, int b2, int b3, uint flags, uint leashWord, float damping)
+    {
+        int n = strands * k;
+        if (b1 <= 0 || b2 <= 0 || positions <= 0 || b1 + (long)n * 4 > g.Length || b2 + (long)n * 2 > g.Length || positions + (long)n * 8 > g.Length) return null;
+        var c = new float[n];
+        var bend = new float[n];
+        var rest = new float[n];
+        var pointW = new float[n];
+        for (int i = 0; i < n; i++)
+        {
+            c[i] = Half(BinaryPrimitives.ReadUInt16LittleEndian(g[(b1 + 4 * i)..]));
+            bend[i] = Half(BinaryPrimitives.ReadUInt16LittleEndian(g[(b1 + 4 * i + 2)..]));
+            rest[i] = Half(BinaryPrimitives.ReadUInt16LittleEndian(g[(b2 + 2 * i)..]));
+            pointW[i] = Half(BinaryPrimitives.ReadUInt16LittleEndian(g[(positions + 8 * i + 6)..]));
+        }
+        for (int i = 0; i < n; i++)
+            if (!float.IsFinite(c[i]) || c[i] < 0 || c[i] >= 1e4f || !float.IsFinite(rest[i]) || rest[i] < 0 || rest[i] >= 1e4f || !float.IsFinite(bend[i])) return null;
+        var leash = Array.Empty<float>();
+        if (b3 > 0 && k > 1 && b3 + (long)strands * (k - 1) * 4 <= g.Length)
+        {
+            leash = new float[n];
+            for (int i = 0; i < n; i++)
+                leash[i] = i % k == 0 ? 0 : g[b3 + 4 * (i / k * (k - 1) + i % k - 1) + 3] / 600f;
+        }
+        return new GroomSimulation(pointW, c, bend, rest, leash, (byte)(leashWord >> 16), (flags & 0x80) != 0, MathF.Max(damping, 0));
+    }
+
     public static DecodedMesh Ribbons(Groom groom, (uint Root, uint Tip)[] tone, int perTriangle, float minWidth, int seed)
     {
         int k = groom.PointsPerStrand;
+        if (HairGrowth.Settle(groom) is { } settled) groom = groom with { Points = settled };
         float share = MathF.Min(1f, CoatBudget / (float)Math.Max(1, HairGrowth.FullCount(groom) * k));
         var strands = HairGrowth.Coat(groom, share) ?? Interpolated(groom, perTriangle, seed);
         var positions = new List<Vec3>(strands.Count * k * 2);
