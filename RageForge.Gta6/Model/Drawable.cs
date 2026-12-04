@@ -7,15 +7,82 @@ namespace RageForge.Gta6.Model;
 
 public static class Drawable
 {
-    public static List<DecodedMesh> ExtractMeshes(RageResource r, TextureCatalog? catalog = null, int? drawable = null, bool detailMaps = true)
+    private static readonly AsyncLocal<int?> ScopedLod = new();
+
+    public static IDisposable UseLod(int? lod)
     {
-        var layout = Layouts.GetValue(r, resource =>
+        var previous = ScopedLod.Value;
+        ScopedLod.Value = lod;
+        return new LodScope(previous);
+    }
+
+    private sealed class LodScope(int? previous) : IDisposable
+    {
+        public void Dispose() => ScopedLod.Value = previous;
+    }
+
+    public static IReadOnlyList<HashSet<int>?> LodGeometries(RageResource r)
+    {
+        var layout = LayoutOf(r);
+        var known = layout.Geometries.Select(g => (int)g.RecordOff - 8).ToHashSet();
+        var roots = new List<int> { 0 };
+        if (r.Sys.Length >= 0x20 && r.SysOff(r.U64(0x18)) is { } fragment && fragment > 0) roots.Add(fragment);
+        foreach (int root in roots)
         {
-            var found = MeshBlob.FindBuffers(resource);
-            return new Layout(found, Geometries.Find(resource, found));
-        });
+            var slots = new HashSet<int>?[4];
+            bool any = false, valid = true;
+            for (int k = 0; k < 4; k++)
+            {
+                if (root + 0x50 + 8 * k + 8 > r.Sys.Length) break;
+                var set = DrawableTree.GeometryStructs(r, root, k);
+                if (set is null) continue;
+                if (!set.IsSubsetOf(known)) { valid = false; break; }
+                slots[k] = set;
+                any = true;
+            }
+            if (any && valid) return slots;
+        }
+        return [];
+    }
+
+    public static IReadOnlyList<int> LodSlots(RageResource r) =>
+        [.. LodGeometries(r).Select((s, k) => (s, k)).Where(x => x.s is { Count: > 0 }).Select(x => x.k)];
+
+    public static IReadOnlyList<long> LodVertexCounts(RageResource r)
+    {
+        var layout = LayoutOf(r);
+        var slots = LodGeometries(r);
+        var counts = new long[slots.Count];
+        foreach (var g in layout.Geometries)
+            for (int k = 0; k < slots.Count; k++)
+                if (slots[k] is { } set && set.Contains((int)g.RecordOff - 8))
+                    counts[k] += layout.Buffers[g.VertexBuffer].MeshBlob?.VertexCount ?? 0;
+        return counts;
+    }
+
+    private static Layout LayoutOf(RageResource r) => Layouts.GetValue(r, resource =>
+    {
+        var found = MeshBlob.FindBuffers(resource);
+        return new Layout(found, Geometries.Find(resource, found));
+    });
+
+    public static List<DecodedMesh> ExtractMeshes(RageResource r, TextureCatalog? catalog = null, int? drawable = null, bool detailMaps = true, int? lod = null)
+    {
+        var layout = LayoutOf(r);
         var bufs = layout.Buffers;
         var geoms = layout.Geometries;
+        lod ??= drawable is null ? ScopedLod.Value : null;
+        if (lod is { } wanted && drawable is null && LodGeometries(r) is { Count: > 0 } slots)
+        {
+            var populated = Enumerable.Range(0, slots.Count).Where(k => slots[k] is { Count: > 0 }).ToList();
+            if (populated.Count > 0)
+            {
+                int pick = populated.Contains(wanted) ? wanted : populated.Where(k => k <= wanted).DefaultIfEmpty(populated[0]).Max();
+                var keep = slots[pick]!;
+                var other = populated.Where(k => k != pick).SelectMany(k => slots[k]!).ToHashSet();
+                geoms = geoms.Where(g => keep.Contains((int)g.RecordOff - 8) || !other.Contains((int)g.RecordOff - 8)).ToList();
+            }
+        }
         int? shaderGroup = null;
         if (drawable is { } d)
         {
