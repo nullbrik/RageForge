@@ -35,11 +35,12 @@ public enum StreamTier
     Slod1,
     Slod2,
     Slod3,
+    Navigation,
 }
 
 public readonly record struct StreamChunk(GridCell Cell, StreamTier Tier)
 {
-    public int Level => Tier >= StreamTier.Lod ? Tier - StreamTier.Lod + 1 : 0;
+    public int Level => Tier is >= StreamTier.Lod and <= StreamTier.Slod3 ? Tier - StreamTier.Lod + 1 : 0;
 }
 
 public sealed partial class WorldViewModel : ViewModelBase, IDisposable
@@ -584,6 +585,7 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
         _height = height;
         Evict();
         Pump();
+        RefreshNavMesh();
     }
 
     private void StopStreaming()
@@ -596,6 +598,7 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
             Dropped(chunk);
         _loaded.Clear();
         _retiring.Clear();
+        DropNavMesh();
         _streaming = false;
     }
 

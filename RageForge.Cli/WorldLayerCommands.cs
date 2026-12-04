@@ -20,7 +20,7 @@ static partial class WorldLayerCommands
             "lights" => (root, index, output) => Lights(root, index, output, Area(args, 3)),
             "placements" => (root, index, output) => Placements(root, index, output, Area(args, 3)),
             "collision" => (root, index, output) => Collision(root, index, output, Area(args, 3)),
-            _ => null,
+            _ => PopulationCommand(args),
         };
         if (command is null) return null;
         string root = args[1], output = args[2];
@@ -535,12 +535,32 @@ static partial class WorldLayerCommands
         public List<ScenarioPoint> Points = [];
         public List<ScenarioCluster> Clusters = [];
         public List<CoverPoint> Cover = [];
+        public List<ScenarioChain> Chains = [];
+        public List<InteriorProbe> InteriorProbes = [];
+        public List<InteriorInstance> Instances = [];
+    }
+
+    private static IEnumerable<(ReflectionProbe Probe, uint Interior, uint Room)> PlacedProbes(List<RecordSet> sets)
+    {
+        foreach (var p in sets.SelectMany(s => s.Probes))
+            if (!p.InteriorLocal) yield return (p, 0, 0);
+        var instances = sets.SelectMany(s => s.Instances).ToLookup(i => i.Archetype);
+        foreach (var p in sets.SelectMany(s => s.InteriorProbes))
+            foreach (var at in instances[p.Interior])
+                yield return (WorldRecords.Place(p.Local, at), p.Interior, p.Room);
+    }
+
+    private static void WriteBits(System.Text.Json.Utf8JsonWriter w, string name, IEnumerable<int> bits)
+    {
+        w.WriteStartArray(name);
+        foreach (int b in bits) w.WriteNumberValue(b);
+        w.WriteEndArray();
     }
 
     public static int Records(string root, IReadOnlyList<IndexEntry> index, string output, (Vector2 Centre, float Radius)? area)
     {
         bool Inside(Vector3 p) => area is not { } a || Vector2.Distance(new Vector2(p.X, p.Y), a.Centre) <= a.Radius;
-        uint[] wanted = [WorldRecords.BoxOccluderStruct, WorldRecords.OccludeModelStruct, WorldRecords.ProbeStruct, WorldRecords.ScenarioPointStruct, WorldRecords.ScenarioClusterStruct, WorldRecords.CoverPointStruct];
+        uint[] wanted = [WorldRecords.BoxOccluderStruct, WorldRecords.OccludeModelStruct, WorldRecords.ProbeStruct, WorldRecords.ScenarioPointStruct, WorldRecords.ScenarioClusterStruct, WorldRecords.CoverPointStruct, WorldRecords.ScenarioChainStruct, MapPlacement.InteriorInstanceField];
         var metas = index.Where(e => e.Kind == RageForge.Gta6.Carve.ResourceKind.Resource && e.Sub == "7a"
             && (e.Archive.Equals("levels.rpf", StringComparison.OrdinalIgnoreCase) || e.Archive.Equals("navmeshes.rpf", StringComparison.OrdinalIgnoreCase)));
         var sets = Scan(root, metas, r =>
@@ -551,6 +571,7 @@ static partial class WorldLayerCommands
             {
                 Boxes = WorldRecords.BoxOccluders(r), Models = WorldRecords.OccludeModels(r), Probes = WorldRecords.Probes(r),
                 Points = WorldRecords.ScenarioPoints(r), Clusters = WorldRecords.ScenarioClusters(r), Cover = WorldRecords.CoverPoints(r),
+                Chains = WorldRecords.ScenarioChains(r), InteriorProbes = WorldRecords.InteriorProbes(r), Instances = WorldRecords.InteriorInstances(r),
             };
         }).Select(s => s.Value).ToList();
         var elevators = new List<ElevatorStop>();
@@ -562,8 +583,8 @@ static partial class WorldLayerCommands
                 var data = e.ReadAll(Path.Combine(root, e.Archive));
                 bool lift = data.AsSpan().IndexOf(BitConverter.GetBytes(WorldRecords.ElevatorManagerStruct)) >= 0, park = data.AsSpan().IndexOf(BitConverter.GetBytes(WorldRecords.CarParkManagerStruct)) >= 0;
                 if (!lift && !park || PsoFile.Parse(data) is not { } pso) continue;
-                if (lift) elevators.AddRange(WorldRecords.Elevators(pso));
-                if (park) carParks.AddRange(WorldRecords.CarParks(pso));
+                if (lift) elevators.AddRange(WorldRecords.Elevators(pso).Shafts.SelectMany(t => t.Stops));
+                if (park) carParks.AddRange(WorldRecords.CarParks(pso).CarParks);
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or ArgumentException or IndexOutOfRangeException)
             {
@@ -608,10 +629,10 @@ static partial class WorldLayerCommands
                 }
             }
         using (var layer = new WorldLayer(output, "reflection_probes"))
-            foreach (var p in sets.SelectMany(s => s.Probes))
+            foreach (var (p, interior, room) in PlacedProbes(sets))
             {
-                if (p.InteriorLocal || !Inside(p.Centre)) continue;
-                Count("reflection_probes");
+                if (!Inside(p.Centre)) continue;
+                Count(interior == 0 ? "reflection_probes" : "interior_reflection_probes");
                 var h = p.HalfExtents;
                 layer.Polygon([.. new[] { new Vector3(-h.X, -h.Y, -h.Z), new Vector3(h.X, -h.Y, -h.Z), new Vector3(h.X, h.Y, -h.Z), new Vector3(-h.X, h.Y, -h.Z) }.Select(c => p.Centre + Vector3.Transform(c, p.Rotation))], w =>
                 {
@@ -621,8 +642,13 @@ static partial class WorldLayerCommands
                     WorldLayer.Vector(w, "influence", p.Influence);
                     w.WriteNumber("priority", p.Priority);
                     w.WriteString("guid", p.Guid.ToString("x16"));
+                    if (interior != 0)
+                    {
+                        WorldLayer.Hash(w, "interior", interior);
+                        WorldLayer.Hash(w, "room", room);
+                    }
                 });
-                meshes.Solid("reflection_probe", (40, 200, 240), Matrix4x4.CreateFromQuaternion(p.Rotation) * Matrix4x4.CreateTranslation(p.Centre), -h, h);
+                meshes.Solid(interior == 0 ? "reflection_probe" : "interior_reflection_probe", interior == 0 ? ((byte)40, (byte)200, (byte)240) : ((byte)200, (byte)90, (byte)240), Matrix4x4.CreateFromQuaternion(p.Rotation) * Matrix4x4.CreateTranslation(p.Centre), -h, h);
             }
         using (var layer = new WorldLayer(output, "scenario_points"))
             foreach (var s in sets.SelectMany(s => s.Points))
@@ -636,7 +662,10 @@ static partial class WorldLayerCommands
                     WorldLayer.Hash(w, "scenario_type", s.Type);
                     if (s.ModelSet != 0) WorldLayer.Hash(w, "model_set", s.ModelSet);
                     WorldLayer.Number(w, "heading", s.Heading);
-                    w.WriteString("flags", s.Flags0.ToString("x16"));
+                    WriteBits(w, "flag_bits", s.FlagBits());
+                    if (s.PedRole != 0) w.WriteString("ped_role", PedSchedules.PedRole(s.PedRole));
+                    if (s.Cluster != 0) w.WriteString("cluster", s.Cluster.ToString("x16"));
+                    if (s.TimeOverrides.Length > 0) w.WriteNumber("time_overrides", s.TimeOverrides.Length);
                 });
                 meshes.Marker("scenario_point", (240, 220, 40), s.Position + new Vector3(0, 0, 0.5f), 0.4f);
             }
@@ -716,6 +745,7 @@ static partial class WorldLayerCommands
         Console.WriteLine("  rageforge lights <game> <out> [x y r]         distant and LOD lights, placed archetype lights (with an area)");
         Console.WriteLine("  rageforge records <game> <out> [x y r]        occluders, reflection probes, scenarios, cover points, elevators, car parks");
         Console.WriteLine("  rageforge timecycle <game> <out>              weather types resolved with their modifiers, time samples");
+        PrintPopulationUsage();
         Console.WriteLine("  rageforge world <game> <out> [x y r]          all of the above, one folder per layer");
     }
 
@@ -736,6 +766,15 @@ static partial class WorldLayerCommands
         Step("records", f => Records(root, index, f, area));
         Step("placements", f => Placements(root, index, f, area));
         Step("collision", f => Collision(root, index, f, area));
+        Step("navmesh", f => NavMeshes(root, index, f, area, false));
+        Step("pavement", f => PavementLayer(root, index, f, area));
+        Step("schedules", f => Schedules(root, index, f, area));
+        Step("popzones", f => PopZoneTables(root, index, f));
+        Step("scenarios", f => Scenarios(root, index, f, area));
+        Step("cover-points", f => Cover(root, index, f, area));
+        Step("car-parks", f => CarParkLayer(root, index, f, area));
+        Step("elevators", f => ElevatorLayer(root, index, f, area));
+        Step("sector-grid", f => SectorGrids(root, index, f));
         return failed == 0 ? 0 : 1;
     }
 
