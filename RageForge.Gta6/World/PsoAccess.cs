@@ -6,7 +6,6 @@ using System.Text;
 
 namespace RageForge.Gta6.World;
 
-public readonly record struct PsoEnumValue(long Value, uint Name);
 
 public static class PsoAccess
 {
