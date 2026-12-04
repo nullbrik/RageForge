@@ -22,6 +22,9 @@ if (args is ["roads", var roadsRoot, var roadsOut])
 if (args is ["heightmap", var heightRoot, var heightOut])
     return WorldDataCommands.HeightMap(heightRoot, heightOut);
 
+if (GeometryCommands.Run(args) is { } geometryResult)
+    return geometryResult;
+
 if (WorldLayerCommands.Run(args) is { } worldLayerResult)
     return worldLayerResult;
 
