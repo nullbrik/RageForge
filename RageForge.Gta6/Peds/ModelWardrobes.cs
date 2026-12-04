@@ -8,7 +8,8 @@ using RageForge.Gta6.World;
 
 namespace RageForge.Gta6.Peds;
 
-public readonly record struct WardrobePart(IndexEntry Entry, uint Preset, uint Tone, ulong Albedo = 0, ulong Normal = 0, ulong Material = 0);
+public readonly record struct WardrobePart(IndexEntry Entry, uint Preset, uint Tone, ulong Albedo = 0, ulong Normal = 0, ulong Material = 0, uint Category = 0,
+    IReadOnlyList<uint>? Decorations = null, IReadOnlyList<uint>? LooseDecorations = null, uint SkinTone = 0);
 
 public sealed record WardrobeModel(ulong Id, string? Name, IndexEntry Wardrobe)
 {
@@ -36,6 +37,7 @@ public sealed class ModelWardrobes
     public const uint LashTag = 0x2cd31b46;
     public const uint MaterialPreset = 0xe13ebaf8;
     public const uint HairToneTag = 0xf7b14eb8;
+    public const uint CategoryMember = 0xb53667be;
     public const int AssetAlbedo = 8;
     public const int AssetNormal = 16;
     public const int AssetMaterial = 24;
@@ -222,9 +224,11 @@ public sealed class ModelWardrobes
         foreach (uint start in candidates.Distinct().Take(64))
         {
             var parts = new List<WardrobePart>();
-            Collect(wardrobe, start, parts, [], 0);
+            var loose = new Loose();
+            Collect(wardrobe, start, parts, [], 0, loose);
             parts = [.. parts.DistinctBy(p => p.Entry)];
             if (parts.Count == 0) continue;
+            parts[0] = parts[0] with { LooseDecorations = loose.Names.Count > 0 ? loose.Names : null, SkinTone = loose.Tone };
             first ??= parts;
             if (parts.Any(p => IsGarment(p.Entry.Name))) return parts;
         }
@@ -244,7 +248,13 @@ public sealed class ModelWardrobes
 
     public static bool IsGarment(string name) => !BodyWords.Any(w => name.Contains(w, StringComparison.OrdinalIgnoreCase));
 
-    private void Collect(IndexEntry wardrobe, uint variation, List<WardrobePart> parts, HashSet<uint> seen, int depth)
+    private sealed class Loose
+    {
+        public List<uint> Names { get; } = [];
+        public uint Tone { get; set; }
+    }
+
+    private void Collect(IndexEntry wardrobe, uint variation, List<WardrobePart> parts, HashSet<uint> seen, int depth, Loose loose)
     {
         if (depth > 6 || !seen.Add(variation)) return;
         if (Meta(wardrobe) is not { } meta) return;
@@ -254,7 +264,7 @@ public sealed class ModelWardrobes
         int? at = meta.Objects(VariationStruct).Select(o => (int?)o).FirstOrDefault(o => r.U32(o!.Value) == variation);
         if (at is not { } v)
         {
-            if (_variations.TryGetValue(variation, out var other) && !ReferenceEquals(other, wardrobe)) Collect(other, variation, parts, seen, depth + 1);
+            if (_variations.TryGetValue(variation, out var other) && !ReferenceEquals(other, wardrobe)) Collect(other, variation, parts, seen, depth + 1, loose);
             return;
         }
         foreach (var (link, _) in meta.Array(VariationStruct, v, Links))
@@ -262,15 +272,22 @@ public sealed class ModelWardrobes
             uint id = r.U32(link);
             if (items.TryGetValue(id, out int item))
             {
+                var decorations = TagOf(meta, items, item, PedDecorations.Tag);
+                if (loose.Tone == 0 && TagOf(meta, items, item, PedDecorations.SkinToneTag).FirstOrDefault(v => v != 0) is var tone and not 0) loose.Tone = tone;
                 if (Drawable(meta, items, item) is { } part)
                 {
                     var (albedo, normal, material) = SkinOf(meta, items, item);
-                    parts.Add(new(part, PresetOf(meta, items, item), ToneOf(meta, items, item), albedo, normal, material));
+                    parts.Add(new(part, PresetOf(meta, items, item), ToneOf(meta, items, item), albedo, normal, material, CategoryOf(meta, items, item),
+                        decorations.Count > 0 ? decorations : null));
+                }
+                else
+                {
+                    loose.Names.AddRange(decorations);
                 }
             }
             else if (_variations.TryGetValue(id, out var other))
             {
-                Collect(other, id, parts, seen, depth + 1);
+                Collect(other, id, parts, seen, depth + 1, loose);
             }
         }
     }
@@ -303,6 +320,34 @@ public sealed class ModelWardrobes
         var pick = states.FirstOrDefault(s => s.Normal != 0) is { Albedo: not 0 } withNormal ? withNormal : states[0];
         if (pick.Material == 0) pick.Material = states.FirstOrDefault(s => s.Albedo == pick.Albedo && s.Material != 0).Material;
         return pick;
+    }
+
+    private static uint CategoryOf(MetaReader meta, Dictionary<uint, int> items, int item)
+    {
+        for (int guard = 0; guard < 8; guard++)
+        {
+            if (meta.U32(ItemStruct, item, CategoryMember) is { } category and not 0) return category;
+            uint parent = meta.Resource.U32(item + 4);
+            if (parent == 0 || !items.TryGetValue(parent, out item)) return 0;
+        }
+        return 0;
+    }
+
+    private static List<uint> TagOf(MetaReader meta, Dictionary<uint, int> items, int item, uint key)
+    {
+        var r = meta.Resource;
+        for (int guard = 0; guard < 8; guard++)
+        {
+            foreach (var (entry, def) in meta.Map(ItemStruct, item, Tags))
+            {
+                if (r.U32(entry + (MetaReader.Member(def, TagKey)?.Offset ?? 0)) != key) continue;
+                var values = meta.U32Array(def, entry, TagValues).Where(v => v != 0).ToList();
+                if (values.Count > 0) return values;
+            }
+            uint parent = r.U32(item + 4);
+            if (parent == 0 || !items.TryGetValue(parent, out item)) return [];
+        }
+        return [];
     }
 
     private static uint ToneOf(MetaReader meta, Dictionary<uint, int> items, int item)

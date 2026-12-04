@@ -25,12 +25,14 @@ public enum PedSlot
     Part,
 }
 
-public sealed record PedPiece(IndexEntry Entry, PedSlot Slot, uint Preset = 0, uint Tone = 0, ulong Albedo = 0, ulong Normal = 0, ulong Material = 0)
+public sealed record PedPiece(IndexEntry Entry, PedSlot Slot, uint Preset = 0, uint Tone = 0, ulong Albedo = 0, ulong Normal = 0, ulong Material = 0, uint Category = 0,
+    IReadOnlyList<uint>? Decorations = null)
 {
     public string Name => Entry.Name;
 }
 
-public sealed record PedCharacter(string Name, PedKind Kind, string Body, IReadOnlyList<PedPiece> Pieces, ulong WardrobeId = 0)
+public sealed record PedCharacter(string Name, PedKind Kind, string Body, IReadOnlyList<PedPiece> Pieces, ulong WardrobeId = 0, IReadOnlyList<uint>? Decorations = null,
+    uint SkinTone = 0)
 {
     public string KindLabel => Kind switch
     {
@@ -106,7 +108,8 @@ public static partial class PedLibrary
             : KindOf(name) ?? PedKind.World;
         string body = parts.Select(p => Split(p.Entry.Name)?.Body).FirstOrDefault(b => b is not null) ?? string.Empty;
         return new PedCharacter(label, kind, body,
-            [.. parts.Select(p => new PedPiece(p.Entry, SlotOf(p.Entry.Name), p.Preset, p.Tone, p.Albedo, p.Normal, p.Material))], wardrobeId);
+            [.. parts.Select(p => new PedPiece(p.Entry, SlotOf(p.Entry.Name), p.Preset, p.Tone, p.Albedo, p.Normal, p.Material, p.Category, p.Decorations))], wardrobeId,
+            [.. parts.SelectMany(p => p.LooseDecorations ?? [])], parts.Select(p => p.SkinTone).FirstOrDefault(t => t != 0));
     }
 
     private static PedSlot SlotOf(string name)
