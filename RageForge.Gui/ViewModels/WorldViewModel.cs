@@ -371,6 +371,8 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
 
     public event Action<IReadOnlyList<RageForge.Gta5.Maps.Gta5LodLight>>? LightsChanged;
 
+    public event Action<float[], IReadOnlyList<Vector4>>? WaterReady;
+
     private static Dictionary<uint, ArchetypeLight[]> LoadLights(IReadOnlyList<IndexEntry> index, string root)
     {
         var found = new ConcurrentDictionary<uint, ArchetypeLight[]>();
@@ -527,6 +529,11 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
                                 _chunkLights[chunk] = LightsOf(entities);
                             PublishLights();
                         });
+                }, TaskScheduler.Default);
+                _ = Task.Run(() => WaterQuads.Load(index, root)).ContinueWith(t =>
+                {
+                    if (t.IsCompletedSuccessfully && t.Result is { } water)
+                        Avalonia.Threading.Dispatcher.UIThread.Post(() => WaterReady?.Invoke(water.Triangles(), []));
                 }, TaskScheduler.Default);
                 _interiorFiles = await Task.Run(() => InteriorFiles(index, root));
                 _gridSource = index;
