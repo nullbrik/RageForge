@@ -39,7 +39,7 @@ public sealed class MetaReader
     public int? Target(ulong v)
     {
         if (Resource.SysOff(v) is { } direct) return direct;
-        int index = (int)(v & 0xfff) - 1;
+        int index = (int)(v & 0xffff) - 1;
         long offset = (long)(v >> 20);
         if (index < 0 || index >= Blocks.Count || offset >= Blocks[index].Size || Resource.SysOff(Blocks[index].Ptr) is not { } at) return null;
         return at + (int)offset;
@@ -47,7 +47,7 @@ public sealed class MetaReader
 
     public (uint Struct, int Offset)? TypedTarget(ulong v)
     {
-        int index = (int)(v & 0xfff) - 1;
+        int index = (int)(v & 0xffff) - 1;
         long offset = (long)(v >> 20);
         if (index >= 0 && index < Blocks.Count && offset < Blocks[index].Size && Resource.SysOff(Blocks[index].Ptr) is { } at) return (Blocks[index].Hash, at + (int)offset);
         return Resource.SysOff(v) is { } direct ? (0u, direct) : null;

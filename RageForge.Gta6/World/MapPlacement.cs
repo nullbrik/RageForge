@@ -95,7 +95,7 @@ public sealed class MapPlacement
         var result = new List<(uint, uint, ulong)>();
         if (r.SysOff(r.U64(0x38)) is not { } table) return result;
         int n = r.U16(0x4c);
-        if (n is 0 or > 1024 || table + (long)n * 16 > r.Sys.Length) return result;
+        if (n == 0 || table + (long)n * 16 > r.Sys.Length) return result;
         for (int i = 0; i < n; i++)
             result.Add((r.U32(table + 16 * i), r.U32(table + 16 * i + 4), r.U64(table + 16 * i + 8)));
         return result;
@@ -104,7 +104,7 @@ public sealed class MapPlacement
     private static int? SysTarget(RageResource r, List<(uint Hash, uint Size, ulong Ptr)> blocks, ulong v)
     {
         if (r.SysOff(v) is { } direct) return direct;
-        int index = (int)(v & 0xfff) - 1;
+        int index = (int)(v & 0xffff) - 1;
         long offset = (long)(v >> 20);
         if (index < 0 || index >= blocks.Count || offset >= blocks[index].Size || r.SysOff(blocks[index].Ptr) is not { } at) return null;
         return at + (int)offset;
@@ -175,7 +175,7 @@ public sealed class MapPlacement
     {
         if (r.SysOff(r.U64(0x38)) is not { } table) return null;
         int n = r.U16(0x4c);
-        if (n is 0 or > 1024 || table + (long)n * 16 > r.Sys.Length) return null;
+        if (n == 0 || table + (long)n * 16 > r.Sys.Length) return null;
         var fields = new Dictionary<uint, (int, int)>();
         for (int i = 0; i < n; i++)
         {
@@ -263,7 +263,7 @@ public sealed class MapPlacement
         var result = new List<MapEntity>();
         if (r.SysOff(r.U64(0x38)) is not { } table) return result;
         int n = r.U16(0x4c);
-        if (n is 0 or > 1024 || table + (long)n * 16 > r.Sys.Length) return result;
+        if (n == 0 || table + (long)n * 16 > r.Sys.Length) return result;
         var blocks = new (uint Hash, uint Size, ulong Ptr)[n];
         for (int i = 0; i < n; i++)
             blocks[i] = (r.U32(table + 16 * i), r.U32(table + 16 * i + 4), r.U64(table + 16 * i + 8));
@@ -274,7 +274,7 @@ public sealed class MapPlacement
             {
                 ulong reference = r.U64(o + 0x90);
                 int count = r.U16(o + 0x98);
-                int index = (int)(reference & 0xfff) - 1;
+                int index = (int)(reference & 0xffff) - 1;
                 long offset = (long)(reference >> 20);
                 if (index < 0 || index >= n || offset + (long)count * PropInstanceSize > blocks[index].Size) continue;
                 byte[] page;

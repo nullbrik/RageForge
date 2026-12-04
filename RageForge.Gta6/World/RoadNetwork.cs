@@ -104,7 +104,7 @@ public sealed partial class RoadNetwork
         var result = new List<RoadJunction>();
         (byte[] Page, int At)? Resolve(ulong v)
         {
-            int index = (int)(v & 0xfff) - 1;
+            int index = (int)(v & 0xffff) - 1;
             long offset = (long)(v >> 20);
             if (index >= 0 && index < blocks.Count && offset < blocks[index].Size)
             {

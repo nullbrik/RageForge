@@ -77,8 +77,8 @@ public sealed class PsoFile
 
     public int? Resolve(ulong reference)
     {
-        int index = (int)(reference & 0xfff) - 1;
-        long offset = (long)(reference >> 20);
+        int index = (int)(reference & 0xfffff) - 1;
+        long offset = (long)(reference >> 20 & 0xfffff);
         if (index < 0 || index >= Blocks.Count || Blocks[index].Offset < 0 || offset >= Blocks[index].Size) return null;
         return Blocks[index].Offset + (int)offset;
     }

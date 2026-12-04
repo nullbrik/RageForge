@@ -108,7 +108,7 @@ public static class ArchetypeLights
     private static int? Target(RageResource r, List<(uint Hash, uint Size, ulong Ptr)> blocks, ulong v)
     {
         if (r.SysOff(v) is { } direct) return direct;
-        int index = (int)(v & 0xfff) - 1;
+        int index = (int)(v & 0xffff) - 1;
         long offset = (long)(v >> 20);
         if (index < 0 || index >= blocks.Count || offset >= blocks[index].Size || r.SysOff(blocks[index].Ptr) is not { } at) return null;
         return at + (int)offset;
