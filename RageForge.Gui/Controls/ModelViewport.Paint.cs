@@ -103,6 +103,10 @@ public sealed partial class ModelViewport
                     albedo = mix(albedo, vec3(0.16, 0.13, 0.10), paintWorn);
                     rough = mix(rough, 0.9, paintWorn);
                     metal *= 1.0 - paintWorn;
+                } else if (uPaintBase.x > 0.5 && vTint.a > 0.749) {
+                    float code = floor(vTint.a * 255.0 + 0.5) - 192.0;
+                    metal = floor(code / 16.0) / 3.0;
+                    rough = clamp(mod(code, 16.0) / 15.0, 0.04, 1.0);
                 }
         """;
 

@@ -184,10 +184,14 @@ public sealed class VehicleLiveries
 
     public IEnumerable<VehicleLivery> For(uint model) => Liveries.Where(l => l.Model == model);
 
-    public static List<DecodedMesh> Decals(IReadOnlyList<DecodedMesh> body, VehicleLivery livery, TextureCatalog catalog)
+    public static IReadOnlyList<(uint Slot, int Options)> Slots(VehicleLivery livery) =>
+        [.. livery.Stickers.GroupBy(s => s.Slot).Select(g => (g.Key, g.Max(s => s.Options)))];
+
+    public static List<DecodedMesh> Decals(IReadOnlyList<DecodedMesh> body, VehicleLivery livery, TextureCatalog catalog, IReadOnlyDictionary<uint, int>? options = null)
     {
         var result = new List<DecodedMesh>();
-        var chosen = livery.Stickers.GroupBy(s => s.Slot).SelectMany(g => g.Where(s => s.Option == 0)).Where(s => s.Sticker is { Texture: not 0 } && s.Layout is not null).OrderBy(s => s.Sticker!.Layer).ToList();
+        int OptionOf(uint slot) => options is not null && options.TryGetValue(slot, out int o) ? o : 0;
+        var chosen = livery.Stickers.GroupBy(s => s.Slot).SelectMany(g => g.Where(s => s.Option == OptionOf(g.Key))).Where(s => s.Sticker is { Texture: not 0 } && s.Layout is not null).OrderBy(s => s.Sticker!.Layer).ToList();
         int order = 0;
         foreach (var s in chosen)
         {
@@ -207,7 +211,7 @@ public sealed class VehicleLiveries
         return result;
     }
 
-    private static RageForge.Gta6.Ttpf.DecodedTexture? Picture(Sticker sticker, TextureCatalog catalog)
+    public static RageForge.Gta6.Ttpf.DecodedTexture? Picture(Sticker sticker, TextureCatalog catalog)
     {
         if (catalog.Decode(sticker.Texture) is not { } t || t.Rgba.Length < 4) return null;
         if (!sticker.Mask) return t;
