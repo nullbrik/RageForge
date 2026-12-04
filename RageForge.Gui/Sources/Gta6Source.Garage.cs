@@ -63,7 +63,7 @@ public sealed partial class Gta6Source
                 if (VehiclePlates.Compose(plate, catalog, garage.PlateText, VehicleAssembler.ModelOf(entry.Name)) is { } composed) VehiclePlates.Apply(meshes.Concat(extra), composed);
                 else VehiclePlates.Apply(meshes.Concat(extra), plate, catalog);
             }
-            if (garage?.Livery is VehicleLivery livery) extra.AddRange(VehicleLiveries.Decals(meshes, livery, catalog, garage.LiveryOptions));
+            if (garage?.Livery is VehicleLivery livery) extra.AddRange(VehicleLiveries.Decals([.. meshes, .. extra], livery, catalog, garage.LiveryOptions));
             if (garage is { Filled: false }) FillVehicle(garage, entry, library, data);
             return extra;
         }
