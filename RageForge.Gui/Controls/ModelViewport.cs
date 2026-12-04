@@ -232,6 +232,10 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         public GpuTexture? DetailNormal { get; init; }
         public GpuTexture? DetailControl { get; init; }
         public Vector4 DetailSettings { get; init; }
+        public GpuTexture? Weave { get; init; }
+        public Vector4 WeaveSettings { get; init; }
+        public Vector4 Sheen { get; init; }
+        public float SheenRoughness { get; init; }
         public GpuTexture? Mask { get; init; }
         public GpuTexture[] Layers { get; init; } = [];
         public int IndexType { get; init; } = GL_UNSIGNED_INT;
@@ -468,7 +472,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private DrawArraysInstancedFn? _drawArraysInstanced;
     private VertexAttribDivisorFn? _attribDivisor;
     private int _program, _gridProgram, _gridVao, _gridVbo, _gridCount;
-    private int _uMvp, _uModel, _uInstanced, _uTex, _uNormalTex, _uHasTex, _uHasNormal, _uCutout, _uBlend, _uLight, _uEye, _gMvp, _uEmissive, _uSkin, _uMetalRough, _uSkinDetail, _uDetailSettings, _uModelSky, _uStrand, _uPixelAngle, _sStrand, _sLightModel, _uHairTables, _uModelNormal, _uHairM, _uHairN, _uHairA, _uHairP, _uBumpiness, _uCoverage, _uAlphaRef, _sAlphaRef, _uBillboard, _uEyeModel, _uSpecTex, _uHasSpec, _uSpecIntensity;
+    private int _uMvp, _uModel, _uInstanced, _uTex, _uNormalTex, _uHasTex, _uHasNormal, _uCutout, _uBlend, _uLight, _uEye, _gMvp, _uEmissive, _uSkin, _uMetalRough, _uSkinDetail, _uDetailSettings, _uModelSky, _uStrand, _uPixelAngle, _sStrand, _sLightModel, _uHairTables, _uModelNormal, _uHairM, _uHairN, _uHairA, _uHairP, _uBumpiness, _uCoverage, _uAlphaRef, _sAlphaRef, _uBillboard, _uEyeModel, _uSpecTex, _uHasSpec, _uSpecIntensity, _uWeave, _uSheen, _uSheenRoughness;
     private float _emissiveAlways, _emissiveNight;
     private int _uVertexAo;
     private int _uLightColor, _uFill, _uSkyAmbient, _uGroundAmbient, _uFog, _uDirAmbient, _uArtificialUp, _uArtificialDown;
@@ -857,6 +861,9 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         uniform int uMetalRough;
         uniform int uSkinDetail;
         uniform vec4 uDetailSettings;
+        uniform vec4 uWeave;
+        uniform vec4 uSheen;
+        uniform float uSheenRoughness;
         vec2 gDetailNormal = vec2(0.0);
         uniform int uGammaSpace;
         uniform float uSpecIntensity;
@@ -1444,6 +1451,30 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             return direct * shadow + ambient;
         }
 
+        float weaveGain(float g) {
+            return g < 0.5 ? 0.1 + 1.8 * g : 1.0 + 0.5 * (g - 0.5);
+        }
+
+        float charlieL(float x, float r) {
+            float t = (1.0 - r) * (1.0 - r);
+            float a = 25.3245 - 3.7772 * t;
+            float b = 3.32435 + 0.50552 * t;
+            float c = 0.16801 + 0.03022 * t;
+            float d = -1.27393 - 0.70367 * t;
+            float e = -4.85967 + 0.53913 * t;
+            return a / (1.0 + b * pow(max(x, 0.0001), c)) + d * x + e;
+        }
+
+        float charlieLambda(float c, float r) {
+            return c < 0.5 ? exp(charlieL(c, r)) : exp(2.0 * charlieL(0.5, r) - charlieL(1.0 - c, r));
+        }
+
+        float charlieDistribution(float alpha, float ndh) {
+            float inv = 1.0 / max(alpha, 0.04);
+            float sin2 = max(1.0 - ndh * ndh, 0.0078125);
+            return (2.0 + inv) * pow(sin2, 0.5 * inv) / 6.2831853;
+        }
+
         void main() {
             vec4 base = uHasTex == 1 ? (uUseArray == 1 ? texture(uTexArray, vec3(vUv, vUv1.x)) : texture(uTex, vUv)) : vec4(0.62, 0.64, 0.68, 1.0);
             if (uLayers > 0) {
@@ -1467,6 +1498,13 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                 base.a *= vAlpha;
             }
             vec3 albedo = uGammaSpace == 1 ? base.rgb : pow(base.rgb, vec3(2.2));
+            if (uWeave.w > 0.5) {
+                float wc = cos(uWeave.y), ws = sin(uWeave.y);
+                highp vec2 wp = vUv1 * uWeave.x;
+                float wg = texture(uLayer3, vec2(wp.x * wc - wp.y * ws, wp.x * ws + wp.y * wc)).g;
+                albedo *= mix(1.0, weaveGain(wg) / weaveGain(uWeave.z), base.a);
+                base.a = 1.0;
+            }
             if (uSkinDetail == 1) {
                 vec2 tiling = uDetailSettings.zw;
                 vec2 p = vUv * tiling;
@@ -1553,6 +1591,14 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
                 float eg = max(et.y, 0.001);
                 vec3 reflectance = (et.x * (1.0 - f0) + et.y * f0) * (1.0 + (1.0 / eg - 1.0) * f0);
                 color = direct + kd * albedo * skyAround(n) + environmentAround(reflect(-v, n), rough) * (uModelSky == 1 ? ModelAmbient : 1.0) * reflectance;
+                if (uSheenRoughness > 0.0) {
+                    vec3 sheen = mix(sqrt(max(albedo, vec3(0.0))), uSheen.rgb, uSheen.w);
+                    float sr = clamp(uSheenRoughness, 0.08, 1.0);
+                    float visible = 1.0 / (1.0 + charlieLambda(ndl, sr) + charlieLambda(ndv, sr));
+                    vec3 sheenDirect = sheen * (charlieDistribution(sr * sr, ndh) * visible / max(4.0 * ndl * ndv, 0.02)) * uLightColor.rgb * 3.0 * ndl * sun;
+                    vec3 sheenAmbient = sheen * (0.2 + 0.8 * pow(1.0 - ndv, 3.0)) * skyAround(n) * 0.5;
+                    color = color * (1.0 - 0.25 * clamp(max(sheen.r, max(sheen.g, sheen.b)), 0.0, 1.0)) + sheenDirect + sheenAmbient;
+                }
             }
             color += albedo * uEmissive;
             if (uStrand == 1)
@@ -2065,6 +2111,9 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _uMetalRough = gl.GetUniformLocationString(_program, "uMetalRough");
             _uSkinDetail = gl.GetUniformLocationString(_program, "uSkinDetail");
             _uDetailSettings = gl.GetUniformLocationString(_program, "uDetailSettings");
+            _uWeave = gl.GetUniformLocationString(_program, "uWeave");
+            _uSheen = gl.GetUniformLocationString(_program, "uSheen");
+            _uSheenRoughness = gl.GetUniformLocationString(_program, "uSheenRoughness");
             _uModelSky = gl.GetUniformLocationString(_program, "uModelSky");
             _uPixelAngle = gl.GetUniformLocationString(_program, "uPixelAngle");
             _uHairTables = gl.GetUniformLocationString(_program, "uHairTables");
@@ -2973,7 +3022,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private static float[] Vertices(DecodedMesh m, List<Vec2>? uv, List<Vec2>? layerUv)
     {
         int vc = m.Positions.Count;
-        if (layerUv is null && m.Strands && m.Uvs.Count > 1 && m.Uvs[1].Uv.Count == vc) layerUv = m.Uvs[1].Uv;
+        if (layerUv is null && (m.Strands || m.Weave is not null) && m.Uvs.Count > 1 && m.Uvs[1].Uv.Count == vc) layerUv = m.Uvs[1].Uv;
         m.KeepVertexAlpha();
         m.KeepVertexTint();
         var alpha = m.VertexAlpha is { } va && va.Length == vc ? va : null;
@@ -3025,6 +3074,9 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             if (!m.Skin && spec is not null) mesh = mesh with { MetalRough = true };
             if (m.Skin && uv is not null && m.SkinDetail is { } region && m.SkinDetailNormal is { } detailNormal && m.SkinDetailControl is { } detailControl)
                 mesh = mesh with { DetailRegion = AcquireTexture(gl, chunk, region), DetailNormal = AcquireTexture(gl, chunk, detailNormal), DetailControl = AcquireTexture(gl, chunk, detailControl), DetailSettings = m.SkinDetailSettings };
+            if (!m.Skin && tex is not null && m.Weave is { } weave && m.Uvs.Count > 1 && m.Uvs[1].Uv.Count == vc)
+                mesh = mesh with { Weave = AcquireTexture(gl, chunk, weave), WeaveSettings = m.WeaveSettings };
+            if (m.SheenRoughness > 0) mesh = mesh with { Sheen = m.Sheen, SheenRoughness = m.SheenRoughness };
             if (terrain is null) chunk.Posable.Add((m, uv, mesh.Vbo));
             chunk.Batches.Add(new GpuBatch(mesh, Vector3.Zero, float.PositiveInfinity, false, m.Indices.Count / 3));
         }
@@ -3161,6 +3213,9 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         gl.Uniform1i(_uSkin, 0);
         gl.Uniform1i(_uMetalRough, 0);
         gl.Uniform1i(_uSkinDetail, 0);
+        _uniform4f?.Invoke(_uWeave, 0, 0, 0, 0);
+        _uniform4f?.Invoke(_uSheen, 0, 0, 0, 0);
+        gl.Uniform1f(_uSheenRoughness, 0);
         gl.Uniform1i(_uModelSky, world ? 0 : 1);
         gl.Uniform1f(_uPixelAngle, 2f * MathF.Tan(0.4f) / Math.Max(1, h));
         BindHairTables(gl);
@@ -3291,8 +3346,9 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private struct DrawState
     {
         public int Texture, Normal, HasTexture, HasNormal, Cutout, Coverage, Billboard, Mask, Layers, UseArray, Array, Specular, Strand, Skin, SkinDetail, MetalRough;
-        public float Emissive, Bumpiness, SpecularIntensity;
+        public float Emissive, Bumpiness, SpecularIntensity, SheenRoughness;
         public int Layer0, Layer1, Layer2, Layer3;
+        public Vector4 Weave, Sheen;
     }
 
     private void SetVec(int location, Vector3 v, float w) => _uniform4f?.Invoke(location, v.X, v.Y, v.Z, w);
@@ -3925,7 +3981,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             var state = new DrawState
             {
                 Texture = -1, Normal = -1, HasTexture = -1, HasNormal = -1, Cutout = -1, Coverage = 0, Billboard = -1, Specular = -1, SpecularIntensity = -1, Mask = -1, Layers = -1, Emissive = -1, Bumpiness = -1, UseArray = -1, Array = -1,
-                Layer0 = -1, Layer1 = -1, Layer2 = -1, Layer3 = -1,
+                Layer0 = -1, Layer1 = -1, Layer2 = -1, Layer3 = -1, Weave = new Vector4(-1), Sheen = new Vector4(-1), SheenRoughness = -1,
             };
 
             foreach (var chunk in _chunks.Values)
@@ -4474,6 +4530,15 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             SetVec(_uDetailSettings, new Vector3(m.DetailSettings.X, m.DetailSettings.Y, m.DetailSettings.Z), m.DetailSettings.W);
         }
         if (skinDetail != s.SkinDetail) { gl.Uniform1i(_uSkinDetail, skinDetail); s.SkinDetail = skinDetail; }
+        var weave = m.Weave is not null ? m.WeaveSettings : Vector4.Zero;
+        if (m.Weave is { } weaveTexture)
+        {
+            BindUnit(gl, 6, weaveTexture.Name, ref s.Layer3);
+            gl.ActiveTexture(GL_TEXTURE0);
+        }
+        if (weave != s.Weave) { _uniform4f?.Invoke(_uWeave, weave.X, weave.Y, weave.Z, weave.W); s.Weave = weave; }
+        if (m.Sheen != s.Sheen) { _uniform4f?.Invoke(_uSheen, m.Sheen.X, m.Sheen.Y, m.Sheen.Z, m.Sheen.W); s.Sheen = m.Sheen; }
+        if (m.SheenRoughness != s.SheenRoughness) { gl.Uniform1f(_uSheenRoughness, m.SheenRoughness); s.SheenRoughness = m.SheenRoughness; }
         if (texture != s.Texture)
         {
             gl.ActiveTexture(GL_TEXTURE0);
