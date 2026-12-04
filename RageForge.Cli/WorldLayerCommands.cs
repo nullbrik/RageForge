@@ -14,6 +14,7 @@ static partial class WorldLayerCommands
         {
             "water" => Water,
             "paths" => Paths,
+            "lights" => (root, index, output) => Lights(root, index, output, Area(args, 3)),
             "placements" => (root, index, output) => Placements(root, index, output, Area(args, 3)),
             "collision" => (root, index, output) => Collision(root, index, output, Area(args, 3)),
             _ => null,
@@ -258,6 +259,9 @@ static partial class WorldLayerCommands
             foreach (var d in list)
                 if (!archetypes.TryGetValue(d.Name, out var known) || known.Kind == ArchetypeKind.Base && d.Kind != ArchetypeKind.Base) archetypes[d.Name] = d;
         var names = ModelNames(index);
+        var fileIds = index.Where(e => e.Toc?.Entry.FileId is not null).Select(e => e.Toc!.Entry.FileId!.Value).ToHashSet();
+        int assetHits = archetypes.Values.Count(a => a.Asset64 != 0 && fileIds.Contains(a.Asset64));
+        int dictionaryHits = archetypes.Values.Count(a => a.Dictionary64 != 0 && fileIds.Contains(a.Dictionary64));
         var placements = files.Select(f => f.Value).ToList();
         var parents = LodLinks.Resolve(placements);
         var interiors = new Dictionary<uint, (int File, InteriorDef Def)>();
@@ -354,8 +358,100 @@ static partial class WorldLayerCommands
             }
         }
         Console.WriteLine($"{placements.Count:N0} map files, {placements.Sum(p => p.Entities.Count):N0} entities, {linked:N0} of {withParent:N0} LOD parents resolved through the parent map list, "
-            + $"{archetypes.Count:N0} archetypes ({archetypes.Values.Count(a => a.Kind == ArchetypeKind.Time):N0} timed, {archetypes.Values.Count(a => a.Asset64 != 0):N0} with a 64-bit asset key), "
+            + $"{archetypes.Count:N0} archetypes ({archetypes.Values.Count(a => a.Kind == ArchetypeKind.Time):N0} timed, {archetypes.Values.Count(a => a.Asset64 != 0):N0} with a 64-bit asset key, {assetHits:N0} of them and {dictionaryHits:N0} dictionary keys equal to a table-of-contents file id), "
             + $"{interiorEntities:N0} interior entities placed, {written:N0} written ({timed:N0} timed) -> {output}");
+        return 0;
+    }
+
+    public static int Lights(string root, IReadOnlyList<IndexEntry> index, string output, (Vector2 Centre, float Radius)? area)
+    {
+        bool Inside(Vector3 p) => area is not { } a || Vector2.Distance(new Vector2(p.X, p.Y), a.Centre) <= a.Radius;
+        var metas = index.Where(e => e.Kind == RageForge.Gta6.Carve.ResourceKind.Resource && e.Sub == "7a" && e.Archive.Equals("levels.rpf", StringComparison.OrdinalIgnoreCase));
+        var files = Scan(root, metas, r =>
+        {
+            var blocks = MapPlacement.Blocks(r);
+            return blocks.Exists(b => b.Hash == LodLights.MapDataStruct) && blocks.Exists(b => b.Hash == LodLights.VectorStruct) ? LodLights.Parse(r) : null;
+        }, withGfx: true).Select(f => f.Value).ToList();
+        var pairs = LodLights.Pair(files).ToList();
+        int paired = pairs.Count(p => p.Shape is not null);
+        var cells = new Dictionary<(int, int), List<Vector3>>();
+        int written = 0;
+        using (var layer = new WorldLayer(output, "distant_lights"))
+            foreach (var (light, shape) in pairs)
+            {
+                if (!Inside(light.Position)) continue;
+                written++;
+                var key = ((int)MathF.Floor(light.Position.X), (int)MathF.Floor(light.Position.Y));
+                if (!cells.TryGetValue(key, out var list)) cells[key] = list = [];
+                list.Add(light.Position);
+                layer.Point(light.Position, w =>
+                {
+                    w.WriteString("kind", "distant_light");
+                    w.WriteString("colour", light.Colour.ToString("x6"));
+                    w.WriteNumber("extra", light.Extra);
+                    WorldLayer.Number(w, "intensity", light.Intensity);
+                    w.WriteNumber("type", light.Type);
+                    w.WriteNumber("flags", light.Flags);
+                    WorldLayer.Hash(w, "hash", light.Hash);
+                    WorldLayer.Number(w, "time_multiplier", light.TimeMultiplier);
+                    WorldLayer.Number(w, "random", light.Random);
+                    if (shape is { } s)
+                    {
+                        WorldLayer.Vector(w, "direction", s.Direction);
+                        WorldLayer.Number(w, "range", s.Falloff);
+                        WorldLayer.Number(w, "falloff_exponent", s.FalloffExponent);
+                        WorldLayer.Number(w, "cone_inner", s.ConeInner);
+                        WorldLayer.Number(w, "cone_outer", s.ConeOuter);
+                        if (s.Tangent is { } t) WorldLayer.Vector(w, "tangent", t);
+                        w.WriteString("object", s.ObjectId.ToString("x8"));
+                    }
+                });
+            }
+        string check = "";
+        if (area is not null)
+        {
+            var archetypeLights = new Dictionary<uint, ArchetypeLight[]>();
+            foreach (var (_, found) in Scan(root, index.Where(e => e.Archetypes is { Length: > 0 }), r => ArchetypeLights.Parse(r) is { Count: > 0 } d ? d : null))
+                foreach (var (k, v) in found) archetypeLights.TryAdd(k, v);
+            var maps = Scan(root, index.Where(e => e.Tag is "mp" && e.HasBounds && Inside(new Vector3(e.Bounds.X, e.Bounds.Y, 0))), r => MapPlacement.Parse(r));
+            int placed = 0, withOffset = 0, withoutOffset = 0;
+            bool Near(Vector3 p)
+            {
+                for (int dx = -1; dx <= 1; dx++)
+                    for (int dy = -1; dy <= 1; dy++)
+                        if (cells.TryGetValue(((int)MathF.Floor(p.X) + dx, (int)MathF.Floor(p.Y) + dy), out var list) && list.Exists(q => Vector3.Distance(p, q) < 0.05f)) return true;
+                return false;
+            }
+            using var layer = new WorldLayer(output, "placed_lights");
+            foreach (var (_, mp) in maps)
+                foreach (var e in mp.Entities)
+                {
+                    if (!archetypeLights.TryGetValue(e.Archetype, out var list)) continue;
+                    var rotation = Quaternion.Normalize(Quaternion.Conjugate(e.Rotation));
+                    foreach (var l in list)
+                    {
+                        Vector3 World(Vector3 local) => e.Position + Vector3.Transform(local * new Vector3(e.ScaleXY, e.ScaleXY, e.ScaleZ), rotation);
+                        var plain = World(l.Position - l.ExtensionOffset);
+                        if (!Inside(plain)) continue;
+                        placed++;
+                        if (Near(World(l.Position))) withOffset++;
+                        if (Near(plain)) withoutOffset++;
+                        layer.Point(plain, w =>
+                        {
+                            w.WriteString("kind", "placed_light");
+                            WorldLayer.Hash(w, "archetype", e.Archetype);
+                            w.WriteString("type", l.Kind.ToString());
+                            w.WriteString("colour", l.Colour.ToString("x6"));
+                            WorldLayer.Number(w, "intensity", l.Intensity);
+                            WorldLayer.Number(w, "range", l.Range);
+                            WorldLayer.Vector(w, "direction", Vector3.Transform(l.Direction, rotation));
+                            w.WriteString("hours", l.Hours.ToString("x6"));
+                        });
+                    }
+                }
+            check = $"; {placed:N0} placed archetype lights in the area, {withoutOffset:N0} within 5 cm of a distant light without the extension offset, {withOffset:N0} with it";
+        }
+        Console.WriteLine($"{files.Count:N0} light files ({files.Count(f => f.IsDistant):N0} distant), {pairs.Count:N0} distant lights, {paired:N0} paired with a LOD light shape, {written:N0} written{check} -> {output}");
         return 0;
     }
 
