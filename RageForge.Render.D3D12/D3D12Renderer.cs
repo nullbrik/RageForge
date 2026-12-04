@@ -189,6 +189,7 @@ public sealed partial class D3D12Renderer : IRenderer
         _paint = frame.Paint;
 
         var constants = BuildConstants(frame, targets, out var shadowed);
+        if (frame.World is { } worldFrame) PrepareWorldConstants(ref constants, frame, worldFrame, targets);
         ulong frameCb = _ring.Constants(constants);
         bool skyLight = frame.Sky.Physical is not null && _transmittance is not null && _multi is not null;
         if (skyLight) UpdateSkyView(slot, frame.Sky.Physical!, frameCb);
@@ -199,18 +200,28 @@ public sealed partial class D3D12Renderer : IRenderer
         int draws = 0;
         long triangles = 0;
 
-        if (shadowed)
+        bool occlusion = false;
+        if (frame.World is { } world)
         {
-            _profiler.Push(list, "Shadows");
-            ShadowPass(list, frame);
+            _profiler.Push(list, "World");
+            RenderWorld(list, frame, world, targets, skyLight, ref draws, ref triangles);
             _profiler.Pop(list);
         }
-        _profiler.Push(list, "Occlusion depth");
-        bool occlusion = frame.View.ScreenOcclusion && OcclusionPass(list, frame, targets);
-        _profiler.Pop(list);
-        _profiler.Push(list, "Main");
-        MainPass(list, frame, targets, skyLight, ref draws, ref triangles);
-        _profiler.Pop(list);
+        else
+        {
+            if (shadowed)
+            {
+                _profiler.Push(list, "Shadows");
+                ShadowPass(list, frame);
+                _profiler.Pop(list);
+            }
+            _profiler.Push(list, "Occlusion depth");
+            occlusion = frame.View.ScreenOcclusion && OcclusionPass(list, frame, targets);
+            _profiler.Pop(list);
+            _profiler.Push(list, "Main");
+            MainPass(list, frame, targets, skyLight, ref draws, ref triangles);
+            _profiler.Pop(list);
+        }
         if (!occlusion && targets.Occlusion.State != ResourceStates.DepthWrite) targets.Occlusion.Transition(list, ResourceStates.DepthWrite);
         _profiler.Push(list, "Resolve");
         var source = ResolveAndAccumulate(list, frame, targets);
@@ -489,6 +500,7 @@ public sealed partial class D3D12Renderer : IRenderer
         _device.WaitIdle();
         _profiler.Dispose();
         DisposePost();
+        DisposeWorld();
         foreach (var mesh in _meshes) mesh.Dispose();
         _meshes.Clear();
         foreach (var t in _textures.Values) t.Dispose();

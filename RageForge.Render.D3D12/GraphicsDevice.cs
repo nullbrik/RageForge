@@ -10,7 +10,7 @@ public sealed class GraphicsDevice : IDisposable
 {
     public const int FrameCount = 3;
     public const uint DefaultMapping = 0x1688;
-    public const int ShaderVisibleDescriptors = 65536;
+    public const int ShaderVisibleDescriptors = 500000;
 
     private readonly List<(ulong Fence, IDisposable Item)> _retired = [];
     private readonly Lock _retireLock = new();
@@ -119,6 +119,8 @@ public sealed class GraphicsDevice : IDisposable
             new RootParameter1(RootParameterType.ConstantBufferView, new RootDescriptor1(0, 0, RootDescriptorFlags.DataStaticWhileSetAtExecute), ShaderVisibility.All),
             new RootParameter1(new RootConstants(1, 0, 4), ShaderVisibility.All),
             new RootParameter1(RootParameterType.ConstantBufferView, new RootDescriptor1(2, 0, RootDescriptorFlags.DataStaticWhileSetAtExecute), ShaderVisibility.All),
+            new RootParameter1(RootParameterType.ConstantBufferView, new RootDescriptor1(3, 0, RootDescriptorFlags.DataStaticWhileSetAtExecute), ShaderVisibility.All),
+            new RootParameter1(RootParameterType.ConstantBufferView, new RootDescriptor1(4, 0, RootDescriptorFlags.DataStaticWhileSetAtExecute), ShaderVisibility.All),
         };
         var samplers = new[]
         {
