@@ -252,8 +252,8 @@ public static class RbfDocument
         public string Value(int type) => type switch
         {
             1 => Wide ? BinaryPrimitives.ReadInt64LittleEndian(Take(8)).ToString(CultureInfo.InvariantCulture) : ((int)U32()).ToString(CultureInfo.InvariantCulture),
-            2 => "false",
-            3 => "true",
+            2 => "true",
+            3 => "false",
             4 => Wide ? Number(BinaryPrimitives.ReadDoubleLittleEndian(Take(8))) : Number(BitConverter.UInt32BitsToSingle(U32())),
             5 => VectorText(),
             6 => Str16(),
