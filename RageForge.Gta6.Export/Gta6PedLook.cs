@@ -138,7 +138,7 @@ public static class Gta6PedLook
                 float weight = o.Expressions.TryGetValue(name, out var wv) ? wv : 0f;
                 foreach (var (mesh, positions) in er.Evaluate(new Dictionary<string, float> { [name] = 1f }))
                 {
-                    if (!rest.TryGetValue(mesh, out var r) || r.Length != positions.Length) continue;
+                    if (mesh.Strands || !rest.TryGetValue(mesh, out var r) || r.Length != positions.Length) continue;
                     var deltas = new Vector3[positions.Length];
                     bool any = false;
                     for (int v = 0; v < deltas.Length; v++)
@@ -182,24 +182,24 @@ public static class Gta6PedLook
     {
         if (variant == 0 || ped.Character.Head is not { } head) return null;
         var skins = kit.HeadSkins(head.Name);
-        if (skins.Count == 0) return null;
+        if (skins.Count == 0) return $"head skin: no face linked to {head.Name}";
         var (name, textures) = skins[((variant % skins.Count) + skins.Count) % skins.Count];
         var (current, _) = kit.Faces.For(head.Name);
-        if (materials.Decode(textures.Albedo) is not { } albedo) return null;
+        if (materials.Decode(textures.Albedo) is not { } albedo) return $"head skin: face {name} did not decode";
         var normal = textures.Normal != 0 ? materials.Decode(textures.Normal) : null;
         int index = ped.Character.Pieces.ToList().IndexOf(head);
-        if (index < 0 || index >= ped.Pieces.Count) return null;
+        if (index < 0 || index >= ped.Pieces.Count) return "head skin: no head meshes";
         int changed = 0;
         foreach (var m in ped.Pieces[index])
         {
-            if (m.Strands || (current is { } c && m.TextureHash != c.Albedo && m.Texture is not null)) continue;
+            if (m.Strands || !m.Skin && current is { } c && m.TextureHash != c.Albedo) continue;
             m.Texture = albedo;
             m.TextureHash = textures.Albedo;
             m.TextureCutout = false;
             if (normal is not null) m.NormalMap = normal;
             changed++;
         }
-        return changed > 0 ? $"head skin {variant % skins.Count} of {skins.Count}: {name}" : null;
+        return changed > 0 ? $"head skin {variant % skins.Count} of {skins.Count}: {name}" : "head skin: no head mesh takes the face";
     }
 
     public static void Bake(AssembledPed ped, PedLook look, IReadOnlyDictionary<string, float> expressions)

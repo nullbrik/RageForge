@@ -227,7 +227,7 @@ public sealed class Gta6Materials(TextureCatalog? catalog)
         if (shader is not null) extras["shader"] = shader;
         if (m.IsCable) extras["cable"] = new Dictionary<string, object?> { ["half_width"] = Cable.Radius, ["note"] = "zero-width wire widened into two crossed ribbons" };
 
-        if (m.Skin && textured && m.SpecularMap is { } skinSpec)
+        if (m.Skin && textured && (m.SpecularMap ?? Decode(ParamHash(m, SpecularSlot))) is { } skinSpec)
         {
             float occlusion = Math.Clamp(Scalar(m.Constants, OcclusionParam) ?? 0f, 0f, 1f);
             float bias = Scalar(m.Constants, TranslucencyBiasParam) ?? 0f;
@@ -245,7 +245,7 @@ public sealed class Gta6Materials(TextureCatalog? catalog)
             };
             extras["skin"] = new Dictionary<string, object?> { ["translucency_bias"] = bias, ["occlusion"] = occlusion, ["profile"] = "skin_default", ["subsurface"] = sss is not null };
         }
-        else if (m.Cornea && textured && m.SpecularMap is { } eyeSpec)
+        else if (m.Cornea && textured && (m.SpecularMap ?? Decode(ParamHash(m, SpecularSlot))) is { } eyeSpec)
         {
             float fresnel = Scalar(m.Constants, FresnelParam) ?? Scalar(m.Constants, SpecularFresnelParam) ?? 0f;
             pbr = pbr with { MetallicRoughnessPng = Png(eyeSpec), Metallic = 0, Roughness = 1, Specular = Math.Clamp(1f + fresnel, 0f, 25f) };
