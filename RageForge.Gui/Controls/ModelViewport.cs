@@ -235,6 +235,8 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         public GpuTexture? Mask { get; init; }
         public GpuTexture[] Layers { get; init; } = [];
         public int IndexType { get; init; } = GL_UNSIGNED_INT;
+        public MaterialLook Look { get; init; } = MaterialLook.None;
+        public byte Gap { get; init; }
     }
 
     private sealed record GpuBatch(GpuMesh Mesh, Vector3 Center, float Radius, bool Small, int Triangles)
@@ -1409,11 +1411,13 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         }
 
         vec3 skyAround(vec3 d) {
+            if (uSkyLight == 1) return skyIrradiance(d);
             if (uModelSky == 1) return modelAmbient(d);
             return mix(uGroundAmbient.rgb, uSkyAmbient.rgb, clamp(d.y, -1.0, 1.0) * 0.5 + 0.5);
         }
 
         vec3 environmentAround(vec3 d, float blur) {
+            if (uSkyLight == 1) return skyRadiance(d, blur);
             if (uModelSky == 1) return modelEnvironment(d, blur);
             return skyAround(d);
         }
@@ -1431,7 +1435,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
             float y = 0.6067;
             vec3 direct = hairGame(colour, t, tube, root, v, l, g0, y, e) * sun;
             vec3 sky = skyAround(t);
-            float o = 1.0;
+            float o = strandOpenness();
             float m = max(0.001, (1.0 - g0) * (1.0 - g0));
             float nv = max(abs(dot(v, tube)), 0.0001);
             float rg = 1.0 - g0;
@@ -1554,10 +1558,15 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
                 vec3 reflectance = (et.x * (1.0 - f0) + et.y * f0) * (1.0 + (1.0 / eg - 1.0) * f0);
                 color = direct + kd * albedo * skyAround(n) + environmentAround(reflect(-v, n), rough) * (uModelSky == 1 ? ModelAmbient : 1.0) * reflectance;
             }
+            if (uLookOn == 1 && uLookModel >= 0 && uSkin == 0 && uStrand == 0) {
+                color = surfaceColour(albedo, n, v, key, sun, ambient);
+                base.a = surfaceAlpha(base.a, n, v);
+            }
             color += albedo * uEmissive;
             if (uStrand == 1)
                 color = strandLight(base.rgb, strand, v, key, uLightColor.rgb * 3.0, sun);
             color = applyFog(color, uFog, length(uEye.xyz - vWorld));
+            color = viewModeColour(color, base, n);
             float outAlpha = uStrand == 1 && uCoverage == 1 ? vCover : uBlend == 1 || uCoverage == 1 ? base.a : 1.0;
             fragColor = vec4(finish(color), outAlpha);
             #ifdef HDR
@@ -2032,7 +2041,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
                 && (extensions.Contains("GL_EXT_color_buffer_half_float") || extensions.Contains("GL_EXT_color_buffer_float") || !es);
             if (_hdr) header += "#define HDR\n";
 
-            _program = Link(gl, header + VertexShader, header + Finish + FragmentShader);
+            _program = Link(gl, header + VertexShader, LookShader(header));
             _gridProgram = Link(gl, header + """
                 layout(location = 0) in vec3 aPos;
                 uniform mat4 uMvp;
@@ -2102,6 +2111,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
             _uArtificialDown = gl.GetUniformLocationString(_program, "uArtificialDown");
             _uFog = gl.GetUniformLocationString(_program, "uFog");
             _uGammaSpace = gl.GetUniformLocationString(_program, "uGammaSpace");
+            LocateLook(gl);
 
             _skyProgram = Link(gl, header + SkyVertexShader, header + Finish + SkyFragmentShader);
             _sInvVp = gl.GetUniformLocationString(_skyProgram, "uInvVp");
@@ -2211,6 +2221,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
             BuildGrid(gl);
             (_skyVao, _skyVbo) = BuildQuad(gl, [-1, -1, 3, -1, -1, 3]);
             (_waterVao, _waterVbo) = BuildQuad(gl, [-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1]);
+            InitLook(gl, header);
             IsReady = true;
             if (_contextLost)
             {
@@ -2889,7 +2900,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
     }
 
     private GpuMesh UploadBatch(GlInterface gl, Chunk chunk, SceneBatch b) =>
-        UploadGeometry(gl, chunk, b.Vertices, b.Indices, b.Texture, b.Normal, b.Cutout, b.Blend, b.Mask, b.Layers, b.Emissive, b.TextureArray, b.Bumpiness, b.Coverage, b.Billboard, b.Specular, b.SpecularIntensity, b.Decal);
+        UploadGeometry(gl, chunk, b.Vertices, b.Indices, b.Texture, b.Normal, b.Cutout, b.Blend, b.Mask, b.Layers, b.Emissive, b.TextureArray, b.Bumpiness, b.Coverage, b.Billboard, b.Specular, b.SpecularIntensity, b.Decal) with { Look = b.Look };
 
     private IEnumerable<bool> UploadScene(GlInterface gl, Scene scene, Chunk chunk)
     {
@@ -3027,6 +3038,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
             var mesh = UploadGeometry(gl, chunk, verts, [.. m.Indices], tex, nrm, m.TextureCutout, blend, terrain?.Mask, terrain?.Layers, m.Emissive, null, m.Bumpiness, m.Coverage, specular: spec, specularIntensity: spec is null ? 0f : m.SpecularIntensity, decal: m.Pass == MaterialPass.Decal);
             if (m.Strands) mesh = mesh with { Strand = true };
             if (m.Skin) mesh = mesh with { Skin = true };
+            mesh = mesh with { Look = ShadingModels.Classify(m.Shader, m.Constants), Gap = TextureGap(m) };
             if (!m.Skin && spec is not null) mesh = mesh with { MetalRough = true };
             if (m.Skin && uv is not null && m.SkinDetail is { } region && m.SkinDetailNormal is { } detailNormal && m.SkinDetailControl is { } detailControl)
                 mesh = mesh with { DetailRegion = AcquireTexture(gl, chunk, region), DetailNormal = AcquireTexture(gl, chunk, detailNormal), DetailControl = AcquireTexture(gl, chunk, detailControl), DetailSettings = m.SkinDetailSettings };
@@ -3117,15 +3129,16 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         bool world = _streaming || Scene is not null;
         float lightScale = 0f;
         _gbuffer = ms && _hdr;
-        var atmosphere = world ? AtmosphereSource?.Invoke(TimeOfDay) ?? Atmosphere.At(TimeOfDay) : default;
-        bool shadowed = world ? Shadows && atmosphere.Night < 0.5f && RenderShadows(gl, model, view, w / (float)h, near, atmosphere.Light, eye) : RenderModelShadow(gl, model, ModelLight);
+        var atmosphere = world ? AtmosphereSource?.Invoke(TimeOfDay) ?? Atmosphere.At(TimeOfDay) : ModelAtmosphere();
+        bool shadowed = world ? Shadows && atmosphere.Night < 0.5f && RenderShadows(gl, model, view, w / (float)h, near, atmosphere.Light, eye) : RenderModelShadow(gl, model, ModelKeyLight(atmosphere));
+        RenderOcclusionDepth(gl, world, model, mvp, EyeModelOf(model, eye), w, h, reversed, ms ? _msFbo : fb);
         if (shadowed)
         {
             gl.BindFramebuffer(GL_FRAMEBUFFER, ms ? _msFbo : fb);
             gl.Viewport(0, 0, w, h);
             gl.DepthFunc(reversed ? GL_GEQUAL : GL_LEQUAL);
         }
-        if (world)
+        if (world || PresetSky)
             DrawSky(gl, vp, eye, atmosphere);
         else
         {
@@ -3205,9 +3218,9 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         }
         else
         {
-            var light = ModelLight;
+            var light = ModelKeyLight(atmosphere);
             SetVec(_uLight, light, 0);
-            SetVec(_uLightColor, new Vector3(1f, 0.95f, 0.88f), 0);
+            SetVec(_uLightColor, ModelKeyColour(atmosphere), 0);
             SetVec(_uFill, Vector3.Normalize(new Vector3(-light.X, 0.35f, -light.Z)), 0.35f);
             SetVec(_uSkyAmbient, new Vector3(0.30f, 0.33f, 0.38f), 0);
             SetVec(_uGroundAmbient, new Vector3(0.16f, 0.15f, 0.14f), 0);
@@ -3217,6 +3230,9 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
             SetVec(_uFog, Vector3.Zero, 0);
         }
 
+        PrepareLook(gl, world);
+        PrepareSkyLight(gl, world, atmosphere, eye);
+        PrepareOcclusion(gl, world, vp, eye, w, h, reversed);
         UpdateDetail(eye, now, moving);
         var planes = FrustumPlanes(vp);
         SetTargets(GBufferCount);
@@ -3229,6 +3245,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
             gl.UseProgram(_program);
         }
         DrawChunks(gl, planes, eye, DrawPass.Alpha);
+        if (!world) DrawWireframe(gl, mvp);
         if (world && atmosphere.Night > 0.01f)
         {
             DrawLights(gl, vp, view, eye, atmosphere.Night, h);
@@ -3307,6 +3324,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
     private unsafe void DrawSky(GlInterface gl, Matrix4x4 vp, Vector3 eye, Atmosphere a)
     {
         if (!Matrix4x4.Invert(vp, out var inv)) return;
+        if (DrawPhysicalSky(gl, inv, eye, a)) return;
         gl.Disable(GL_DEPTH_TEST);
         gl.DepthMask(0);
         gl.UseProgram(_skyProgram);
@@ -3939,7 +3957,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
             foreach (var chunk in _chunks.Values)
                 foreach (var b in chunk.Batches)
                 {
-                    if (!InPass(b.Mesh, pass) || !InView(planes, eye, b.Center, b.Radius, b.Small) || LodHidden(b)) continue;
+                    if (!InPass(b.Mesh, pass) || !InView(planes, eye, b.Center, b.Radius, b.Small) || LodHidden(b) || !SlotShown(b.Mesh)) continue;
                     Bind(gl, b.Mesh, ref state);
                     gl.BindVertexArray(b.Mesh.Vao);
                     gl.DrawElements(GL_TRIANGLES, b.Mesh.Count, b.Mesh.IndexType, IntPtr.Zero);
@@ -4433,6 +4451,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
 
     private void Bind(GlInterface gl, GpuMesh m, ref DrawState s)
     {
+        BindLook(gl, m);
         int texture = m.IsArray ? 0 : m.Texture?.Name ?? 0, normal = m.Normal?.Name ?? 0;
         int ht = m.Texture is not null ? 1 : 0, hn = normal != 0 ? 1 : 0, ct = m.Cutout ? 1 : 0;
         int ua = m.IsArray ? 1 : 0;
@@ -4626,6 +4645,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         if (_lightProgram != 0) gl.DeleteProgram(_lightProgram);
         if (_shadowProgram != 0) gl.DeleteProgram(_shadowProgram);
         FreeShadows(gl);
+        FreeLook(gl);
         _shadowProgram = 0;
         _shadowFailed = false;
         _meshWaterVao = _meshWaterVbo = _meshWaterCount = 0;
