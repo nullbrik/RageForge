@@ -3,5 +3,6 @@
   <Project Path="RageForge.Core/RageForge.Core.csproj" />
   <Project Path="RageForge.Gta5/RageForge.Gta5.csproj" />
   <Project Path="RageForge.Gta6/RageForge.Gta6.csproj" />
+  <Project Path="RageForge.Gta6.Export/RageForge.Gta6.Export.csproj" />
   <Project Path="RageForge.Gui/RageForge.Gui.csproj" />
 </Solution>
