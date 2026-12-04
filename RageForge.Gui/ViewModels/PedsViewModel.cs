@@ -341,6 +341,25 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
         return _skinMaterials;
     }
 
+    private Task<PedStitches?>? _stitches;
+    private object? _stitchesFrom;
+
+    private Task<PedStitches?> Stitches()
+    {
+        var index = _index();
+        var root = _gameRoot();
+        if (_stitches is null || !ReferenceEquals(_stitchesFrom, index))
+        {
+            _stitchesFrom = index;
+            _stitches = Task.Run(() =>
+            {
+                try { return PedStitches.Load(root, index, RageForge.Gta6.Index.GameIndexer.DefaultIndexDir); }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException) { return null; }
+            });
+        }
+        return _stitches;
+    }
+
     private Task<ClothingLibrary?>? _clothing;
     private object? _clothingFrom;
 
@@ -398,7 +417,9 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
         if (HairLighting is null && hair is not null)
             HairLighting = await Task.Run(() => HairLighting.Load(catalog), ct);
         var skin = await SkinMaterialsAsync();
-        return await Task.Run(() => PedAssembler.Assemble(root, ped, catalog, faces, wardrobe, clothing, hair, skin), ct);
+        var stitches = await Stitches();
+        ct.ThrowIfCancellationRequested();
+        return await Task.Run(() => PedAssembler.Assemble(root, ped, catalog, faces, wardrobe, clothing, hair, skin, stitches), ct);
     }
 
     private async Task ShowAsync(PedCharacter ped)
