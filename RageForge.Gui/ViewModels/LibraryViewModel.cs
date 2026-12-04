@@ -188,6 +188,7 @@ public sealed partial class LibraryViewModel : ViewModelBase, IDisposable
         Shelves.Add(new LibraryShelf(AllShelf, "All models", _all.Count, ""));
         foreach (var g in _all.GroupBy(t => t.Entry.Category).OrderBy(g => g.Key))
             Shelves.Add(new LibraryShelf(g.Key.ToString(), Categorizer.Label(g.Key), g.Count(), ""));
+        Shelves.Add(new LibraryShelf(MainViewModel.TexturesPage, "Textures", -1, "\uEB9F"));
         SelectedShelf = Shelves.FirstOrDefault(s => s.Key == previous) ?? Shelves.FirstOrDefault(s => s.Key == (_state.Favourites.Count > 0 ? FavouritesShelf : AllShelf));
         Refilter();
     }

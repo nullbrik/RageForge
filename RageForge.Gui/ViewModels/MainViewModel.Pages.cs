@@ -9,6 +9,7 @@ public sealed partial class MainViewModel
     public const string JobsPage = "jobs";
     public const string StatusPage = "status";
     public const string LibraryPage = "library";
+    public const string TexturesPage = "textures";
 
     public JobsViewModel Jobs { get; private set; } = null!;
 
@@ -18,13 +19,16 @@ public sealed partial class MainViewModel
 
     public PaletteViewModel Palette { get; private set; } = null!;
 
+    public TexturesViewModel Textures { get; private set; } = null!;
+
     public IReadOnlyList<(string Page, string Label, string Detail, string Glyph)> NativePages { get; } =
     [
         (LibraryPage, "Library", "Every model as thumbnails", "\uE8F1"),
+        (TexturesPage, "Textures", "Every texture of the texture stores, with Used by", "\uEB9F"),
     ];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsExplorerMode), nameof(IsJobsPage), nameof(IsStatusPage), nameof(IsLibraryPage))]
+    [NotifyPropertyChangedFor(nameof(IsExplorerMode), nameof(IsJobsPage), nameof(IsStatusPage), nameof(IsLibraryPage), nameof(IsTexturesPage))]
     private string? _page;
 
     public bool IsJobsPage
@@ -45,6 +49,12 @@ public sealed partial class MainViewModel
         set => SetPage(LibraryPage, value);
     }
 
+    public bool IsTexturesPage
+    {
+        get => Page == TexturesPage;
+        set => SetPage(TexturesPage, value);
+    }
+
     private void SetPage(string page, bool on)
     {
         if (on)
@@ -59,6 +69,7 @@ public sealed partial class MainViewModel
         OnPropertyChanged(nameof(IsJobsPage));
         OnPropertyChanged(nameof(IsStatusPage));
         OnPropertyChanged(nameof(IsLibraryPage));
+        OnPropertyChanged(nameof(IsTexturesPage));
     }
 
     partial void OnPageChanged(string? value)
@@ -69,6 +80,7 @@ public sealed partial class MainViewModel
         if (value == JobsPage) _ = Jobs.LoadCommandsAsync();
         if (value == StatusPage) _ = StatusPageModel.RefreshAsync();
         if (value == LibraryPage) Library.Activate();
+        if (value == TexturesPage) _ = Textures.ActivateAsync();
     }
 
     public void ShowPage(string page)
@@ -95,6 +107,7 @@ public sealed partial class MainViewModel
         Jobs = new JobsViewModel(() => FolderPath);
         StatusPageModel = new StatusViewModel(this);
         Library = new LibraryViewModel(this);
+        Textures = new TexturesViewModel(this);
         Palette = new PaletteViewModel(this);
         Jobs.PropertyChanged += (_, e) =>
         {
