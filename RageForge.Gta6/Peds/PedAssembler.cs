@@ -11,6 +11,8 @@ public sealed record AssembledPed(PedCharacter Character, IReadOnlyList<IReadOnl
     public IReadOnlyList<DecodedMesh> Meshes { get; } = [.. Pieces.SelectMany(p => p)];
 
     public int Textured => Meshes.Count(m => m.Texture is not null);
+
+    public DecorationReport? Decorations { get; init; }
 }
 
 public static class PedAssembler
@@ -36,7 +38,7 @@ public static class PedAssembler
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DecodedTexture Normal, DecodedTexture Control)?> DetailSheets = new();
 
     public static AssembledPed Assemble(string gameRoot, PedCharacter character, TextureCatalog catalog, FacePresets faces, Wardrobe? wardrobe = null, ClothingLibrary? clothing = null,
-        HairLinks? hair = null, SkinMaterials? skinMaterials = null)
+        HairLinks? hair = null, SkinMaterials? skinMaterials = null, PedDecorations? decorations = null)
     {
         var pieces = new IReadOnlyList<DecodedMesh>[character.Pieces.Count];
         var skeletons = new List<Skeleton>[character.Pieces.Count];
@@ -121,7 +123,74 @@ public static class PedAssembler
                 }
             }
         }
-        return new AssembledPed(character, pieces, source, [.. skeletons.SelectMany(s => s)]);
+        var report = decorations is null ? null : Decorate(character, pieces, catalog, decorations);
+        return new AssembledPed(character, pieces, source, [.. skeletons.SelectMany(s => s)]) { Decorations = report };
+    }
+
+    private static int? DecorationTarget(PedCharacter character, Decoration d, int owner)
+    {
+        var pieces = character.Pieces;
+        var slot = PedDecorations.SlotOf(d.Category);
+        if (slot != DecorationSlot.None)
+        {
+            int byCategory = -1;
+            for (int i = 0; i < pieces.Count && byCategory < 0; i++)
+                if (pieces[i].Category == d.Category) byCategory = i;
+            if (byCategory >= 0) return byCategory;
+            for (int i = 0; i < pieces.Count; i++)
+            {
+                var p = pieces[i];
+                bool match = slot switch
+                {
+                    DecorationSlot.Head => p.Slot == PedSlot.Head,
+                    DecorationSlot.BodyUpper => p.Name.StartsWith("hand_", StringComparison.OrdinalIgnoreCase),
+                    _ => p.Name.StartsWith("feet_", StringComparison.OrdinalIgnoreCase),
+                };
+                if (match) return i;
+            }
+            return null;
+        }
+        if (owner >= 0 && (d.Category == 0 || pieces[owner].Category == d.Category)) return owner;
+        if (d.Category == 0) return null;
+        for (int i = 0; i < pieces.Count; i++)
+            if (pieces[i].Category == d.Category) return i;
+        return null;
+    }
+
+    private static DecorationReport Decorate(PedCharacter character, IReadOnlyList<DecodedMesh>[] pieces, TextureCatalog catalog, PedDecorations decorations)
+    {
+        var report = new DecorationReport();
+        var names = new List<(uint Name, int Owner)>();
+        for (int i = 0; i < character.Pieces.Count; i++)
+            foreach (uint n in character.Pieces[i].Decorations ?? []) names.Add((n, i));
+        foreach (uint n in character.Decorations ?? []) names.Add((n, -1));
+        var assigned = new Dictionary<int, List<Decoration>>();
+        var seen = new HashSet<uint>();
+        foreach (var (name, owner) in names)
+            foreach (var d in decorations.Records(name))
+            {
+                if (!seen.Add(d.Name) || DecorationTarget(character, d, owner) is not { } at) continue;
+                if (!assigned.TryGetValue(at, out var list)) assigned[at] = list = [];
+                list.Add(d);
+                report.Records.Add((character.Pieces[at].Name, d.Name));
+            }
+        if (assigned.Count == 0) return report;
+        uint? tone = decorations.SkinToneWord(character.SkinTone != 0 ? character.SkinTone : PedDecorations.DefaultSkinTone);
+        var decals = new DecorationBake.Decals(catalog);
+        foreach (var (i, found) in assigned)
+        {
+            bool skin = character.Pieces[i].Slot is PedSlot.Head or PedSlot.Skin;
+            var groups = pieces[i].Where(m => m.Texture is { } t && !m.Strands && (!skin || m.Skin) && t.Rgba.Length > 0)
+                .GroupBy(m => m.Texture!.Value.Rgba, ReferenceEqualityComparer.Instance).Select(g => g.ToList()).ToList();
+            var added = new List<DecodedMesh>();
+            foreach (var group in groups)
+            {
+                if (skin) added.AddRange(DecorationBake.BakeSkin(group, found, decorations, decals, tone, report));
+                else DecorationBake.BakeGarment(group, found, decals, report);
+            }
+            if (added.Count > 0) pieces[i] = [.. pieces[i], .. added];
+        }
+        return report;
     }
 
     private static (DecodedTexture Normal, DecodedTexture Control)? SkinDetail(DecodedMesh m, TextureCatalog catalog)

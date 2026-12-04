@@ -126,6 +126,13 @@ public sealed class DecodedMesh
     }
     public ulong? NormalHash { get; set; }
     public MaterialPass Pass { get; set; }
+
+    public DecodedMesh WithIndices(List<uint> indices)
+    {
+        var copy = (DecodedMesh)MemberwiseClone();
+        copy.Indices = indices;
+        return copy;
+    }
 }
 
 public static class MeshDecode
@@ -140,7 +147,7 @@ public static class MeshDecode
         [0, 1, 2], [2, 0, 1], [1, 2, 0], [0, 2, 1], [2, 1, 0], [1, 0, 2],
     ];
 
-    private static readonly uint[] UvSlots = [3, 4, 14, 15];
+    private static readonly uint[] UvSlots = [3, 4, 14, 15, 16, 17];
 
     public static List<Vec3> DecodePositions(ReadOnlySpan<byte> b, MeshBlobHeader h)
     {
