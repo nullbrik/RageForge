@@ -71,6 +71,7 @@ public sealed class DecodedMesh
 
     public required List<uint> Indices { get; set; }
     public ushort[]? Joints { get; set; }
+    public byte[]? Links { get; set; }
     public byte[]? Weights { get; set; }
     public uint[]? BonePalette { get; set; }
     public int Flipped { get; set; }
@@ -414,6 +415,7 @@ public static class MeshDecode
             AxisOrder = axisOrder,
             Joints = skin?.Joints,
             Weights = skin?.Weights,
+            Links = Stream(Skinning.JointsSlot) is { Fmt: 0x8c } ls && ls.Off + 16L * v <= blob.Length ? blob.Slice(ls.Off, 16 * v).ToArray() : null,
         };
     }
 }

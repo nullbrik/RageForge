@@ -393,6 +393,40 @@
                                         </StackPanel>
                                     </Border>
                                 </StackPanel>
+                                <StackPanel IsVisible="{Binding HasExpressions}">
+                                    <ToggleButton Name="ExpressionSection" Classes="section" IsChecked="False">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <TextBlock Classes="arrow" />
+                                            <TextBlock Text="Expression" FontWeight="SemiBold" />
+                                        </StackPanel>
+                                    </ToggleButton>
+                                    <Border Classes="sectionBody" IsVisible="{Binding #ExpressionSection.IsChecked}">
+                                        <StackPanel Spacing="4">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBox Text="{Binding ExpressionSearch}" PlaceholderText="Search controls" FontSize="12" />
+                                                <Button Grid.Column="1" Content="Reset" Command="{Binding ResetExpressionsCommand}" Margin="6,0,0,0" FontSize="12" Padding="10,3" />
+                                            </Grid>
+                                            <ScrollViewer MaxHeight="320" HorizontalScrollBarVisibility="Disabled">
+                                                <ItemsControl ItemsSource="{Binding ExpressionControls}">
+                                                    <ItemsControl.ItemsPanel>
+                                                        <ItemsPanelTemplate>
+                                                            <VirtualizingStackPanel />
+                                                        </ItemsPanelTemplate>
+                                                    </ItemsControl.ItemsPanel>
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate x:DataType="vm:ExpressionControl">
+                                                            <StackPanel Margin="0,0,0,2">
+                                                                <TextBlock Text="{Binding Label}" FontSize="11" Foreground="#C8C8C8" />
+                                                                <Slider Minimum="0" Maximum="1" Value="{Binding Value}" Margin="0,-6,0,-6" />
+                                                            </StackPanel>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </ScrollViewer>
+                                            <TextBlock Text="{Binding ExpressionInfo}" Foreground="#9A9A9A" FontSize="11" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
                             </StackPanel>
                     </Border>
                 </DockPanel>

@@ -94,6 +94,17 @@ public sealed class Poser
         return new Target(m, [.. m.Positions], m.Normals is { } n && n.Count == vc ? [.. n] : null, outJoints, outWeights);
     }
 
+    public bool Rebase(DecodedMesh mesh, IReadOnlyList<Vec3> rest)
+    {
+        foreach (var t in _targets)
+            if (ReferenceEquals(t.Mesh, mesh) && t.Positions.Length == rest.Count)
+            {
+                for (int v = 0; v < rest.Count; v++) t.Positions[v] = rest[v];
+                return true;
+            }
+        return false;
+    }
+
     public static (ushort[] Joints, float[] Weights)? Skin(DecodedMesh m, Skeleton rig, bool ownSkeleton = false) =>
         Bind(m, rig, ownSkeleton) is { } t ? ([.. t.Joints.Select(j => (ushort)j)], t.Weights) : null;
 
