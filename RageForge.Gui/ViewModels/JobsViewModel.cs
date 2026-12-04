@@ -445,8 +445,9 @@ public sealed partial class JobsViewModel : ViewModelBase, IDisposable
             {
                 var bin = Path.Combine(dir.FullName, "RageForge.Cli", "bin");
                 if (!Directory.Exists(bin)) continue;
-                return new DirectoryInfo(bin).EnumerateFiles(exe, SearchOption.AllDirectories)
-                    .OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault()?.FullName;
+                if (new DirectoryInfo(bin).EnumerateFiles(exe, SearchOption.AllDirectories)
+                        .OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault()?.FullName is { } found)
+                    return found;
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
