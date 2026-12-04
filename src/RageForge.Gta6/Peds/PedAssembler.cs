@@ -49,6 +49,7 @@ public static class PedAssembler
                     foreach (var g in grooms)
                         if (Grooms.Parse(g.Load(Path.Combine(gameRoot, g.Archive), withGfx: true)) is { } groom)
                             strands.Add(Grooms.Ribbons(groom, HairColour, groom.PointsPerStrand > 6 ? 6 : 1, 0.0012f, (int)(g.Offset & 0x7fffffff)));
+                    if (Environment.GetEnvironmentVariable("RF_MAXV") is { } maxv) strands.RemoveAll(m => m.Positions.Count > int.Parse(maxv));
                     if (strands.Count > 0) pieces[i] = strands;
                 }
             }

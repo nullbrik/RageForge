@@ -88,6 +88,7 @@ public sealed class DecodedMesh
     public RageForge.Gta6.Ttpf.DecodedTexture? SpecularMap { get; set; }
     public float SpecularIntensity { get; set; }
     public bool Coverage { get; set; }
+    public bool FixedNormals { get; set; }
     public byte[]? ArtificialLight { get; set; }
     public RowPalette? RowTint { get; set; }
     public byte[]? RowTintIndex { get; set; }

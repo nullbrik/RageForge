@@ -18,6 +18,8 @@ public static class Grooms
     public const byte Type = 3;
     public const uint Tag = 0x7d8f3db3;
     private const int SkinSlots = 8;
+    private const float MaxStrandLength = 2f;
+    private const float MaxGuideSpread = 0.02f;
 
     public static bool IsGroom(RageResource r) => r.Sys.Length >= 0xE0 && r.Sys[0x1A] == Type && r.U32(0x1C) == Tag;
 
@@ -65,19 +67,38 @@ public static class Grooms
         for (int s = 0; s < groom.Strands; s++) strands.Add((s, s, s, 1f, 0f));
         var random = new Random(seed);
         for (int t = 0; t + 2 < groom.Roots.Length; t += 3)
+        {
+            if (Spread(groom, groom.Roots[t], groom.Roots[t + 1], groom.Roots[t + 2]) > MaxGuideSpread) continue;
             for (int n = 0; n < perTriangle; n++)
             {
                 float r1 = MathF.Sqrt(random.NextSingle()), r2 = random.NextSingle();
                 strands.Add((groom.Roots[t], groom.Roots[t + 1], groom.Roots[t + 2], 1 - r1, (1 - r2) * r1));
             }
+        }
         var positions = new List<Vec3>(strands.Count * k * 2);
         var normals = new List<Vec3>(strands.Count * k * 2);
+        var uvs = new List<Vec2>(strands.Count * k * 2);
         var indices = new List<uint>(strands.Count * (k - 1) * 12);
         var joints = new List<ushort>(strands.Count * k * 8);
         var weights = new List<byte>(strands.Count * k * 8);
         float baseWidth = MathF.Max(groom.Width * 4, minWidth);
+        var valid = new bool[groom.Strands];
+        for (int s = 0; s < groom.Strands; s++)
+        {
+            var root = groom.Points[s * k];
+            valid[s] = true;
+            for (int i = 0; i < k && valid[s]; i++)
+            {
+                var p = groom.Points[s * k + i];
+                valid[s] = float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z) && Vector3.DistanceSquared(p, root) < MaxStrandLength * MaxStrandLength;
+            }
+        }
+        var rootNormals = RootNormals(groom);
         foreach (var (a, b, c, wa, wb) in strands)
         {
+            if (!valid[a] || !valid[b] || !valid[c]) continue;
+            var rootNormal = rootNormals[a] * wa + rootNormals[b] * wb + rootNormals[c] * (1 - wa - wb);
+            rootNormal = rootNormal.LengthSquared() > 1e-12f ? Vector3.Normalize(rootNormal) : Vector3.UnitZ;
             float wc = 1 - wa - wb;
             var (sj, sw) = Skin(groom, wa >= wb && wa >= wc ? a : wb >= wc ? b : c);
             uint first = (uint)positions.Count;
@@ -87,12 +108,15 @@ public static class Grooms
                 var q = i + 1 < k ? groom.Points[a * k + i + 1] * wa + groom.Points[b * k + i + 1] * wb + groom.Points[c * k + i + 1] * wc : p + (p - (groom.Points[a * k + i - 1] * wa + groom.Points[b * k + i - 1] * wb + groom.Points[c * k + i - 1] * wc));
                 var tangent = q - p;
                 tangent = tangent.LengthSquared() > 1e-12f ? Vector3.Normalize(tangent) : Vector3.UnitZ;
-                var side = Vector3.Cross(tangent, Vector3.UnitZ);
-                if (side.LengthSquared() < 1e-6f) side = Vector3.Cross(tangent, Vector3.UnitX);
+                var side = Vector3.Cross(tangent, rootNormal);
+                if (side.LengthSquared() < 1e-8f) side = Vector3.Cross(tangent, Vector3.UnitX);
                 side = Vector3.Normalize(side) * (baseWidth * (1 - 0.7f * i / Math.Max(1, k - 1)) * 0.5f);
                 var normal = Vector3.Normalize(Vector3.Cross(side, tangent));
-                foreach (var v in new[] { p - side, p + side })
+                if (Vector3.Dot(normal, rootNormal) < 0) normal = -normal;
+                float along = i / (float)Math.Max(1, k - 1);
+                foreach (var (v, across) in new[] { (p - side, 0f), (p + side, 1f) })
                 {
+                    uvs.Add(new Vec2(across, along));
                     positions.Add(new Vec3(v.X, v.Y, v.Z));
                     normals.Add(new Vec3(normal.X, normal.Y, normal.Z));
                     joints.AddRange(sj);
@@ -115,6 +139,8 @@ public static class Grooms
         {
             Positions = positions,
             Normals = normals,
+            Uvs = [(0u, uvs)],
+            FixedNormals = true,
             Indices = indices,
             Joints = [.. joints],
             Weights = [.. weights],
@@ -122,6 +148,52 @@ public static class Grooms
             VertexTint = colours,
             Texture = Solid(colourRgb),
         };
+    }
+
+    private static Vector3[] RootNormals(Groom groom)
+    {
+        int k = groom.PointsPerStrand;
+        var normals = new Vector3[groom.Strands];
+        var centre = Vector3.Zero;
+        for (int s = 0; s < groom.Strands; s++) centre += groom.Points[s * k];
+        centre /= Math.Max(1, groom.Strands);
+        for (int t = 0; t + 2 < groom.Roots.Length; t += 3)
+        {
+            int a = groom.Roots[t], b = groom.Roots[t + 1], c = groom.Roots[t + 2];
+            var pa = groom.Points[a * k];
+            var n = Vector3.Cross(groom.Points[b * k] - pa, groom.Points[c * k] - pa);
+            if (!float.IsFinite(n.X) || n.LengthSquared() < 1e-14f) continue;
+            if (Vector3.Dot(n, pa - centre) < 0) n = -n;
+            n = Vector3.Normalize(n);
+            normals[a] += n;
+            normals[b] += n;
+            normals[c] += n;
+        }
+        for (int s = 0; s < groom.Strands; s++)
+        {
+            if (normals[s].LengthSquared() > 1e-12f)
+            {
+                normals[s] = Vector3.Normalize(normals[s]);
+                continue;
+            }
+            var outward = groom.Points[s * k] - centre;
+            normals[s] = outward.LengthSquared() > 1e-12f ? Vector3.Normalize(outward) : Vector3.UnitZ;
+        }
+        return normals;
+    }
+
+    private static float Spread(Groom groom, int a, int b, int c)
+    {
+        int k = groom.PointsPerStrand;
+        float worst = 0;
+        for (int i = 0; i < k; i++)
+        {
+            var pa = groom.Points[a * k + i];
+            var pb = groom.Points[b * k + i];
+            var pc = groom.Points[c * k + i];
+            worst = MathF.Max(worst, MathF.Max(Vector3.Distance(pa, pb), MathF.Max(Vector3.Distance(pb, pc), Vector3.Distance(pa, pc))));
+        }
+        return float.IsFinite(worst) ? worst : float.MaxValue;
     }
 
     private static DecodedTexture Solid(uint rgb)
