@@ -14,6 +14,7 @@ static partial class WorldLayerCommands
         {
             "water" => Water,
             "paths" => Paths,
+            "placements" => (root, index, output) => Placements(root, index, output, Area(args, 3)),
             "collision" => (root, index, output) => Collision(root, index, output, Area(args, 3)),
             _ => null,
         };
@@ -221,6 +222,140 @@ static partial class WorldLayerCommands
             }
         meshes.Write(Path.Combine(output, "roads.glb"));
         Console.WriteLine($"{roads.Nodes.Count:N0} nodes ({roads.Nodes.Count(n => n.Street != 0):N0} on a street, {named:N0} with a label), {roads.Links.Count:N0} links, {segments:N0} segments, {roads.Junctions.Count:N0} junctions ({signalised:N0} signalised) -> {output}");
+        return 0;
+    }
+
+    private static List<(IndexEntry Entry, T Value)> Scan<T>(string root, IEnumerable<IndexEntry> entries, Func<RageForge.Gta6.Carve.RageResource, T?> read, bool withGfx = false) where T : class
+    {
+        var found = new System.Collections.Concurrent.ConcurrentBag<(IndexEntry, T)>();
+        Parallel.ForEach(entries, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(2, Environment.ProcessorCount / 2) }, e =>
+        {
+            try
+            {
+                if (read(e.Load(Path.Combine(root, e.Archive), withGfx)) is { } v) found.Add((e, v));
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or ArgumentException or IndexOutOfRangeException)
+            {
+            }
+        });
+        return [.. found.OrderBy(f => f.Item1.Archive, StringComparer.Ordinal).ThenBy(f => f.Item1.Offset)];
+    }
+
+    private static Dictionary<uint, string> ModelNames(IReadOnlyList<IndexEntry> index)
+    {
+        var names = new Dictionary<uint, string>();
+        foreach (var e in index)
+            if (e.Tag is "dr" or "ft" or "dd") names.TryAdd(RageForge.Core.Hashing.Joaat.Hash(e.Name), e.Name);
+        return names;
+    }
+
+    public static int Placements(string root, IReadOnlyList<IndexEntry> index, string output, (Vector2 Centre, float Radius)? area)
+    {
+        var files = Scan(root, index.Where(e => e.Tag is "mp" or "it"), r => MapPlacement.Parse(r));
+        var details = Scan(root, index.Where(e => e.Archetypes is { Length: > 0 } || e.Tag is "it"), r => ArchetypeDetails.Parse(r) is { Count: > 0 } d ? d : null);
+        var archetypes = new Dictionary<uint, ArchetypeDetail>();
+        foreach (var (_, list) in details)
+            foreach (var d in list)
+                if (!archetypes.TryGetValue(d.Name, out var known) || known.Kind == ArchetypeKind.Base && d.Kind != ArchetypeKind.Base) archetypes[d.Name] = d;
+        var names = ModelNames(index);
+        var placements = files.Select(f => f.Value).ToList();
+        var parents = LodLinks.Resolve(placements);
+        var interiors = new Dictionary<uint, (int File, InteriorDef Def)>();
+        for (int f = 0; f < placements.Count; f++)
+            foreach (var d in placements[f].Interiors) interiors.TryAdd(d.Name, (f, d));
+        bool Inside(Vector3 p) => area is not { } a || Vector2.Distance(new Vector2(p.X, p.Y), a.Centre) <= a.Radius;
+        string Id(int f) => $"{files[f].Entry.Archive}@{files[f].Entry.Offset:x}";
+        int written = 0, linked = 0, withParent = 0, timed = 0, interiorEntities = 0;
+        using (var layer = new WorldLayer(output, "entities"))
+        using (var rooms = new WorldLayer(output, "interiors"))
+        {
+            void Entity(MapEntity e, int f, int i, string space, LodParent? parent, uint interior)
+            {
+                if (!Inside(e.Position)) return;
+                written++;
+                archetypes.TryGetValue(e.Archetype, out var def);
+                if (def.TimeFlags != 0) timed++;
+                layer.Point(e.Position, w =>
+                {
+                    w.WriteString("kind", "entity");
+                    w.WriteString("file", Id(f));
+                    w.WriteNumber("index", i);
+                    w.WriteString("space", space);
+                    WorldLayer.Hash(w, "archetype", e.Archetype);
+                    if (names.TryGetValue(e.Archetype, out var name)) w.WriteString("name", name);
+                    w.WriteStartArray("rotation");
+                    foreach (float c in new[] { -e.Rotation.X, -e.Rotation.Y, -e.Rotation.Z, e.Rotation.W }) w.WriteNumberValue(float.IsFinite(c) ? c : 0f);
+                    w.WriteEndArray();
+                    WorldLayer.Number(w, "scale_xy", e.ScaleXY);
+                    WorldLayer.Number(w, "scale_z", e.ScaleZ);
+                    w.WriteString("lod_level", e.HasLodLevel ? e.Level.ToString() : "Unknown");
+                    WorldLayer.Number(w, "lod_distance", e.LodDistance > 0 ? e.LodDistance : def.LodDistance);
+                    w.WriteString("flags", e.Flags.ToString("x8"));
+                    if (parent is { } p)
+                    {
+                        w.WriteStartObject("lod_parent");
+                        w.WriteString("file", Id(p.File));
+                        w.WriteNumber("index", p.Entity);
+                        WorldLayer.Hash(w, "archetype", placements[p.File].Entities[p.Entity].Archetype);
+                        w.WriteEndObject();
+                    }
+                    if (def.Name != 0)
+                    {
+                        w.WriteString("asset_type", def.AssetType.ToString());
+                        if (def.Asset64 != 0) w.WriteString("asset64", def.Asset64.ToString("x16"));
+                        if (def.TimeFlags != 0)
+                        {
+                            w.WriteString("time_flags", def.TimeFlags.ToString("x6"));
+                            w.WriteStartArray("hours");
+                            foreach (int h in def.Hours()) w.WriteNumberValue(h);
+                            w.WriteEndArray();
+                        }
+                    }
+                    if (interior != 0) WorldLayer.Hash(w, "interior", interior);
+                });
+            }
+            for (int f = 0; f < placements.Count; f++)
+            {
+                var mp = placements[f];
+                var members = new HashSet<int>(mp.Interiors.SelectMany(d => d.Entities));
+                for (int i = 0; i < mp.Entities.Count; i++)
+                {
+                    if (members.Contains(i)) continue;
+                    var parent = parents[f][i];
+                    if (mp.Entities[i].LodParentIndex >= 0) withParent++;
+                    if (parent is not null) linked++;
+                    Entity(mp.Entities[i], f, i, mp.IsInterior ? "interior" : "world", parent, 0);
+                }
+                foreach (var instance in mp.InteriorInstances)
+                {
+                    bool known = interiors.TryGetValue(instance.Archetype, out var mlo);
+                    if (Inside(instance.Position))
+                        rooms.Point(instance.Position, w =>
+                        {
+                            w.WriteString("kind", "interior_instance");
+                            w.WriteString("file", Id(f));
+                            WorldLayer.Hash(w, "archetype", instance.Archetype);
+                            if (names.TryGetValue(instance.Archetype, out var name)) w.WriteString("name", name);
+                            w.WriteBoolean("resolved", known);
+                            if (known)
+                            {
+                                w.WriteString("interior_file", Id(mlo.File));
+                                w.WriteNumber("entities", mlo.Def.Entities.Length);
+                                w.WriteNumber("rooms", placements[mlo.File].Rooms.Count);
+                            }
+                        });
+                    if (!known) continue;
+                    foreach (int i in mlo.Def.Entities)
+                    {
+                        interiorEntities++;
+                        Entity(MapPlacement.Place(placements[mlo.File].Entities[i], instance), mlo.File, i, "interior_placed", null, instance.Archetype);
+                    }
+                }
+            }
+        }
+        Console.WriteLine($"{placements.Count:N0} map files, {placements.Sum(p => p.Entities.Count):N0} entities, {linked:N0} of {withParent:N0} LOD parents resolved through the parent map list, "
+            + $"{archetypes.Count:N0} archetypes ({archetypes.Values.Count(a => a.Kind == ArchetypeKind.Time):N0} timed, {archetypes.Values.Count(a => a.Asset64 != 0):N0} with a 64-bit asset key), "
+            + $"{interiorEntities:N0} interior entities placed, {written:N0} written ({timed:N0} timed) -> {output}");
         return 0;
     }
 

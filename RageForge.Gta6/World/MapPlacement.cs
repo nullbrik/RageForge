@@ -85,6 +85,8 @@ public sealed class MapPlacement
     public required int PortalCount { get; init; }
     public required IReadOnlyDictionary<uint, (int Offset, int Size)> Fields { get; init; }
     public ulong Name { get; init; }
+    public uint MapName { get; init; }
+    public uint ParentMapName { get; init; }
     public IReadOnlyList<ulong> ParentBlocks { get; init; } = [];
     public IReadOnlyList<MapEntity> BatchInstances { get; set; } = [];
     public IReadOnlyList<InteriorInstance> InteriorInstances { get; init; } = [];
@@ -234,10 +236,13 @@ public sealed class MapPlacement
         int portals = fields.TryGetValue(PortalsField, out var pf) && pf.Size % PortalSize == 0 ? pf.Size / PortalSize : 0;
 
         ulong name = 0;
+        uint mapName = 0, parentMapName = 0;
         var parents = new List<ulong>();
         if (fields.TryGetValue(BlockField, out var block) && block.Size >= 0x20)
         {
             name = r.U64(block.Offset + 0x10);
+            mapName = r.U32(block.Offset + 0x08);
+            if (block.Size >= 0x6c) parentMapName = r.U32(block.Offset + 0x68);
             int count = (int)r.U32(block.Offset + 0x18);
             if (count > 0 && fields.TryGetValue(ParentBlocksField, out var parentField) && parentField.Size == 8 * count)
                 for (int k = 0; k < count; k++)
@@ -246,7 +251,7 @@ public sealed class MapPlacement
 
         return new MapPlacement
         {
-            Entities = entities, Rooms = rooms, EntitySets = sets, PortalCount = portals, Fields = fields, Name = name, ParentBlocks = parents,
+            Entities = entities, Rooms = rooms, EntitySets = sets, PortalCount = portals, Fields = fields, Name = name, ParentBlocks = parents, MapName = mapName, ParentMapName = parentMapName,
             InteriorInstances = ReadInteriorInstances(r, blocks),
             Interiors = fields.ContainsKey(InteriorArchetypeField) ? ReadInteriors(r, blocks, entityAt) : [],
         };
