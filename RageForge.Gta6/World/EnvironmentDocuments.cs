@@ -39,7 +39,7 @@ public static class EnvironmentDocuments
         });
         result.Sort((a, b) => a.Offset != b.Offset ? a.Offset.CompareTo(b.Offset) : a.Part.CompareTo(b.Part));
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        return [.. result.Where(d => seen.Add(d.Root + ":" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(d.Data).Trim())))))];
+        return [.. result.Where(d => seen.Add(d.Root + ":" + Encoding.UTF8.GetString(d.Data).Trim()))];
     }
 
     public static IEnumerable<XmlElement> Children(XmlNode? n) => n is null ? [] : n.ChildNodes.OfType<XmlElement>();
