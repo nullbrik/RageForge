@@ -49,6 +49,9 @@ if (ShaderDbCommands.Run(args) is { } shaderDbResult)
 if (AnimCommands.Run(args) is { } animResult)
     return animResult;
 
+if (StoryCommands.Run(args) is { } storyResult)
+    return storyResult;
+
 if (AudioCommands.Run(args) is { } audioResult)
     return audioResult;
 
@@ -221,6 +224,7 @@ Console.WriteLine();
 ShaderDbCommands.PrintUsage();
 Console.WriteLine();
 AnimCommands.PrintUsage();
+StoryCommands.PrintUsage();
 Console.WriteLine();
 AudioCommands.PrintUsage();
 Console.WriteLine();
