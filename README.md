@@ -22,12 +22,17 @@ Designed for local inspection of lawfully accessible files. Resources are decode
 - **3D viewer** (GPU): textured models, orbit / pan / zoom; vehicles get their wheels
   from their configuration; navigation meshes and collision bounds open as 3D.
 - **Export**: raw files, or models as glTF (`.glb`) with their textures, skeleton
-  and skinning (characters on their shared body skeleton).
-- **Game data** (CLI): `rageforge heightmap <game> <out.png>` (world height map),
+  and skinning (characters on their shared body skeleton). Characters export assembled
+  with their outfit as one skinned glTF, one glTF per part, PNG textures and raw pieces,
+  from the Peds page, from wardrobe entries in the Explorer, or with
+  `rageforge export <game> <name> <out> [--model] [--parts] [--textures] [--raw]`.
+  `rageforge extract` copies files as they are, `rageforge textures` and
+  `rageforge ttpf export` write PNG (and DDS from stores), `rageforge audio` writes WAV.
+- **Game data** (**File** menu and CLI): `rageforge heightmap <game> <out.png>` (world height map),
   `rageforge roads <game> <out.glb>` (road network coloured by speed limit).
-- **Animations** (CLI): `rageforge anim <game> <dictionary> <out>` writes one animated glTF per
-  clip; `rageforge cutscene <game> <scene> <out>` exports a cutscene's actors and cameras
-  (streamed sections joined; windows whose animation is not in the index are reported).
+- **Animations** (Peds page, **File › Export cutscene** and CLI): `rageforge anim <game> <dictionary> <out>`
+  writes one animated glTF per clip; `rageforge cutscene <game> <scene> <out>` exports a cutscene's
+  actors and cameras (streamed sections joined; windows whose animation is not in the index are reported).
 - **Textures** (`.ttpf`) decoded to images: AMD Gfx10/RDNA2 detiling + BC1–BC7, Xbox BCPack
   BC1, BC3, BC4, BC5, BC6H and BC7 streams (history slots no texture uses decode as zero),
   and mip counts recovered from the store layout.
