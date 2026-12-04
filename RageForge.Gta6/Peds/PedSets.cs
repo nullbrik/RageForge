@@ -39,6 +39,8 @@ public static class PedSets
         ("head wear", ["hat", "cap", "helmet", "beanie", "bandana", "mask"]),
     ];
 
+    private static readonly string[] Jewellery = ["bracelet", "necklace", "earring", "ring", "watch", "piercing", "chain", "glasses", "sunglasses", "nails"];
+
     public static bool IsFit(string t) => t.Length == 3 && t[0] is 'm' or 'f' && char.IsAsciiLetterLower(t[1]) && char.IsAsciiDigit(t[2]);
 
     public static string ItemWord(string name)
@@ -53,6 +55,7 @@ public static class PedSets
         string n = name.ToLowerInvariant();
         if (ModelWardrobes.IsHead(n)) return "head";
         string word = ItemWord(n);
+        if (Jewellery.Any(w => word.StartsWith(w, StringComparison.Ordinal))) return "accessory";
         foreach (var (slot, words) in Slots)
             if (slot is "body upper" or "body lower" or "eyes" ? words.Any(w => n.Contains(w, StringComparison.Ordinal)) : words.Any(w => word.StartsWith(w, StringComparison.Ordinal)))
                 return slot;
