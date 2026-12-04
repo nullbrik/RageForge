@@ -3224,6 +3224,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
             _uniform4f?.Invoke(_uStrandPiece, 1f, 0f, 1f, 0f);
             return m.Count;
         }
+        _strandEye = eye;
         int count = m.Count;
         float widen = 1f;
         if (piece.Lod is { } lod && piece.Strands > 0 && count % piece.Strands == 0)
@@ -3847,7 +3848,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
                 int strand = b.Mesh.Strand ? 1 : 0;
                 if (strand != strandState) { gl.Uniform1i(_sStrand, strand); strandState = strand; }
                 gl.BindVertexArray(b.Mesh.Vao);
-                gl.DrawElements(GL_TRIANGLES, b.Mesh.Count, b.Mesh.IndexType, IntPtr.Zero);
+                gl.DrawElements(GL_TRIANGLES, StrandShadowCount(b.Mesh), b.Mesh.IndexType, IntPtr.Zero);
             }
         gl.BindVertexArray(0);
         gl.Uniform1i(_sStrand, 0);

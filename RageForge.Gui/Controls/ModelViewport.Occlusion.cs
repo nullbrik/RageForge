@@ -179,7 +179,7 @@ public sealed partial class ModelViewport
                     if (m.Texture!.Name != bound) { gl.BindTexture(GL_TEXTURE_2D, m.Texture.Name); bound = m.Texture.Name; }
                 }
                 gl.BindVertexArray(m.Vao);
-                gl.DrawElements(GL_TRIANGLES, m.Count, m.IndexType, IntPtr.Zero);
+                gl.DrawElements(GL_TRIANGLES, StrandDepthCount(m), m.IndexType, IntPtr.Zero);
             }
         gl.BindVertexArray(0);
         gl.Uniform1i(_sStrand, 0);
