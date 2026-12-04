@@ -62,7 +62,6 @@ public sealed record ShoreWavePatch(int Index, bool Loop, uint WaveType, IReadOn
         var ring = new List<Vector2>(Points.Count * 2 + 1);
         ring.AddRange(Points.Select(p => p.Position));
         ring.AddRange(Points.Reverse().Select(p => p.Reach));
-        ring.Add(ring[0]);
         return [.. ring];
     }
 }

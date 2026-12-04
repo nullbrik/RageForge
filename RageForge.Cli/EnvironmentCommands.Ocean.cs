@@ -124,10 +124,11 @@ static partial class EnvironmentCommands
                 }
                 if (line.Count >= 2) lines.Line(line, Props);
                 var ring = p.RunUp().Select(v => new Vector3(v, 0)).ToArray();
-                if (ring.Length >= 4)
+                if (ring.Length >= 4) areas.Polygon(ring, Props);
+                for (int k = 0; k + 1 < p.Points.Count; k++)
                 {
-                    areas.Polygon(ring, Props);
-                    meshes.Polygon("wave_type_" + p.WaveType, ShoreColours[(int)Math.Min(p.WaveType, 4u)], ring);
+                    var (a, b) = (p.Points[k], p.Points[k + 1]);
+                    meshes.Polygon("wave_type_" + p.WaveType, ShoreColours[(int)Math.Min(p.WaveType, 4u)], [new(a.Position, 0), new(b.Position, 0), new(b.Reach, 0), new(a.Reach, 0)]);
                 }
             }
         meshes.Write(Path.Combine(output, "shore_waves.glb"));

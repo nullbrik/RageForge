@@ -7,7 +7,7 @@ using RageForge.Gta6.Index;
 
 namespace RageForge.Gta6.World;
 
-public sealed record EnvironmentDocument(string Source, string Root, XmlDocument Document, byte[] Data);
+public sealed record EnvironmentDocument(string Source, string Root, XmlDocument Document, byte[] Data, ulong Offset, int Part);
 
 public static class EnvironmentDocuments
 {
@@ -32,12 +32,12 @@ public static class EnvironmentDocuments
                 }
                 catch (XmlException) { continue; }
                 if (doc.DocumentElement is not { } root || keep is not null && !keep(root.Name)) { n++; continue; }
-                var item = new EnvironmentDocument(n == 0 ? e.Display : $"{e.Display}#{n}", root.Name, doc, part);
+                var item = new EnvironmentDocument(n == 0 ? e.Display : $"{e.Display}#{n}", root.Name, doc, part, e.Offset, n);
                 n++;
                 lock (gate) result.Add(item);
             }
         });
-        result.Sort((a, b) => string.CompareOrdinal(a.Source, b.Source));
+        result.Sort((a, b) => a.Offset != b.Offset ? a.Offset.CompareTo(b.Offset) : a.Part.CompareTo(b.Part));
         return result;
     }
 
