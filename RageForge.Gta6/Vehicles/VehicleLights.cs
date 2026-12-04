@@ -1,9 +1,11 @@
 /* RAGEFORGE - Vehicle Lights */
 
 using System.Collections.Concurrent;
+using System.Numerics;
 using System.Text.Json.Nodes;
 using RageForge.Gta6.Carve;
 using RageForge.Gta6.Index;
+using RageForge.Gta6.Model;
 using RageForge.Gta6.World;
 
 namespace RageForge.Gta6.Vehicles;
@@ -99,7 +101,89 @@ public sealed class VehicleLights
 
     public static float Phase(LightPattern pattern, LampStep step, double seconds, int width = 256)
     {
-        double x = (seconds * pattern.Speed + step.Offset) * PixelsPerSecond;
-        return (float)(x % width / width);
+        double speed = pattern.Speed > 0 && float.IsFinite(pattern.Speed) ? pattern.Speed : 1;
+        double x = (seconds * speed - step.Offset) * PixelsPerSecond;
+        x %= width;
+        if (x < 0) x += width;
+        return (float)(x / width);
+    }
+
+    public static ISirenVoice? Voice { get; set; }
+
+    public IReadOnlyList<LightPattern> PackOf(VehicleData data, uint model)
+    {
+        var linked = For(data, model).Select(p => p.Name).ToHashSet();
+        return [.. Packs.Where(p => p.Overlaps(linked)).SelectMany(p => p).Distinct().Where(Patterns.ContainsKey).Select(n => Patterns[n]).OrderBy(p => p.Name)];
+    }
+}
+
+public interface ISirenVoice
+{
+    void Start(uint model, LightPattern pattern);
+
+    void Stop(uint model);
+}
+
+public sealed class LightAtlas
+{
+    public const int LoopRow = 2;
+
+    private readonly float[] _rgb;
+
+    public int Width { get; }
+    public int Height { get; }
+
+    public LightAtlas(byte[] rgba, int width, int height)
+    {
+        Width = width;
+        Height = height;
+        _rgb = new float[3 * width * height];
+        for (int i = 0; i < width * height && 4 * i + 2 < rgba.Length; i++)
+            for (int k = 0; k < 3; k++)
+            {
+                float x = rgba[4 * i + k] / 255f;
+                _rgb[3 * i + k] = x <= 0.04045f ? x / 12.92f : MathF.Pow((x + 0.055f) / 1.055f, 2.4f);
+            }
+    }
+
+    public static LightAtlas? Load(TextureCatalog catalog, ulong clock) =>
+        clock != 0 && catalog.Decode(clock) is { } t && t.Width > 0 ? new LightAtlas(t.Rgba, (int)t.Width, (int)t.Height) : null;
+
+    public int Tracks => Height / VehicleLights.TrackPitch;
+
+    public Vector3 Sample(uint track, double seconds, float speed, float offset)
+    {
+        if (track == 0 || Width == 0) return Vector3.Zero;
+        long fromBottom = track * (long)VehicleLights.TrackPitch + LoopRow;
+        if (fromBottom >= Height) return Vector3.Zero;
+        int y = Height - 1 - (int)fromBottom;
+        double s = speed > 0 && float.IsFinite(speed) ? speed : 1;
+        double o = float.IsFinite(offset) ? offset : 0;
+        double px = (seconds * s - o) * VehicleLights.PixelsPerSecond % Width;
+        if (px < 0) px += Width;
+        int x0 = (int)Math.Floor(px) % Width, x1 = (x0 + 1) % Width;
+        float f = (float)(px - Math.Floor(px));
+        var a = new Vector3(_rgb[3 * (y * Width + x0)], _rgb[3 * (y * Width + x0) + 1], _rgb[3 * (y * Width + x0) + 2]);
+        var b = new Vector3(_rgb[3 * (y * Width + x1)], _rgb[3 * (y * Width + x1) + 1], _rgb[3 * (y * Width + x1) + 2]);
+        return Vector3.Lerp(a, b, f);
+    }
+
+    public Vector3 Sample(LightPattern pattern, Lamp lamp, double seconds)
+    {
+        var result = Vector3.Zero;
+        foreach (var step in lamp.Steps) result = Vector3.Max(result, Sample(step.Flash, seconds, pattern.Speed, step.Offset));
+        return result;
+    }
+
+    public IReadOnlyList<(uint Bone, Vector3[] Frames)> Bake(LightPattern pattern, double seconds, int frames)
+    {
+        var result = new List<(uint, Vector3[])>();
+        foreach (var lamp in pattern.Lamps)
+        {
+            var f = new Vector3[frames];
+            for (int i = 0; i < frames; i++) f[i] = Sample(pattern, lamp, seconds * i / frames);
+            result.Add((lamp.Bone, f));
+        }
+        return result;
     }
 }
