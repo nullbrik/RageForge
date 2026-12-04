@@ -10,6 +10,12 @@ public sealed record VehicleConfiguration(uint Model, uint BodyColour, uint[] Pa
 
 public readonly record struct VehicleModelInfo(uint Model, float WheelScale, float WheelScaleRear);
 
+public sealed record VehicleSlotOption(uint Part, float Probability);
+
+public sealed record VehicleSlot(uint Slot, IReadOnlyList<VehicleSlotOption> Options);
+
+public sealed record VehicleVariation(uint Name, uint Model, IReadOnlyList<uint> Palette, IReadOnlyList<VehicleSlot> Slots, IReadOnlyList<uint> Parents);
+
 public sealed class VehicleData
 {
     public const uint ConfigurationStruct = 0x51019114;
@@ -27,6 +33,38 @@ public sealed class VehicleData
     public const uint VariationSetStruct = 0xfc1c7000;
 
     public IReadOnlyDictionary<uint, ulong[]> Links { get; init; } = new Dictionary<uint, ulong[]>();
+
+    public const uint HandlingIdMember = 0xec41bd9c;
+    public const uint PaletteMember = 0x8c866829;
+    public const uint SlotsMember = 0x59a59c3e;
+    public const uint SlotMember = 0x37a6f9ef;
+    public const uint OptionsMember = 0xa12ff3a2;
+    public const uint OptionPartMember = 0x8e6612bf;
+    public const uint OptionWeightMember = 0xdc732774;
+    public const uint ParentsMember = 0x03ae1cb0;
+    public const uint NameMember = 0xe6e17f14;
+
+    public IReadOnlyDictionary<uint, System.Text.Json.Nodes.JsonObject> ModelRecords { get; init; } = new Dictionary<uint, System.Text.Json.Nodes.JsonObject>();
+
+    public IReadOnlyDictionary<uint, VehicleVariation> Variations { get; init; } = new Dictionary<uint, VehicleVariation>();
+
+    public uint HandlingOf(uint model) => ModelRecords.TryGetValue(model, out var o) ? MetaJson.U(o[FieldNames.Of(HandlingIdMember)]) ?? 0 : 0;
+
+    public IEnumerable<VehicleVariation> VariationsOf(uint model) => Variations.Values.Where(v => v.Model == model);
+
+    public IEnumerable<VehicleConfiguration> ConfigurationsOf(uint model) => Configurations.Where(c => c.Model == model);
+
+    public static VehicleVariation ReadVariation(System.Text.Json.Nodes.JsonObject o)
+    {
+        string K(uint h) => FieldNames.Of(h);
+        var slots = MetaJson.Items(o[K(SlotsMember)]).OfType<System.Text.Json.Nodes.JsonObject>()
+            .Select(s => new VehicleSlot(MetaJson.U(s[K(SlotMember)]) ?? 0, [.. MetaJson.Items(s[K(OptionsMember)]).OfType<System.Text.Json.Nodes.JsonObject>()
+                .Select(x => new VehicleSlotOption(MetaJson.U(x[K(OptionPartMember)]) ?? 0, MetaJson.F(x[K(OptionWeightMember)]) ?? 100f))]))
+            .ToList();
+        return new VehicleVariation(MetaJson.U(o[K(NameMember)]) ?? 0, MetaJson.U(o[K(ModelMember)]) ?? 0,
+            [.. MetaJson.Items(o[K(PaletteMember)]).Select(MetaJson.U).OfType<uint>()], slots,
+            [.. MetaJson.Items(o[K(ParentsMember)]).Select(MetaJson.U).OfType<uint>()]);
+    }
 
     public required IReadOnlyList<VehicleConfiguration> Configurations { get; init; }
 
@@ -77,8 +115,18 @@ public sealed class VehicleData
                 }
             }
         }
+        var json = new MetaJson(new MetaReader(r));
+        var records = new Dictionary<uint, System.Text.Json.Nodes.JsonObject>();
+        foreach (var o in json.All(ModelInfoStruct))
+            if (MetaJson.U(o[FieldNames.Of(GameNameMember)]) is { } game) records.TryAdd(game, o);
+        var variations = new Dictionary<uint, VehicleVariation>();
+        foreach (var o in json.All(VariationSetStruct))
+        {
+            var v = ReadVariation(o);
+            variations.TryAdd(v.Name != 0 ? v.Name : (uint)variations.Count, v);
+        }
         return configurations.Count > 0
-            ? new VehicleData { Configurations = configurations, Models = models, Links = links.ToDictionary(kv => kv.Key, kv => kv.Value.ToArray()) }
+            ? new VehicleData { Configurations = configurations, Models = models, Links = links.ToDictionary(kv => kv.Key, kv => kv.Value.ToArray()), ModelRecords = records, Variations = variations }
             : null;
     }
 
