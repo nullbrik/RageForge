@@ -8,30 +8,118 @@ using RageForge.Gta6.Peds;
 
 namespace RageForge.Gta6.Export;
 
+public sealed class Gta6Scene(TextureCatalog? catalog = null, int tintRow = 0, bool layers = true)
+{
+    public Gta6Materials Materials { get; } = new(catalog);
+
+    public List<GltfMesh> Meshes { get; } = [];
+
+    public int Overlays { get; private set; }
+
+    public void Add(DecodedMesh m, (ushort[] Joints, float[] Weights)? skin, string? materialName, IReadOnlyList<GltfMorphTarget>? morphs = null)
+    {
+        if (m.Positions.Count == 0 || m.Indices.Count < 3) return;
+        int n = m.Positions.Count;
+        var uv = Gta6Layers.UvSet(m, 0);
+        var positions = m.Positions.Select(p => new Vector3(p.X, p.Y, p.Z)).ToArray();
+        var normals = m.Normals is { } nr && nr.Count == n ? nr.Select(p => new Vector3(p.X, p.Y, p.Z)).ToArray() : null;
+        var tint = Tint(m, tintRow);
+        var plan = layers && uv is not null ? Gta6Layers.Plan(m, Materials) : null;
+        string name = materialName ?? $"material_{Materials.Materials.Count}";
+        int material;
+        Vector2[]? baseUv = uv;
+        if (plan is not null)
+        {
+            var basePng = Materials.Png(plan.Base);
+            material = Materials.Of(m, name, true, $"{plan.Family}:{plan.BaseKey:x16}", g => g with
+            {
+                BaseColorPng = basePng,
+                Pbr = (g.Pbr ?? new GltfPbr()) with { Extras = Merge(g.Pbr?.Extras, plan.Extras) },
+            });
+            baseUv = plan.BaseUv;
+        }
+        else
+        {
+            material = Materials.Of(m, name, uv is not null);
+        }
+        Meshes.Add(new GltfMesh($"mesh_{Meshes.Count}", positions, normals, baseUv, [.. m.Indices], material, skin?.Joints, skin?.Weights, morphs, Colors: tint));
+        if (plan is null) return;
+        foreach (var o in plan.Overlays)
+        {
+            if (!o.Alpha.Any(a => a > 0.004f)) continue;
+            var png = o.KeepTextureAlpha ? Materials.Png(o.Texture) : Materials.Derived(o.Texture, "opaque", t => Gta6Materials.Channels(t, (r, g, b, _) => (r, g, b, 255)));
+            int overlay = Materials.Of(m, $"{name}_layer_{o.Key:x16}", true, $"overlay:{o.Key:x16}:{o.KeepTextureAlpha}", g => g with
+            {
+                BaseColorPng = png,
+                Alpha = GltfAlpha.Blend,
+                Pbr = (g.Pbr ?? new GltfPbr()) with { DiffuseTransmission = null, DiffuseTransmissionPng = null, OcclusionPng = null },
+            });
+            var colours = new Vector4[n];
+            for (int v = 0; v < n; v++)
+            {
+                var t = tint is null ? Vector4.One : tint[v];
+                colours[v] = new Vector4(t.X, t.Y, t.Z, o.Alpha[v]);
+            }
+            Meshes.Add(new GltfMesh($"mesh_{Meshes.Count}_layer", positions, normals, o.Uv, [.. m.Indices], overlay, skin?.Joints, skin?.Weights, morphs, Colors: colours));
+            Overlays++;
+        }
+    }
+
+    private static string Merge(string? a, string b)
+    {
+        if (string.IsNullOrEmpty(a)) return $"{{\"layers\":{b}}}";
+        return a.TrimEnd().TrimEnd('}') + $",\"layers\":{b}}}";
+    }
+
+    public static Vector4[]? Tint(DecodedMesh m, int row)
+    {
+        int n = m.Positions.Count;
+        if (m.TintColour(row, 0) is null) return null;
+        var colours = new Vector4[n];
+        bool any = false;
+        for (int v = 0; v < n; v++)
+        {
+            uint c = m.TintColour(row, v) ?? 0xffff_ffffu;
+            colours[v] = new Vector4(Gta6Materials.Linear((byte)c), Gta6Materials.Linear((byte)(c >> 8)), Gta6Materials.Linear((byte)(c >> 16)), 1f);
+            any |= (c & 0xffffff) != 0xffffff;
+        }
+        return any ? colours : null;
+    }
+
+    public byte[] Glb(IReadOnlyList<GltfBone>? bones = null, IReadOnlyList<GltfAnimation>? animations = null) =>
+        GltfWriter.WriteGlb(Meshes, Materials.Materials, bones: Meshes.Any(m => m.Joints is not null) || animations is { Count: > 0 } ? bones : null, animations: animations);
+
+    public ObjExport Obj(string name) => ObjWriter.Write(Meshes, Materials.Materials, name);
+}
+
 public static class Gta6Glb
 {
     public static string TextureName(DecodedMesh m, string suffix) =>
         GltfWriter.SafeName((m.TextureName ?? (m.TextureHash is { } h ? h.ToString("x16") : "texture")) + suffix);
 
-    public static byte[] Model(IReadOnlyList<DecodedMesh> source, Skeleton? rig = null, IReadOnlyList<Skeleton>? own = null)
+    public static byte[] Model(IReadOnlyList<DecodedMesh> source, Skeleton? rig = null, IReadOnlyList<Skeleton>? own = null, TextureCatalog? catalog = null) =>
+        ModelScene(source, rig, own, catalog).Glb(Bones(rig));
+
+    public static Gta6Scene ModelScene(IReadOnlyList<DecodedMesh> source, Skeleton? rig = null, IReadOnlyList<Skeleton>? own = null, TextureCatalog? catalog = null, int tintRow = 0, bool layers = true)
     {
         own ??= [];
-        var builder = new Builder();
+        var scene = new Gta6Scene(catalog, tintRow, layers);
         foreach (var m in source)
-            builder.Add(m, Skin(m, rig, own), TextureName(m, string.Empty));
-        if (builder.Meshes.Count == 0) throw new InvalidDataException("no geometry to export.");
-        var bones = builder.Meshes.Any(m => m.Joints is not null) && rig is not null ? Bones(rig) : null;
-        return GltfWriter.WriteGlb(builder.Meshes, builder.Materials, bones: bones);
+            scene.Add(m, Skin(m, rig, own), TextureName(m, string.Empty));
+        if (scene.Meshes.Count == 0) throw new InvalidDataException("no geometry to export.");
+        return scene;
     }
 
-    public static byte[] Ped(IReadOnlyList<DecodedMesh> source, Skeleton? rig)
+    public static byte[] Ped(IReadOnlyList<DecodedMesh> source, Skeleton? rig) => PedScene(source, rig).Glb(Bones(rig));
+
+    public static Gta6Scene PedScene(IReadOnlyList<DecodedMesh> source, Skeleton? rig, TextureCatalog? catalog = null, int tintRow = 0,
+        IReadOnlyDictionary<DecodedMesh, List<GltfMorphTarget>>? morphs = null, bool requireMeshes = true)
     {
-        var builder = new Builder();
+        var scene = new Gta6Scene(catalog, tintRow, false);
         foreach (var m in source)
-            builder.Add(m, rig is null ? null : Poser.Skin(m, rig), TextureName(m, string.Empty));
-        if (builder.Meshes.Count == 0) throw new InvalidDataException("no geometry to export.");
-        var bones = builder.Meshes.Any(m => m.Joints is not null) && rig is not null ? Bones(rig) : null;
-        return GltfWriter.WriteGlb(builder.Meshes, builder.Materials, bones: bones);
+            scene.Add(m, rig is null ? null : Poser.Skin(m, rig), TextureName(m, string.Empty), morphs is not null && morphs.TryGetValue(m, out var list) ? list : null);
+        if (requireMeshes && scene.Meshes.Count == 0) throw new InvalidDataException("no geometry to export.");
+        return scene;
     }
 
     public static Skeleton? PedRig(AssembledPed ped, IReadOnlyList<Skeleton> bodies)
@@ -51,21 +139,31 @@ public static class Gta6Glb
 
     public static byte[] Animated(string name, IReadOnlyList<DecodedMesh> source, Skeleton rig, bool ownSkeleton, List<SampledChannel> channels, Clip? moverOf)
     {
-        var builder = new Builder();
+        var scene = new Gta6Scene(layers: false);
         foreach (var m in source)
             if (Poser.Skin(m, rig, ownSkeleton) is { } skin)
-                builder.Add(m, skin, null);
-        var bones = Bones(rig);
+                scene.Add(m, skin, null);
+        var bones = Bones(rig)!;
+        var animation = Animation(name, bones, channels, moverOf);
+        return GltfWriter.WriteGlb(scene.Meshes, scene.Materials.Materials, bones: bones, animations: [animation]);
+    }
+
+    public static GltfAnimation Animation(string name, List<GltfBone> bones, List<SampledChannel> channels, Clip? moverOf)
+    {
         var all = new List<SampledChannel>(channels);
         if (moverOf is not null && ClipSampler.SampleMover(moverOf, bones.Count) is { Count: > 0 } mover)
         {
-            int at = bones.Count;
-            bones = [.. bones.Select(b => b.Parent < 0 ? b with { Parent = at } : b)];
-            bones.Add(new GltfBone("mover", -1, Matrix4x4.Identity));
-            all.AddRange(mover);
+            if (bones.FindIndex(b => b.Name == "mover") < 0)
+            {
+                int at = bones.Count;
+                for (int i = 0; i < at; i++)
+                    if (bones[i].Parent < 0) bones[i] = bones[i] with { Parent = at };
+                bones.Add(new GltfBone("mover", -1, Matrix4x4.Identity));
+            }
+            int moverIndex = bones.FindIndex(b => b.Name == "mover");
+            all.AddRange(mover.Select(c => c with { Bone = moverIndex }));
         }
-        var animation = new GltfAnimation(name, [.. all.Select(c => new GltfChannel(c.Bone, c.Rotation ? GltfPath.Rotation : GltfPath.Translation, c.Times, c.Values))]);
-        return GltfWriter.WriteGlb(builder.Meshes, builder.Materials, bones: bones, animations: [animation]);
+        return new GltfAnimation(name, [.. all.Select(c => new GltfChannel(c.Bone, c.Rotation ? GltfPath.Rotation : GltfPath.Translation, c.Times, c.Values))]);
     }
 
     public static Skeleton? Rig(string name, IReadOnlyList<Skeleton> own, IReadOnlyList<DecodedMesh> meshes, Func<string, Skeleton?> reference)
@@ -93,7 +191,8 @@ public static class Gta6Glb
         return best;
     }
 
-    private static List<GltfBone> Bones(Skeleton rig) => [.. rig.Bones.Select(b => new GltfBone(b.Name, b.Parent, b.Bind))];
+    public static List<GltfBone>? Bones(Skeleton? rig, IReadOnlyList<Matrix4x4>? pose = null) =>
+        rig is null ? null : [.. rig.Bones.Select((b, i) => new GltfBone(b.Name, b.Parent, b.Bind, pose is not null && i < pose.Count ? pose[i] : null))];
 
     private static uint[]? UsedHashes(DecodedMesh m, IReadOnlyList<Skeleton> own)
     {
@@ -136,37 +235,5 @@ public static class Gta6Glb
             if (sum == 0) outWeights[4 * v] = 1;
         }
         return (outJoints, outWeights);
-    }
-
-    private sealed class Builder
-    {
-        private readonly Dictionary<(object?, object?, GltfAlpha), int> _byTexture = [];
-
-        public List<GltfMesh> Meshes { get; } = [];
-
-        public List<GltfMaterial> Materials { get; } = [];
-
-        public void Add(DecodedMesh m, (ushort[] Joints, float[] Weights)? skin, string? materialName)
-        {
-            if (m.Positions.Count == 0 || m.Indices.Count < 3) return;
-            var uv = m.Uvs.Count > 0 && m.Uvs[0].Uv.Count == m.Positions.Count ? m.Uvs[0].Uv : null;
-            var alpha = m.TextureCutout ? GltfAlpha.Mask : m.IsTranslucent ? GltfAlpha.Blend : GltfAlpha.Opaque;
-            var texture = uv is null ? null : m.Texture;
-            var normal = uv is null ? null : m.NormalMap;
-            var key = ((object?)texture?.Rgba, (object?)normal?.Rgba, alpha);
-            if (!_byTexture.TryGetValue(key, out int material))
-            {
-                material = Materials.Count;
-                _byTexture[key] = material;
-                Materials.Add(new GltfMaterial(materialName ?? $"material_{material}",
-                    texture is { Width: > 0 } t ? PngWriter.Write(t.Rgba, t.Width, t.Height) : null,
-                    normal is { Width: > 0 } n ? PngWriter.Write(n.Rgba, n.Width, n.Height) : null, alpha));
-            }
-            Meshes.Add(new GltfMesh($"mesh_{Meshes.Count}",
-                [.. m.Positions.Select(p => new Vector3(p.X, p.Y, p.Z))],
-                m.Normals is { } normals && normals.Count == m.Positions.Count ? [.. normals.Select(p => new Vector3(p.X, p.Y, p.Z))] : null,
-                uv is null ? null : [.. uv.Select(p => new Vector2(p.U, p.V))],
-                [.. m.Indices], material, skin?.Joints, skin?.Weights));
-        }
     }
 }
