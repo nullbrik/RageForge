@@ -25,6 +25,9 @@ if (args is ["heightmap", var heightRoot, var heightOut])
 if (EnvironmentCommands.Run(args) is { } environmentResult)
     return environmentResult;
 
+if (GeometryCommands.Run(args) is { } geometryResult)
+    return geometryResult;
+
 if (WorldLayerCommands.Run(args) is { } worldLayerResult)
     return worldLayerResult;
 

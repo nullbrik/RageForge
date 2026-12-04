@@ -24,7 +24,7 @@ public sealed class ModelLookup
 
     public IReadOnlyDictionary<uint, ArchetypeDef> Archetypes { get; }
 
-    public static ModelLookup Build(IEnumerable<IndexEntry> all)
+    public static ModelLookup Build(IEnumerable<IndexEntry> all, bool applyLinks = true)
     {
         var models = new Dictionary<uint, ModelRef>();
         var archetypes = new Dictionary<uint, ArchetypeDef>();
@@ -42,6 +42,7 @@ public sealed class ModelLookup
             models.TryAdd(Joaat.Hash(e.Name), new ModelRef(e, null));
         foreach (var e in list.Where(e => e.Tag == "ft"))
             models.TryAdd(Joaat.Hash(e.Name), new ModelRef(e, null));
+        if (applyLinks) ArchetypeLinks.Apply(models, list, ArchetypeLinks.PathIn(GameIndexer.DefaultIndexDir));
         return new ModelLookup(models, archetypes);
     }
 
