@@ -121,7 +121,6 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
     private async Task SearchAnimationsAsync()
     {
         _animationCts?.Cancel();
-        _animationCts?.Dispose();
         var cts = _animationCts = new CancellationTokenSource();
         var search = AnimationSearch.Trim();
         try
@@ -246,7 +245,6 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
     private async Task RefreshAsync(bool debounce)
     {
         _filterCts?.Cancel();
-        _filterCts?.Dispose();
         var cts = _filterCts = new CancellationTokenSource();
         var index = _index();
         var search = Search.Trim();
@@ -471,7 +469,6 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
     private async Task ShowAsync(PedCharacter ped)
     {
         _loadCts?.Cancel();
-        _loadCts?.Dispose();
         var cts = _loadCts = new CancellationTokenSource();
         IsLoading = true;
         Info = $"Assembling {ped.Name}...";
