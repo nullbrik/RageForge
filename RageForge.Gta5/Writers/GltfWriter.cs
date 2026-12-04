@@ -14,9 +14,24 @@ public enum GltfAlpha
     Blend,
 }
 
-public sealed record GltfMaterial(string Name, byte[]? BaseColorPng, byte[]? NormalPng, GltfAlpha Alpha);
+public sealed record GltfPbr(
+    byte[]? MetallicRoughnessPng = null,
+    float Metallic = 0,
+    float Roughness = 1,
+    byte[]? SpecularPng = null,
+    float? Specular = null,
+    Vector3? SpecularColor = null,
+    Vector3? SheenColor = null,
+    float SheenRoughness = 0,
+    float? Transmission = null,
+    byte[]? EmissivePng = null,
+    Vector3? Emissive = null);
 
-public sealed record GltfMesh(string Name, Vector3[] Positions, Vector3[]? Normals, Vector2[]? Uv, uint[] Indices, int Material, ushort[]? Joints = null, float[]? Weights = null);
+public sealed record GltfMaterial(string Name, byte[]? BaseColorPng, byte[]? NormalPng, GltfAlpha Alpha, GltfPbr? Pbr = null);
+
+public sealed record GltfMorphTarget(string Name, Vector3[] Positions, Vector3[]? Normals = null);
+
+public sealed record GltfMesh(string Name, Vector3[] Positions, Vector3[]? Normals, Vector2[]? Uv, uint[] Indices, int Material, ushort[]? Joints = null, float[]? Weights = null, IReadOnlyList<GltfMorphTarget>? Morphs = null);
 
 public sealed record GltfBone(string Name, int Parent, Matrix4x4 Bind);
 
@@ -83,12 +98,23 @@ public static class GltfWriter
         }
 
         var images = new List<int>();
-        var materialTextures = new List<(int? Base, int? Normal)>();
+        var materialTextures = new List<(int? Base, int? Normal, int? MetallicRoughness, int? Specular, int? Emissive)>();
         foreach (var m in materials)
         {
             int? b = m.BaseColorPng is { } png ? AddImage(png) : null;
             int? n = m.NormalPng is { } npng ? AddImage(npng) : null;
-            materialTextures.Add((b, n));
+            int? mr = m.Pbr?.MetallicRoughnessPng is { } mrpng ? AddImage(mrpng) : null;
+            int? sp = m.Pbr?.SpecularPng is { } sppng ? AddImage(sppng) : null;
+            int? em = m.Pbr?.EmissivePng is { } empng ? AddImage(empng) : null;
+            materialTextures.Add((b, n, mr, sp, em));
+        }
+        var extensions = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var m in materials)
+        {
+            if (m.Pbr is not { } pbr) continue;
+            if (pbr.Specular is not null || pbr.SpecularColor is not null || pbr.SpecularPng is not null) extensions.Add("KHR_materials_specular");
+            if (pbr.SheenColor is not null) extensions.Add("KHR_materials_sheen");
+            if (pbr.Transmission is not null) extensions.Add("KHR_materials_transmission");
         }
 
         int AddImage(byte[] png)
@@ -97,7 +123,7 @@ public static class GltfWriter
             return images.Count - 1;
         }
 
-        var primitives = new List<(string Name, int Position, int? Normal, int? Uv, int Indices, int Material, int? Joints, int? Weights)>();
+        var primitives = new List<(string Name, int Position, int? Normal, int? Uv, int Indices, int Material, int? Joints, int? Weights, List<(string Name, int Position, int? Normal)> Targets)>();
         foreach (var mesh in meshes)
         {
             var positions = mesh.Positions.Select(ToYUp).ToArray();
@@ -123,7 +149,20 @@ public static class GltfWriter
                 joints = Accessor(View(jointBytes, ArrayBuffer), UShortType, positions.Length, "VEC4");
                 weights = Accessor(View(Floats(ws), ArrayBuffer), FloatType, positions.Length, "VEC4");
             }
-            primitives.Add((mesh.Name, pos, nrm, uv, idx, mesh.Material, joints, weights));
+            var targets = new List<(string, int, int?)>();
+            foreach (var morph in mesh.Morphs ?? [])
+            {
+                if (morph.Positions.Length != positions.Length) continue;
+                var deltas = morph.Positions.Select(ToYUp).ToArray();
+                var dMin = deltas.Aggregate(new Vector3(float.MaxValue), Vector3.Min);
+                var dMax = deltas.Aggregate(new Vector3(float.MinValue), Vector3.Max);
+                int tp = Accessor(View(Floats(deltas.SelectMany(p => new[] { p.X, p.Y, p.Z })), ArrayBuffer), FloatType, deltas.Length, "VEC3", dMin, dMax);
+                int? tn = nrm is not null && morph.Normals is { } mn && mn.Length == positions.Length
+                    ? Accessor(View(Floats(mn.Select(ToYUp).SelectMany(n => new[] { n.X, n.Y, n.Z })), ArrayBuffer), FloatType, mn.Length, "VEC3")
+                    : null;
+                targets.Add((morph.Name, tp, tn));
+            }
+            primitives.Add((mesh.Name, pos, nrm, uv, idx, mesh.Material, joints, weights, targets));
         }
 
         var yUp = bones.Select(b => ToYUp(b.Bind)).ToArray();
@@ -167,6 +206,12 @@ public static class GltfWriter
         using (var w = new Utf8JsonWriter(json))
         {
             w.WriteStartObject();
+            if (extensions.Count > 0)
+            {
+                w.WriteStartArray("extensionsUsed");
+                foreach (var e in extensions) w.WriteStringValue(e);
+                w.WriteEndArray();
+            }
             w.WriteStartObject("asset");
             w.WriteString("version", "2.0");
             w.WriteString("generator", generator);
@@ -252,8 +297,31 @@ public static class GltfWriter
                 w.WriteNumber("indices", p.Indices);
                 if (p.Material >= 0 && p.Material < materials.Count) w.WriteNumber("material", p.Material);
                 w.WriteNumber("mode", 4);
+                if (p.Targets.Count > 0)
+                {
+                    w.WriteStartArray("targets");
+                    foreach (var (_, tp, tn) in p.Targets)
+                    {
+                        w.WriteStartObject();
+                        w.WriteNumber("POSITION", tp);
+                        if (tn is { } tnv) w.WriteNumber("NORMAL", tnv);
+                        w.WriteEndObject();
+                    }
+                    w.WriteEndArray();
+                }
                 w.WriteEndObject();
                 w.WriteEndArray();
+                if (p.Targets.Count > 0)
+                {
+                    w.WriteStartArray("weights");
+                    foreach (var _ in p.Targets) w.WriteNumberValue(0);
+                    w.WriteEndArray();
+                    w.WriteStartObject("extras");
+                    w.WriteStartArray("targetNames");
+                    foreach (var (name, _, _) in p.Targets) w.WriteStringValue(name);
+                    w.WriteEndArray();
+                    w.WriteEndObject();
+                }
                 w.WriteEndObject();
             }
             w.WriteEndArray();
@@ -262,7 +330,8 @@ public static class GltfWriter
             for (int i = 0; i < materials.Count; i++)
             {
                 var m = materials[i];
-                var (b, n) = materialTextures[i];
+                var (b, n, mr, sp, em) = materialTextures[i];
+                var pbr = m.Pbr;
                 w.WriteStartObject();
                 w.WriteString("name", m.Name);
                 w.WriteStartObject("pbrMetallicRoughness");
@@ -272,9 +341,60 @@ public static class GltfWriter
                     w.WriteNumber("index", bi);
                     w.WriteEndObject();
                 }
-                w.WriteNumber("metallicFactor", 0);
-                w.WriteNumber("roughnessFactor", 1);
+                if (mr is { } mri)
+                {
+                    w.WriteStartObject("metallicRoughnessTexture");
+                    w.WriteNumber("index", mri);
+                    w.WriteEndObject();
+                }
+                w.WriteNumber("metallicFactor", pbr?.Metallic ?? 0);
+                w.WriteNumber("roughnessFactor", pbr?.Roughness ?? 1);
                 w.WriteEndObject();
+                if (em is { } emi)
+                {
+                    w.WriteStartObject("emissiveTexture");
+                    w.WriteNumber("index", emi);
+                    w.WriteEndObject();
+                }
+                if (pbr?.Emissive is not null || em is not null)
+                {
+                    var e = pbr?.Emissive ?? Vector3.One;
+                    w.WriteStartArray("emissiveFactor"); w.WriteNumberValue(e.X); w.WriteNumberValue(e.Y); w.WriteNumberValue(e.Z); w.WriteEndArray();
+                }
+                if (pbr is not null && (pbr.Specular is not null || pbr.SpecularColor is not null || sp is not null || pbr.SheenColor is not null || pbr.Transmission is not null))
+                {
+                    w.WriteStartObject("extensions");
+                    if (pbr.Specular is not null || pbr.SpecularColor is not null || sp is not null)
+                    {
+                        w.WriteStartObject("KHR_materials_specular");
+                        if (pbr.Specular is { } sf) w.WriteNumber("specularFactor", sf);
+                        if (sp is { } spi)
+                        {
+                            w.WriteStartObject("specularTexture");
+                            w.WriteNumber("index", spi);
+                            w.WriteEndObject();
+                        }
+                        if (pbr.SpecularColor is { } sc)
+                        {
+                            w.WriteStartArray("specularColorFactor"); w.WriteNumberValue(sc.X); w.WriteNumberValue(sc.Y); w.WriteNumberValue(sc.Z); w.WriteEndArray();
+                        }
+                        w.WriteEndObject();
+                    }
+                    if (pbr.SheenColor is { } sh)
+                    {
+                        w.WriteStartObject("KHR_materials_sheen");
+                        w.WriteStartArray("sheenColorFactor"); w.WriteNumberValue(sh.X); w.WriteNumberValue(sh.Y); w.WriteNumberValue(sh.Z); w.WriteEndArray();
+                        w.WriteNumber("sheenRoughnessFactor", pbr.SheenRoughness);
+                        w.WriteEndObject();
+                    }
+                    if (pbr.Transmission is { } tr)
+                    {
+                        w.WriteStartObject("KHR_materials_transmission");
+                        w.WriteNumber("transmissionFactor", tr);
+                        w.WriteEndObject();
+                    }
+                    w.WriteEndObject();
+                }
                 if (n is { } ni)
                 {
                     w.WriteStartObject("normalTexture");
