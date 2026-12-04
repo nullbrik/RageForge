@@ -96,6 +96,7 @@
 
             <Panel IsVisible="{Binding IsModel}" Background="{DynamicResource RfViewport}">
                 <c:ModelViewport Name="Gpu" Meshes="{Binding Meshes}" Scene="{Binding Scene}" IsVisible="{Binding !UseSoftware}" />
+                <c:ViewportLookMenu Target="{Binding #Gpu}" IsVisible="{Binding !UseSoftware}" />
                 <Border Name="Viewport" IsVisible="{Binding UseSoftware}" Background="Transparent" ClipToBounds="True">
                     <Image Source="{Binding Image}" Stretch="Uniform" IsHitTestVisible="False" />
                 </Border>

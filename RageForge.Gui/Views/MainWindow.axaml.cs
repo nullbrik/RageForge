@@ -52,6 +52,15 @@ public partial class MainWindow : Window
         {
             if (Vm is { } model) model.Peds.PoseChanged += PedViewport.RefreshPose;
         };
+        DataContextChanged += (_, _) =>
+        {
+            if (Vm is not { } lookVm) return;
+            PedViewport.WeatherAtmosphere = lookVm.World.AtmosphereFor;
+            PedViewport.PropertyChanged += (_, e) =>
+            {
+                if (e.Property == RageForge.Gui.Controls.ModelViewport.LightingPresetProperty) _ = lookVm.World.LoadWeatherAsync();
+            };
+        };
         WorldViewport.SceneLost += () => Avalonia.Threading.Dispatcher.UIThread.Post(() => Vm?.World.Reload());
         WorldViewport.StatsUpdated += text => Avalonia.Threading.Dispatcher.UIThread.Post(() => WorldStats.Text = text);
         GameWorldViewport.SceneLost += () => Avalonia.Threading.Dispatcher.UIThread.Post(() => Vm?.GameWorld.Reload());
