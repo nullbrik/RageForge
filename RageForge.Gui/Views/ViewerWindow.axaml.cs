@@ -21,10 +21,12 @@ public partial class ViewerWindow : Window
 
     private Point? _lastDrag;
     private double _textureZoom = 1;
+    private readonly RageForge.Gui.Controls.ViewportPair _pair;
 
     public ViewerWindow()
     {
         InitializeComponent();
+        _pair = new RageForge.Gui.Controls.ViewportPair(Gpu, GpuD3D12, ViewerLookMenu, () => Vm?.Scene is not null && !GpuD3D12.SupportsScenes);
         ResetViewButton.Click += (_, _) =>
         {
             Gpu.ResetView();
@@ -36,11 +38,15 @@ public partial class ViewerWindow : Window
         DataContextChanged += (_, _) =>
         {
             if (Vm is not { } vm) return;
+            vm.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(PreviewViewModel.Scene)) _pair.Apply();
+            };
             vm.PropertyChanged += async (_, e) =>
             {
                 if (e.PropertyName != nameof(PreviewViewModel.IsModel) || !vm.IsModel) return;
                 await Task.Delay(2000);
-                if (!Gpu.IsReady && ViewerD3D12Toggle.IsChecked != true)
+                if (_pair.UsesLegacy && !Gpu.IsReady)
                     vm.UseSoftware = true;
             };
         };

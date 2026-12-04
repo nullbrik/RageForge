@@ -25,11 +25,16 @@ public partial class App : Application
         {
             desktop.Exit += (_, _) => RageForge.Gta6.Rpf9.TocCipher.Shutdown();
             var args = desktop.Args ?? [];
+            if (Option(args, "--viewport") is { } viewport)
+                RageForge.Gui.Controls.ViewportPreference.Force(viewport is "gl" or "opengl");
             if (HasDirectOpen(args))
             {
                 CrashLog.Install();
                 LegacyFiles.Clean();
-                IGameSource source = Array.IndexOf(args, "--gta5-stream") >= 0
+                string? game = Option(args, "--game");
+                IGameSource source = game == "rdr2"
+                    ? new Rdr2Source(GameFolders.Get(GameKind.Rdr2) ?? string.Empty)
+                    : Array.IndexOf(args, "--gta5-stream") >= 0 || game == "gta5"
                     ? new Gta5Source(GameFolders.Get(GameKind.Gta5) ?? string.Empty)
                     : new Gta6Source(GameFolders.Get(GameKind.Gta6) ?? string.Empty);
                 desktop.MainWindow = CreateMainWindow(source, args);

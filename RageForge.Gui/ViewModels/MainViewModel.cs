@@ -675,12 +675,35 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
 
     public void OpenByName(string name)
     {
-        if (Gta6?.FindByName(name) is not { } hit)
+        if (Gta6 is null)
+        {
+            _ = OpenBySearchAsync(name);
+            return;
+        }
+        if (Gta6.FindByName(name) is not { } hit)
         {
             Status = $"'{name}' is not in the index.";
             return;
         }
         Open(RowItem.ForEntry(hit));
+    }
+
+    private async Task OpenBySearchAsync(string name)
+    {
+        var node = new TreeNode { Kind = NodeKind.Search, Name = $"Search \"{name}\"", Query = name };
+        for (int attempt = 0; attempt < 120; attempt++)
+        {
+            var (rows, _) = await Task.Run(() => Source.BuildRows(node, [], string.Empty, SortColumn, false, MaxRows, CancellationToken.None));
+            var hit = rows.FirstOrDefault(r => r.Folder is null && Path.GetFileNameWithoutExtension(r.Name).Equals(name, StringComparison.OrdinalIgnoreCase))
+                ?? rows.FirstOrDefault(r => r.Folder is null && r.Name.StartsWith(name, StringComparison.OrdinalIgnoreCase));
+            if (hit is not null)
+            {
+                Open(hit);
+                return;
+            }
+            await Task.Delay(1000);
+        }
+        Status = $"'{name}' was not found.";
     }
 
     public void ShowProperties(RowItem? row)

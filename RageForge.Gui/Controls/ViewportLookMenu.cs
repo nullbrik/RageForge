@@ -9,10 +9,10 @@ namespace RageForge.Gui.Controls;
 
 public sealed class ViewportLookMenu : Button
 {
-    public static readonly StyledProperty<ModelViewport?> TargetProperty =
-        AvaloniaProperty.Register<ViewportLookMenu, ModelViewport?>(nameof(Target));
+    public static readonly StyledProperty<IViewportLook?> TargetProperty =
+        AvaloniaProperty.Register<ViewportLookMenu, IViewportLook?>(nameof(Target));
 
-    public ModelViewport? Target
+    public IViewportLook? Target
     {
         get => GetValue(TargetProperty);
         set => SetValue(TargetProperty, value);
@@ -87,13 +87,15 @@ public sealed class ViewportLookMenu : Button
         flyout.Items.Add(Toggle("Game materials", target.GameMaterials, on => target.GameMaterials = on, target));
         flyout.Items.Add(Toggle("Physical sky", target.PhysicalSky, on => target.PhysicalSky = on, target));
         flyout.Items.Add(Toggle("Screen occlusion", target.ScreenOcclusion, on => target.ScreenOcclusion = on, target));
+        flyout.Items.Add(new Separator());
+        flyout.Items.Add(Toggle("Legacy OpenGL viewport", ViewportPreference.LegacyOpenGl, on => ViewportPreference.LegacyOpenGl = on, target));
         flyout.ShowAt(this);
     }
 
-    private static string SlotText(ModelViewport target) =>
+    private static string SlotText(IViewportLook target) =>
         target.SlotCount == 0 ? "none" : $"{((target.Slot % target.SlotCount) + target.SlotCount) % target.SlotCount + 1} / {target.SlotCount}";
 
-    private static MenuItem Toggle(string label, bool value, Action<bool> set, ModelViewport target)
+    private static MenuItem Toggle(string label, bool value, Action<bool> set, IViewportLook target)
     {
         var item = new MenuItem { Header = label, ToggleType = MenuItemToggleType.CheckBox, IsChecked = value };
         item.Click += (_, _) => { set(!value); target.RequestNextFrameRendering(); };

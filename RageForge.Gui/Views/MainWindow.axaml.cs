@@ -17,6 +17,10 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
 
+        _pedPair = new RageForge.Gui.Controls.ViewportPair(PedViewport, PedD3D12Viewport, PedLookMenu);
+        MenuLegacyViewport.IsChecked = RageForge.Gui.Controls.ViewportPreference.LegacyOpenGl;
+        MenuLegacyViewport.Click += (_, _) => RageForge.Gui.Controls.ViewportPreference.LegacyOpenGl = MenuLegacyViewport.IsChecked;
+        RageForge.Gui.Controls.ViewportPreference.Changed += () => MenuLegacyViewport.IsChecked = RageForge.Gui.Controls.ViewportPreference.LegacyOpenGl;
         MenuOpenFolder.Click += async (_, _) => await PickGameFolderAsync();
         MenuOpenFile.Click += async (_, _) => await PickFilesAsync();
         DragDrop.SetAllowDrop(this, true);
@@ -94,6 +98,10 @@ public partial class MainWindow : Window
             PedViewport.PropertyChanged += (_, e) =>
             {
                 if (e.Property == RageForge.Gui.Controls.ModelViewport.LightingPresetProperty) _ = lookVm.World.LoadWeatherAsync();
+            };
+            PedD3D12Viewport.PropertyChanged += (_, e) =>
+            {
+                if (e.Property == RageForge.Gui.Controls.D3D12Viewport.LightingPresetProperty) _ = lookVm.World.LoadWeatherAsync();
             };
         };
         WorldViewport.SceneLost += () => Avalonia.Threading.Dispatcher.UIThread.Post(() => Vm?.World.Reload());
@@ -173,6 +181,10 @@ public partial class MainWindow : Window
     }
 
     private MainViewModel? Vm => DataContext as MainViewModel;
+
+    private readonly RageForge.Gui.Controls.ViewportPair _pedPair;
+
+    public RageForge.Gui.Controls.ViewportPair PedViewports => _pedPair;
 
     public string WorldExposureMode
     {

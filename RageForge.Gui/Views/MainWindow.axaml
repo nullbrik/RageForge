@@ -44,6 +44,8 @@
             </MenuItem>
             <MenuItem Header="_View">
                 <MenuItem Header="_Dark theme" ToggleType="CheckBox" IsChecked="{Binding IsDark}" />
+                <MenuItem Header="_Legacy OpenGL viewport" Name="MenuLegacyViewport" ToggleType="CheckBox"
+                          ToolTip.Tip="Draw 3D views with the old OpenGL viewport instead of the Direct3D 12 renderer" />
                 <Separator />
                 <MenuItem Header="_Time of day" IsVisible="{Binding IsNativeWorld}">
                     <MenuItem Header="_Dawn" ToggleType="Radio" GroupName="TimeOfDay" IsChecked="{Binding World.IsDawn, Mode=OneWay}"
@@ -328,8 +330,6 @@
                     <TextBox Text="{Binding Search}" PlaceholderText="Search characters (cs_danny, legacy, armadillo...)" />
                     <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding Filters}" SelectedItem="{Binding Filter}"
                               ToolTip.Tip="Show people, animals or both" />
-                    <CheckBox Name="PedD3D12Toggle" Content="D3D12 renderer (preview)"
-                              ToolTip.Tip="Draw the character with the new Direct3D 12 renderer instead of the OpenGL viewport" />
                 </StackPanel>
                 <TextBlock DockPanel.Dock="Bottom" Text="{Binding ListInfo}" Foreground="{DynamicResource RfSubtle}" Margin="8,4" />
                 <ListBox Name="PedList" ItemsSource="{Binding Peds}" SelectedItem="{Binding SelectedPed}" Classes="details"
@@ -347,11 +347,9 @@
             </DockPanel>
             <GridSplitter Grid.Column="1" Width="1" Background="{DynamicResource RfBorder}" ResizeDirection="Columns" />
             <Panel Grid.Column="2" Background="{DynamicResource RfViewport}">
-                <c:ModelViewport Name="PedViewport" Meshes="{Binding Meshes}" HairLighting="{Binding HairLighting}" IsVisible="{Binding !#PedD3D12Toggle.IsChecked}" />
-                <c:D3D12Viewport Name="PedD3D12Viewport" IsVisible="{Binding #PedD3D12Toggle.IsChecked}" Meshes="{Binding Meshes}" HairLighting="{Binding HairLighting}"
-                                 ViewMode="{Binding #PedViewport.ViewMode}" LightingPreset="{Binding #PedViewport.LightingPreset}" PhysicalSky="{Binding #PedViewport.PhysicalSky}"
-                                 ScreenOcclusion="{Binding #PedViewport.ScreenOcclusion}" GameMaterials="{Binding #PedViewport.GameMaterials}" />
-                <c:ViewportLookMenu Target="{Binding #PedViewport}" />
+                <c:ModelViewport Name="PedViewport" Meshes="{Binding Meshes}" HairLighting="{Binding HairLighting}" IsVisible="False" />
+                <c:D3D12Viewport Name="PedD3D12Viewport" Meshes="{Binding Meshes}" HairLighting="{Binding HairLighting}" />
+                <c:ViewportLookMenu Name="PedLookMenu" />
                 <DockPanel HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,12,0,12">
                     <DockPanel.Styles>
                         <Style Selector="ToggleButton.ntab">
