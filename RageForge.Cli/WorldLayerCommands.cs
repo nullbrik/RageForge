@@ -20,7 +20,7 @@ static partial class WorldLayerCommands
             "lights" => (root, index, output) => Lights(root, index, output, Area(args, 3)),
             "placements" => (root, index, output) => Placements(root, index, output, Area(args, 3)),
             "collision" => (root, index, output) => Collision(root, index, output, Area(args, 3)),
-            _ => null,
+            _ => PopulationCommand(args),
         };
         if (command is null) return null;
         string root = args[1], output = args[2];
@@ -745,6 +745,7 @@ static partial class WorldLayerCommands
         Console.WriteLine("  rageforge lights <game> <out> [x y r]         distant and LOD lights, placed archetype lights (with an area)");
         Console.WriteLine("  rageforge records <game> <out> [x y r]        occluders, reflection probes, scenarios, cover points, elevators, car parks");
         Console.WriteLine("  rageforge timecycle <game> <out>              weather types resolved with their modifiers, time samples");
+        PrintPopulationUsage();
         Console.WriteLine("  rageforge world <game> <out> [x y r]          all of the above, one folder per layer");
     }
 
@@ -765,6 +766,15 @@ static partial class WorldLayerCommands
         Step("records", f => Records(root, index, f, area));
         Step("placements", f => Placements(root, index, f, area));
         Step("collision", f => Collision(root, index, f, area));
+        Step("navmesh", f => NavMeshes(root, index, f, area, false));
+        Step("pavement", f => PavementLayer(root, index, f, area));
+        Step("schedules", f => Schedules(root, index, f, area));
+        Step("popzones", f => PopZoneTables(root, index, f));
+        Step("scenarios", f => Scenarios(root, index, f, area));
+        Step("cover-points", f => Cover(root, index, f, area));
+        Step("car-parks", f => CarParkLayer(root, index, f, area));
+        Step("elevators", f => ElevatorLayer(root, index, f, area));
+        Step("sector-grid", f => SectorGrids(root, index, f));
         return failed == 0 ? 0 : 1;
     }
 
