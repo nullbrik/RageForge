@@ -66,6 +66,10 @@
                 </MenuItem>
                 <MenuItem Header="Show _water" ToggleType="CheckBox" IsVisible="{Binding IsNativeWorld}" IsChecked="{Binding World.ShowWater, Mode=OneWay}"
                           Command="{Binding World.ToggleWaterCommand}" />
+                <MenuItem Header="Show _navmesh" ToggleType="CheckBox" IsVisible="{Binding IsNativeWorld}" IsChecked="{Binding World.ShowNavMesh, Mode=OneWay}"
+                          Command="{Binding World.ToggleNavMeshCommand}" />
+                <MenuItem Header="Navmesh _roads only" ToggleType="CheckBox" IsVisible="{Binding IsNativeWorld}" IsChecked="{Binding World.NavMeshRoadsOnly, Mode=OneWay}"
+                          Command="{Binding World.ToggleNavMeshRoadsCommand}" />
                 <MenuItem Header="_Time of day" IsVisible="{Binding !IsNativeWorld}">
                     <MenuItem Header="_Dawn" ToggleType="Radio" GroupName="GameTimeOfDay" IsChecked="{Binding GameWorld.IsDawn, Mode=OneWay}"
                               Command="{Binding GameWorld.SetTimeCommand}" CommandParameter="dawn" />
