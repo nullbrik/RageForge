@@ -95,6 +95,12 @@ public static class PedAssembler
                         (m.SkinDetailNormal, m.SkinDetailControl) = sheets;
                     }
                 }
+                if (slot == PedSlot.Eyes && !m.Strands && m.Pass is not (MaterialPass.Alpha or MaterialPass.Decal))
+                {
+                    m.Cornea = true;
+                    m.TextureCutout = false;
+                    if (m.TextureParams.FirstOrDefault(p => p.Param == SpecularParam) is { Hash: not 0 } eyeSpec && catalog.Decode(eyeSpec.Hash) is { } eyeRough) m.SpecularMap = eyeRough;
+                }
                 if (m.Texture is not null) continue;
                 if (slot == PedSlot.Head && faceTexture is { } tex)
                 {
