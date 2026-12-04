@@ -55,6 +55,9 @@ if (AudioCommands.Run(args) is { } audioResult)
 if (Gta5Commands.Run(args) is { } gta5Result)
     return gta5Result;
 
+if (Rdr2Commands.Run(args) is { } rdr2Result)
+    return rdr2Result;
+
 if (UserCommands.Run(args) is { } userResult)
     return userResult;
 
@@ -225,6 +228,8 @@ Console.WriteLine();
 AudioCommands.PrintUsage();
 Console.WriteLine();
 Gta5Commands.PrintUsage();
+Console.WriteLine();
+Rdr2Commands.PrintUsage();
 return args.Length == 0 ? 0 : 1;
 
 sealed class SyncProgress(Action<string> report) : IProgress<string>
