@@ -393,6 +393,20 @@
                                         </StackPanel>
                                     </Border>
                                 </StackPanel>
+                                <StackPanel>
+                                    <ToggleButton Name="PoseSection" Classes="section" IsChecked="False">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <TextBlock Classes="arrow" />
+                                            <TextBlock Text="Pose" FontWeight="SemiBold" />
+                                        </StackPanel>
+                                    </ToggleButton>
+                                    <Border Classes="sectionBody" IsVisible="{Binding #PoseSection.IsChecked}">
+                                        <StackPanel Spacing="4">
+                                            <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding PosePresets}" SelectedItem="{Binding SelectedPose}" FontSize="12" />
+                                            <TextBlock Text="{Binding PoseInfo}" Foreground="#9A9A9A" FontSize="11" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
                                 <StackPanel IsVisible="{Binding HasBodyShapes}">
                                     <ToggleButton Name="BodySection" Classes="section" IsChecked="False">
                                         <StackPanel Orientation="Horizontal" Spacing="6">
