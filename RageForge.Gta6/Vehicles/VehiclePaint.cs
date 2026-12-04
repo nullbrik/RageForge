@@ -70,6 +70,15 @@ public sealed class VehiclePaint
     public IReadOnlyDictionary<uint, VehicleColourRecord> ColourRecords { get; init; } = new Dictionary<uint, VehicleColourRecord>();
     public IReadOnlyDictionary<uint, VehicleSurface> Surfaces { get; init; } = new Dictionary<uint, VehicleSurface>();
     public IReadOnlyDictionary<uint, VehicleCoat> Coats { get; init; } = new Dictionary<uint, VehicleCoat>();
+    public VehicleLookLibrary? Looks { get; init; }
+
+    public PartLook[]? Look(VehiclePart[] set, IEnumerable<uint> configurationParts, Func<uint, uint[]?>? own = null)
+    {
+        if (Looks is not { } library) return null;
+        var look = library.Base(set);
+        library.Apply(look, library.Modifiers(own ?? (_ => null), configurationParts), Coats.Keys.ToHashSet());
+        return look;
+    }
 
     private static string Key(uint hash) => FieldNames.Of(hash);
 
@@ -158,13 +167,17 @@ public sealed class VehiclePaint
         var surfaces = new ConcurrentDictionary<uint, VehicleSurface>();
         var coats = new ConcurrentDictionary<uint, VehicleCoat>();
         var parts = new ConcurrentDictionary<ulong, VehiclePart[]>();
+        var looks = new ConcurrentBag<VehicleLookLibrary>();
         Parallel.ForEach(index.Where(e => e.Kind == ResourceKind.Resource && e.Sub == "7a" && e.Archive is "packs.rpf" or "data.rpf"), e =>
         {
             try
             {
                 var r = e.Load(Path.Combine(gameRoot, e.Archive), withGfx: false);
                 if (e.Archive == "data.rpf")
+                {
                     ReadLibrary(r, colours, records, surfaces, coats);
+                    if (VehicleLookLibrary.Read(new MetaReader(r)) is { } look) looks.Add(look);
+                }
                 else
                     foreach (var (k, v) in ReadParts(r)) parts.TryAdd(k, v);
             }
@@ -180,6 +193,7 @@ public sealed class VehiclePaint
             ColourRecords = new Dictionary<uint, VehicleColourRecord>(records),
             Surfaces = new Dictionary<uint, VehicleSurface>(surfaces),
             Coats = new Dictionary<uint, VehicleCoat>(coats),
+            Looks = looks.OrderByDescending(l => l.Colours.Count).FirstOrDefault(),
         };
     }
 
