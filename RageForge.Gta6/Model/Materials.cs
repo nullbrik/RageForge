@@ -246,7 +246,7 @@ public static class Materials
         for (int k = 0; k < count; k++)
         {
             if (r.SysOff(r.U64(arrayOff + 8 * k)) is not { } s) continue;
-            yield return $"shader {k} name 0x{r.U32(s):x8} pass {(s + 0x3c < r.Sys.Length ? r.Sys[s + 0x3c] : 0)}";
+            yield return $"shader {k} name {Names.NameDictionary.Current.Label(r.U32(s), Names.NameContext.Shader)} pass {(s + 0x3c < r.Sys.Length ? r.Sys[s + 0x3c] : 0)}";
             if (r.SysOff(r.U64(s + 0x20)) is not { } pars || r.SysOff(r.U64(s + 0x10)) is not { } slots) continue;
             int n = pars + 1 < r.Sys.Length ? r.Sys[pars + 1] : 0;
             for (int i = 0; i < n; i++)
@@ -272,7 +272,7 @@ public static class Materials
                     int v = slots + (int)code * 2;
                     what = $"value ({r.F32(v):0.####}, {r.F32(v + 4):0.####}, {r.F32(v + 8):0.####}, {r.F32(v + 12):0.####})";
                 }
-                yield return $"  param 0x{name:x8} code {code}: {what}";
+                yield return $"  param {Names.NameDictionary.Current.Label(name, Names.NameContext.Param)} code {code}: {what}";
             }
         }
     }

@@ -489,7 +489,7 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
 
     private static (string Summary, string Body) DescribePlacement(RageForge.Gta6.World.MapPlacement mp, IReadOnlyDictionary<uint, string>? names)
     {
-        string N(uint h) => names is not null && names.TryGetValue(h, out var n) ? n : $"0x{h:x8}";
+        string N(uint h) => names is not null && names.TryGetValue(h, out var n) ? n : RageForge.Gta6.Names.NameDictionary.Current.Label(h, RageForge.Gta6.Names.NameContext.Asset);
         int resolved = names is null ? 0 : mp.Entities.Count(x => names.ContainsKey(x.Archetype));
         string summary = mp.IsInterior
             ? $"Interior    {mp.Entities.Count:N0} objects ({resolved:N0} with a known model)    {mp.Rooms.Count} rooms    {mp.PortalCount} portals    {mp.EntitySets.Count} entity sets"
@@ -500,8 +500,8 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
         sb.AppendLine();
         if (mp.IsInterior)
         {
-            sb.AppendLine("Rooms:        " + string.Join("  ", mp.Rooms.Select(r => $"0x{r.Name:x8}")));
-            sb.AppendLine("Entity sets:  " + string.Join("  ", mp.EntitySets.Select(s => $"0x{s.Name:x8}")));
+            sb.AppendLine("Rooms:        " + string.Join("  ", mp.Rooms.Select(r => RageForge.Gta6.Names.NameDictionary.Current.Label(r.Name))));
+            sb.AppendLine("Entity sets:  " + string.Join("  ", mp.EntitySets.Select(s => RageForge.Gta6.Names.NameDictionary.Current.Label(s.Name))));
             sb.AppendLine();
         }
         sb.AppendLine($"{"#",5}  {"Model",-48} {"Position (x, y, z)",-30} {"Rotation (x, y, z, w)",-30} Scale");

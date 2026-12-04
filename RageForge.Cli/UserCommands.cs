@@ -122,7 +122,7 @@ static class UserCommands
                 + $" ({mp.Entities.Select(x => x.Archetype).Distinct().Count(models.ContainsKey):N0} found), {mp.Rooms.Count} rooms, {mp.PortalCount} portals, {mp.EntitySets.Count} entity sets");
             if (e.HasBounds) Console.WriteLine($"Centre ({e.Bounds.X:F1}, {e.Bounds.Y:F1}, {e.Bounds.Z:F1}), radius {e.Bounds.W:F0} m");
             foreach (var g in mp.Entities.GroupBy(x => x.Archetype).OrderByDescending(g => g.Count()).Take(15))
-                Console.WriteLine($"  {g.Count(),5} x {(models.TryGetValue(g.Key, out var m) ? m.Name : $"0x{g.Key:x8}")}");
+                Console.WriteLine($"  {g.Count(),5} x {(models.TryGetValue(g.Key, out var m) ? m.Name : RageForge.Gta6.Names.NameDictionary.Current.Label(g.Key, RageForge.Gta6.Names.NameContext.Asset))}");
             return 0;
         }
         if (e.Tag == "td")
