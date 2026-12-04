@@ -1,6 +1,5 @@
 /* RAGEFORGE - TTPF Decoder */
 
-using System.Buffers.Binary;
 using System.Numerics;
 using RageForge.Core.Imaging;
 
@@ -14,6 +13,17 @@ public readonly struct DecodedTexture
     public required uint Mip { get; init; }
     public ulong Key { get; init; }
     public MipChain? Blocks { get; init; }
+}
+
+public sealed class TextureLevels
+{
+    public required TtpfFormat Format { get; init; }
+    public required uint Width { get; init; }
+    public required uint Height { get; init; }
+    public required uint FirstMip { get; init; }
+    public required bool Volume { get; init; }
+    public required bool Cube { get; init; }
+    public required byte[][][] Levels { get; init; }
 }
 
 public static class TtpfDecoder
@@ -108,7 +118,7 @@ public static class TtpfDecoder
             ?? throw new NotSupportedException($"tile mode {texture.TileMode} / {texture.FormatName} not supported.");
         if (mip >= layout.Mips.Length)
             throw new ArgumentOutOfRangeException(nameof(mip));
-        if (slice >= layout.Slices)
+        if (slice >= layout.SlicesAt((int)mip))
             throw new ArgumentOutOfRangeException(nameof(slice));
 
         uint mw = Math.Max(texture.Width >> (int)mip, 1);
@@ -130,23 +140,69 @@ public static class TtpfDecoder
         return DecodeSlice(texture, data, mip, slice);
     }
 
-    public static (float[] Values, int Channels, uint Width, uint Height, uint Depth) DecodeFloats(TtpfStore store, TtpfTexture texture)
+    public static (float[] Values, int Channels, uint Width, uint Height, uint Depth) DecodeFloats(TtpfStore store, TtpfTexture texture) => DecodeFloats(store, texture, 0);
+
+    public static (float[] Values, int Channels, uint Width, uint Height, uint Depth) DecodeFloats(TtpfStore store, TtpfTexture texture, uint wantMip)
     {
-        int channels = texture.Format switch { TtpfFormat.Rgba16F => 4, TtpfFormat.R16F => 1, _ => throw new NotSupportedException($"{texture.FormatName} is not a float format.") };
+        var fmt = texture.Format.ToTexel();
+        if (fmt.FloatChannels() == 0)
+            throw new NotSupportedException($"{texture.FormatName} is not a float format.");
         var (data, mip) = Read(store, texture, 0);
+        mip = Math.Max(mip, wantMip);
         var layout = texture.Layout!;
+        if (mip >= layout.Mips.Length)
+            throw new ArgumentOutOfRangeException(nameof(wantMip));
         uint w = Math.Max(texture.Width >> (int)mip, 1), h = Math.Max(texture.Height >> (int)mip, 1);
-        var values = new List<float>((int)(w * h * layout.Slices * channels));
-        for (uint s = 0; s < layout.Slices; s++)
-        {
-            var linear = layout.UntileSlice(data, (int)mip, s);
-            for (int k = 0; k + 1 < linear.Length && values.Count < (s + 1) * w * h * channels; k += 2)
-                values.Add((float)BitConverter.UInt16BitsToHalf(BinaryPrimitives.ReadUInt16LittleEndian(linear.AsSpan(k))));
-        }
-        return ([.. values], channels, w, h, layout.Slices);
+        uint slices = layout.SlicesAt((int)mip);
+        var values = new List<float>();
+        int channels = fmt.FloatChannels();
+        for (uint s = 0; s < slices; s++)
+            values.AddRange(TexelDecoder.ToFloats(fmt, layout.UntileSlice(data, (int)mip, s), w, h).Values);
+        return ([.. values], channels, w, h, slices);
     }
 
-    public static byte[] ToRgba(TtpfFormat fmt, byte[] data, uint w, uint h) => TexelDecoder.ToRgba(fmt.ToTexel(), data, w, h);
+    public static TextureLevels ReadLevels(TtpfStore store, TtpfTexture texture)
+    {
+        var (data, mip) = Read(store, texture, 0);
+        var layout = texture.Layout!;
+        var levels = new List<byte[][]>();
+        for (int m = (int)mip; m < layout.Mips.Length; m++)
+        {
+            var slices = new byte[layout.SlicesAt(m)][];
+            for (uint s = 0; s < slices.Length; s++)
+                slices[s] = layout.UntileSlice(data, m, s);
+            levels.Add(slices);
+        }
+        return new TextureLevels
+        {
+            Format = texture.Format,
+            Width = Math.Max(texture.Width >> (int)mip, 1),
+            Height = Math.Max(texture.Height >> (int)mip, 1),
+            FirstMip = mip,
+            Volume = layout.IsVolume,
+            Cube = texture.IsCube && layout.Slices % 6 == 0,
+            Levels = [.. levels],
+        };
+    }
+
+    public static byte[] ToRgba(TtpfFormat fmt, byte[] data, uint w, uint h)
+    {
+        var rgba = TexelDecoder.ToRgba(fmt.ToTexel(), data, w, h);
+        if (fmt == TtpfFormat.Bc5)
+            ReconstructNormalZ(rgba);
+        return rgba;
+    }
+
+    public static void ReconstructNormalZ(Span<byte> rgba)
+    {
+        for (int i = 0; i + 3 < rgba.Length; i += 4)
+        {
+            float x = rgba[i] * (2f / 255f) - 1f;
+            float y = rgba[i + 1] * (2f / 255f) - 1f;
+            float z = MathF.Sqrt(MathF.Max(1f - x * x - y * y, 0f));
+            rgba[i + 2] = (byte)(Math.Clamp(z * 0.5f + 0.5f, 0f, 1f) * 255f + 0.5f);
+        }
+    }
 
     private static uint DivCeil(uint a, uint b) => (a + b - 1) / b;
 }
