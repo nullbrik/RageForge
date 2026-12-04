@@ -1,4 +1,4 @@
-/* RAGEFORGE - Materials */
+﻿/* RAGEFORGE - Materials */
 
 using RageForge.Gta6.Carve;
 using RageForge.Gta6.Ttpf;
@@ -235,6 +235,29 @@ public static class Materials
         if (mask < 0) return null;
         var layers = streamed.Where(t => IsSrgbFormat(t.Dxgi)).Select(t => t.Hash).Distinct().Take(MaxTerrainLayers).ToArray();
         return layers.Length >= 2 ? new TerrainMaterial(streamed[mask].Hash, layers) : null;
+    }
+
+    public readonly record struct TextureSlot(int Shader, uint ShaderName, uint Param, ulong Texture);
+
+    public static List<TextureSlot> TextureSlots(RageResource r)
+    {
+        var result = new List<TextureSlot>();
+        var (arrayOff, count) = FindShaderArray(r);
+        var embedded = count > 0 && FindEmbeddedDictionary(r, arrayOff, count) is { } txd ? EmbeddedTextures.Read(r, txd) : [];
+        for (int k = 0; k < count; k++)
+        {
+            if (r.SysOff(r.U64(arrayOff + 8 * k)) is not { } s || r.SysOff(r.U64(s + 0x20)) is not { } pars || r.SysOff(r.U64(s + 0x10)) is not { } slots) continue;
+            int n = pars + 1 < r.Sys.Length ? r.Sys[pars + 1] : 0;
+            for (int i = 0; i < n; i++)
+            {
+                int ent = pars + 8 + 8 * i;
+                uint name = r.U32(ent), code = r.U32(ent + 4);
+                if (code % 4 != 0 || slots + (long)code * 2 + 8 > r.Sys.Length || r.SysOff(r.U64(slots + (int)code * 2)) is not { } tp || embedded.ContainsKey(tp)) continue;
+                if (tp + 0x38 <= r.Sys.Length && r.SysOff(r.U64(tp + 0x30)) is { } rf && rf + 0x14 <= r.Sys.Length && r.U64(rf + 8) is var h and not 0)
+                    result.Add(new TextureSlot(k, r.U32(s), name, h));
+            }
+        }
+        return result;
     }
 
     public static IEnumerable<string> Describe(RageResource r, TextureCatalog? catalog)

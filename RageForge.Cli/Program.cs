@@ -37,6 +37,9 @@ if (MediaCommands.Run(args) is { } mediaResult)
 if (NamesCommands.Run(args) is { } namesResult)
     return namesResult;
 
+if (TextureCommands.Run(args) is { } textureResult)
+    return textureResult;
+
 if (Gta5Commands.Run(args) is { } gta5Result)
     return gta5Result;
 
@@ -190,6 +193,8 @@ Console.WriteLine();
 MediaCommands.PrintUsage();
 Console.WriteLine();
 NamesCommands.PrintUsage();
+Console.WriteLine();
+TextureCommands.PrintUsage();
 Console.WriteLine();
 Gta5Commands.PrintUsage();
 return args.Length == 0 ? 0 : 1;
