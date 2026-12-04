@@ -21,10 +21,10 @@ jobs:
         run: echo "VERSION=$($env:GITHUB_REF_NAME.TrimStart('v'))" >> $env:GITHUB_ENV
 
       - name: Publish GUI (win-x64)
-        run: dotnet publish src/RageForge.Gui -c Release -r win-x64 -p:Version=${{ env.VERSION }} --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:TreatWarningsAsErrors=false -o publish/gui
+        run: dotnet publish RageForge.Gui -c Release -r win-x64 -p:Version=${{ env.VERSION }} --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:TreatWarningsAsErrors=false -o publish/gui
 
       - name: Publish CLI (win-x64)
-        run: dotnet publish src/RageForge.Cli -c Release -r win-x64 -p:Version=${{ env.VERSION }} --self-contained true -p:PublishSingleFile=true -p:TreatWarningsAsErrors=false -o publish/cli
+        run: dotnet publish RageForge.Cli -c Release -r win-x64 -p:Version=${{ env.VERSION }} --self-contained true -p:PublishSingleFile=true -p:TreatWarningsAsErrors=false -o publish/cli
 
       - name: Package
         shell: pwsh

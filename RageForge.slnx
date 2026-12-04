@@ -1,9 +1,7 @@
 <Solution>
-  <Folder Name="/src/">
-    <Project Path="src/RageForge.Cli/RageForge.Cli.csproj" />
-    <Project Path="src/RageForge.Core/RageForge.Core.csproj" />
-    <Project Path="src/RageForge.Gta5/RageForge.Gta5.csproj" />
-    <Project Path="src/RageForge.Gta6/RageForge.Gta6.csproj" />
-    <Project Path="src/RageForge.Gui/RageForge.Gui.csproj" />
-  </Folder>
+  <Project Path="RageForge.Cli/RageForge.Cli.csproj" />
+  <Project Path="RageForge.Core/RageForge.Core.csproj" />
+  <Project Path="RageForge.Gta5/RageForge.Gta5.csproj" />
+  <Project Path="RageForge.Gta6/RageForge.Gta6.csproj" />
+  <Project Path="RageForge.Gui/RageForge.Gui.csproj" />
 </Solution>

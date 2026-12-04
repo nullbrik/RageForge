@@ -65,7 +65,7 @@ size. `Rpf9Archive` can load the raw TOC bytes for display; it does not transfor
 
 ## Carving
 
-`src/RageForge.Gta6/Carve/Rpf9Carver.cs`:
+`RageForge.Gta6/Carve/Rpf9Carver.cs`:
 
 1. `DataStart` reads the header and returns `align16(64 + toc_end)`, or nothing when the magic
    is wrong, the file is shorter than the header or the TOC runs past the end of the file. In
@@ -87,5 +87,5 @@ a stream cut by the end of file, and a data area made entirely of random bytes.
 ## TTPF
 
 `data/ttdb/*.ttpf` texture stores use a separate container, magic `RDS5` (`52 44 53 35`). They
-are parsed by `src/RageForge.Gta6/Ttpf` (store layout, AMD Gfx10/RDNA2 detiling, BC1–BC7 and
+are parsed by `RageForge.Gta6/Ttpf` (store layout, AMD Gfx10/RDNA2 detiling, BC1–BC7 and
 Xbox BCPack decoding) and decoded in memory for display.
