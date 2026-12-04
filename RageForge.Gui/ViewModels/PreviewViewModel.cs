@@ -1,4 +1,4 @@
-/* RAGEFORGE - Preview View Model */
+﻿/* RAGEFORGE - Preview View Model */
 
 using System.Collections.ObjectModel;
 using System.IO;
@@ -369,6 +369,19 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
                 return;
             }
         }
+        if (e.Kind == ResourceKind.Resource && e.Sub == "7a" && !Categorizer.IsModel(e.Category))
+        {
+            var strings = await Task.Run(() => RageForge.Gta6.Text.TextTable.Parse(e.ReadAll(path)), ct);
+            ct.ThrowIfCancellationRequested();
+            if (strings is { Count: > 0 })
+            {
+                var sb = new StringBuilder();
+                foreach (var (hash, value) in strings)
+                    sb.Append(hash.ToString("x8")).Append("  ").AppendLine(value);
+                ShowText($"Text table    {strings.Count:N0} strings    key joaat(lowercase label)", sb.ToString());
+                return;
+            }
+        }
         if (Categorizer.IsModel(e.Category))
         {
             var catalog = await _catalog();
@@ -444,6 +457,20 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
                     Image = new Bitmap(ms);
                 Mode = PreviewMode.Image;
                 Info = $"{Image.PixelSize.Width} x {Image.PixelSize.Height}  PNG";
+                return;
+
+            case ResourceKind.Rbf:
+                var rbf = await Task.Run(() =>
+                {
+                    try { return RageForge.Gta6.Text.RbfDocument.Convert(data); }
+                    catch (RageForge.Gta6.Text.RbfException ex) { return ("Not decoded: " + ex.Message, null as RageForge.Gta6.Text.RbfStats); }
+                }, ct);
+                ct.ThrowIfCancellationRequested();
+                Text = rbf.Item1.Length > MaxTextBytes ? rbf.Item1[..MaxTextBytes] : rbf.Item1;
+                Mode = PreviewMode.Text;
+                Info = rbf.Item2 is { } st
+                    ? $"RBF binary XML v{st.Version}    root {st.Root}    {st.Elements + st.ValueElements:N0} elements    {RowItem.FormatSize((ulong)data.Length)}"
+                    : $"RBF    {RowItem.FormatSize((ulong)data.Length)}";
                 return;
 
             case ResourceKind.Xml or ResourceKind.Text:

@@ -28,6 +28,9 @@ if (args is ["toc-match", var matchRoot])
 if (args is ["toc", var tocRoot, var tocArchive, ..])
     return TocCommand.Run(tocRoot, tocArchive, args.Contains("--read"));
 
+if (TextCommands.Run(args) is { } textResult)
+    return textResult;
+
 if (Gta5Commands.Run(args) is { } gta5Result)
     return gta5Result;
 
@@ -175,6 +178,8 @@ if (args is ["info", var path])
 }
 
 UserCommands.PrintUsage();
+Console.WriteLine();
+TextCommands.PrintUsage();
 Console.WriteLine();
 Gta5Commands.PrintUsage();
 return args.Length == 0 ? 0 : 1;
