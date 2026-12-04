@@ -38,7 +38,7 @@ public static class PedAssembler
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DecodedTexture Normal, DecodedTexture Control)?> DetailSheets = new();
 
     public static AssembledPed Assemble(string gameRoot, PedCharacter character, TextureCatalog catalog, FacePresets faces, Wardrobe? wardrobe = null, ClothingLibrary? clothing = null,
-        HairLinks? hair = null, SkinMaterials? skinMaterials = null, PedDecorations? decorations = null, SkinOverlays? overlays = null)
+        HairLinks? hair = null, SkinMaterials? skinMaterials = null, PedDecorations? decorations = null, SkinOverlays? overlays = null, PedStitches? stitches = null)
     {
         var pieces = new IReadOnlyList<DecodedMesh>[character.Pieces.Count];
         var skeletons = new List<Skeleton>[character.Pieces.Count];
@@ -86,6 +86,8 @@ public static class PedAssembler
             var skinSpec = (slot is PedSlot.Skin or PedSlot.Head) && skinMaterials?.Of(piece.Material) is { } sm ? sm : ((ulong, ulong)?)null;
             var specular = skinSpec is { } ss && ss.Item1 != 0 ? catalog.Decode(ss.Item1) : null;
             var detail = skinSpec is { } sd && sd.Item2 != 0 ? catalog.Decode(sd.Item2) : null;
+            if (slot == PedSlot.Clothing && clothing is not null && piece.Preset != 0 && clothing.Fabric(piece.Preset) is { } fabric)
+                Fabrics(pieces[i], catalog, fabric, piece.Preset, stitches);
             foreach (var m in pieces[i])
             {
                 if (slot is PedSlot.Skin or PedSlot.Head && !m.Strands)
@@ -393,6 +395,67 @@ public static class PedAssembler
         float rough = Math.Clamp((mean?.Rough ?? 0.5f) * s.RoughnessMultiplier, 0f, 1f);
         float metal = s.MetalFromMap && mean is { } mm ? mm.Metal : s.Metallic;
         return (rough, Math.Clamp(metal, 0f, 1f));
+    }
+
+    public const uint HardAlphaParam = 0xe943_7406;
+    public const uint SheenBlendParam = 0x803a_49c2;
+    public const uint SheenColourParam = 0x574b_9ecb;
+    public const uint SheenRoughnessParam = 0xa199_7d41;
+    private const float SheenFallbackRoughness = 0.55f;
+    private static readonly string[] ClothingShaderNames =
+    [
+        .. new[] { "", "_alpha", "_alpha_blendshape", "_alpha_secmo", "_anisotropy_alpha", "_anisotropy_sheen", "_anisotropy_sheen_secmo", "_blendshape", "_blendshape_cutout", "_cutout", "_cutout_secmo",
+            "_diffraction", "_diffraction_secmo", "_emissive", "_emissive_secmo", "_iridescence", "_iridescence_alpha", "_iridescence_alpha_secmo", "_iridescence_secmo", "_retroreflection",
+            "_retroreflection_secmo", "_secmo" }.Select(v => "ped_standard_muv" + v),
+        "ped_standard_lod_muv", "ped_standard_lod_muv_alpha", "ped_standard_lod_muv_cutout",
+    ];
+    private static readonly HashSet<uint> CutoutShaders = [.. ClothingShaderNames.Where(n => n.Contains("cutout", StringComparison.Ordinal)).Select(RageForge.Core.Hashing.Joaat.Hash)];
+    private static readonly HashSet<uint> GlassShaders = [.. ClothingShaderNames.Where(n => n.Contains("_alpha", StringComparison.Ordinal)).Select(RageForge.Core.Hashing.Joaat.Hash)];
+    private static readonly HashSet<uint> SheenShaders = [.. ClothingShaderNames.Where(n => n.Contains("sheen", StringComparison.Ordinal)).Select(RageForge.Core.Hashing.Joaat.Hash)];
+
+    private static GarmentKind KindOf(uint shader) => CutoutShaders.Contains(shader) ? GarmentKind.Cutout : GlassShaders.Contains(shader) ? GarmentKind.Glass : GarmentKind.Opaque;
+
+    private static float? ConstantOf(DecodedMesh m, uint name, int index = 0) =>
+        m.Constants.TryGetValue(name, out var v) && index < v.Length ? BitConverter.UInt32BitsToSingle(v[index]) : null;
+
+    private static void Fabrics(IReadOnlyList<DecodedMesh> meshes, TextureCatalog catalog, GarmentFabric fabric, uint preset, PedStitches? stitches)
+    {
+        static ulong HashOf(DecodedMesh m, uint param) => m.TextureParams.FirstOrDefault(p => p.Param == param).Hash;
+        foreach (var group in meshes.Where(m => m.Texture is null && !m.Strands).GroupBy(m => (Spec: HashOf(m, SpecularParam), Shade: HashOf(m, MaterialMaskParam), Ids: HashOf(m, MaterialIdParam))))
+        {
+            var (spec, shade, ids) = group.Key;
+            if (spec == 0 && shade == 0) continue;
+            var parts = group.Select(m => new GarmentPart(m, KindOf(m.Shader), ConstantOf(m, HardAlphaParam) ?? 0f)).ToList();
+            var normal = parts.Select(p => p.Mesh.NormalMap).FirstOrDefault(n => n is not null);
+            int shape = HashCode.Combine(preset, parts.Count, parts.Sum(p => p.Mesh.Positions.Count), parts.Sum(p => p.Mesh.Indices.Count), string.Join(",", parts.Select(p => (int)p.Kind)), normal?.Key ?? 0);
+            ulong key = ClothKey ^ 0x0046_4200_0000_0000UL ^ spec ^ (shade * 7) ^ (ids * 31) ^ ((ulong)(uint)shape << 13);
+            var shadeTexture = shade != 0 ? catalog.Decode(shade) : null;
+            if (GarmentBake.Bake(catalog, fabric, parts, spec != 0 ? catalog.Decode(spec) : null, shadeTexture, shadeTexture, ids != 0 ? catalog.Decode(ids) : null, stitches, normal, key) is not { } result)
+                continue;
+            var weave = result.WeaveMap != 0 ? catalog.Decode(result.WeaveMap) : null;
+            foreach (var part in parts)
+            {
+                var m = part.Mesh;
+                Apply(m, result.Colour, key);
+                m.TextureCutout = part.Kind == GarmentKind.Cutout;
+                m.Tint = null;
+                m.VertexTint = null;
+                m.MetalRoughness = result.Surface;
+                if (result.Normal is { } n) m.NormalMap = n;
+                if (weave is not null)
+                {
+                    m.Weave = weave;
+                    m.WeaveSettings = result.Weave;
+                }
+                if (!SheenShaders.Contains(m.Shader)) continue;
+                var colour = fabric.SheenColour is { } sc
+                    ? new System.Numerics.Vector3(GarmentBake.ToLinear((sc & 0xff) / 255f), GarmentBake.ToLinear(((sc >> 8) & 0xff) / 255f), GarmentBake.ToLinear(((sc >> 16) & 0xff) / 255f))
+                    : new System.Numerics.Vector3(ConstantOf(m, SheenColourParam) ?? 1f, ConstantOf(m, SheenColourParam, 1) ?? 1f, ConstantOf(m, SheenColourParam, 2) ?? 1f);
+                float blend = Math.Clamp(fabric.SheenBlend ?? ConstantOf(m, SheenBlendParam) ?? 0.5f, 0f, 1f);
+                m.Sheen = new System.Numerics.Vector4(colour, blend);
+                m.SheenRoughness = Math.Clamp(fabric.SheenRoughness ?? ConstantOf(m, SheenRoughnessParam) ?? SheenFallbackRoughness, 0.08f, 1f);
+            }
+        }
     }
 
     private static DecodedTexture? Garment(DecodedMesh m, TextureCatalog catalog, uint?[] colours, SubSurface[]? surfaces, uint preset, Dictionary<ulong, DecodedTexture?> cache)

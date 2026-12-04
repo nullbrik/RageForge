@@ -1,5 +1,6 @@
 /* RAGEFORGE - Clothing Library */
 
+using RageForge.Core.Hashing;
 using RageForge.Gta6.Carve;
 using RageForge.Gta6.Index;
 using RageForge.Gta6.World;
@@ -7,6 +8,18 @@ using RageForge.Gta6.World;
 namespace RageForge.Gta6.Peds;
 
 public readonly record struct SubSurface(float RoughnessMultiplier, float Metallic, ulong MaterialMap, bool MetalFromMap);
+
+public readonly record struct FabricPlace(float ScaleU, float ScaleV, float Rotation, float ShiftU, float ShiftV);
+
+public sealed record FabricLayer(ulong Mask, uint? Tint, uint? Tint2, float Opacity, float Roughness, float RoughnessOpacity, float Metallic, float MetallicOpacity, bool Invert, FabricPlace Place);
+
+public sealed record FabricPattern(ulong Map, float Opacity, FabricPlace Place, uint?[] Tints, uint?[] Tints2);
+
+public sealed record FabricSub(uint Colour, uint? Colour2, ulong MaterialMap, ulong NormalMap, float Scale, float Rotation, FabricPattern? Pattern, IReadOnlyList<FabricLayer> Layers,
+    float CurvatureBlend, float CurvatureMultiplier, float AbrasionBlend, float RoughnessMultiplier, float Metallic, bool MetalFromMap, float RoughnessBlend);
+
+public sealed record GarmentFabric(IReadOnlyList<FabricSub?> Subs, float AlbedoVariation, float CurvatureMidtone, float AbrasionMidtone, float RoughnessMidtone,
+    float StitchBlend, IReadOnlyList<uint?> StitchTints, uint? SheenColour, float? SheenBlend, float? SheenRoughness);
 
 public sealed class ClothingLibrary
 {
@@ -43,9 +56,13 @@ public sealed class ClothingLibrary
     public const uint Zone = 0x229ac1bf;
     private static readonly uint[] HairSlots = [0x115ff942, 0xb308b4a8, 0xc13c74b5, 0xeda9786c];
 
-    private sealed record Param(uint Name, uint Value, byte Index, byte Sub);
+    public const uint DefaultsRoot = 0xe5f515b3;
+    private const int DefaultFloats = 0, DefaultColours = 1, DefaultInts = 2, DefaultTextures = 3;
+    private static readonly uint[] DefaultLists = [Floats, Colours, Ints, Textures];
 
-    private sealed record Record(uint[] Bases, uint[] Tiles, uint Tile, Param[] Colours, Param[] Floats, Param[] Ints, (uint Name, ulong Value, byte Index, byte Sub)[] Textures);
+    private sealed record Param(uint Name, ulong Value, byte Index, byte Sub);
+
+    private sealed record Record(uint[] Bases, uint[] Tiles, uint Tile, Param[] Colours, Param[] Floats, Param[] Ints, Param[] Textures);
 
     private readonly Dictionary<uint, Record> _bases;
     private readonly Dictionary<uint, Record> _presets;
@@ -54,15 +71,20 @@ public sealed class ClothingLibrary
     private readonly Dictionary<uint, uint[]> _hairSets;
     private readonly HashSet<uint> _hairFlags = [];
     private readonly Dictionary<uint, HairUnderLayer?[]> _underSets = [];
+    private readonly Dictionary<uint, ulong>[] _defaults;
 
-    private ClothingLibrary(Dictionary<uint, Record> bases, Dictionary<uint, Record> presets, Dictionary<uint, Record> tiles, Dictionary<uint, (uint, uint)> hairPresets, Dictionary<uint, uint[]> hairSets)
+    private ClothingLibrary(Dictionary<uint, Record> bases, Dictionary<uint, Record> presets, Dictionary<uint, Record> tiles, Dictionary<uint, (uint, uint)> hairPresets, Dictionary<uint, uint[]> hairSets,
+        Dictionary<uint, ulong>[] defaults)
     {
         _bases = bases;
         _presets = presets;
         _tiles = tiles;
         _hairPresets = hairPresets;
         _hairSets = hairSets;
+        _defaults = defaults;
     }
+
+    public int Defaults => _defaults.Sum(d => d.Count);
 
     public int Presets => _presets.Count;
 
@@ -77,15 +99,18 @@ public sealed class ClothingLibrary
         var hairSets = new Dictionary<uint, uint[]>();
         var flags = new HashSet<uint>();
         var underSets = new Dictionary<uint, HairUnderLayer?[]>();
+        var defaults = DefaultLists.Select(_ => new Dictionary<uint, ulong>()).ToArray();
         foreach (var e in index.Where(e => e.Archive == "data.rpf" && e.Kind == ResourceKind.Pso))
         {
             byte[] data;
             try { data = e.ReadAll(Path.Combine(root, e.Archive)); }
             catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or ArgumentException) { continue; }
             bool clothing = data.AsSpan().IndexOf(BitConverter.GetBytes(Root)) >= 0, hair = data.AsSpan().IndexOf(BitConverter.GetBytes(HairPresetStruct)) >= 0;
-            if (!clothing && !hair || PsoFile.Parse(data) is not { } pso) continue;
+            bool fallback = data.Length < 1 << 16 && data.AsSpan().IndexOf(BitConverter.GetBytes(DefaultsRoot)) >= 0;
+            if (!clothing && !hair && !fallback || PsoFile.Parse(data) is not { } pso) continue;
             ReadHair(pso, hairPresets, hairSets);
             ReadUnder(pso, flags, underSets);
+            ReadDefaults(pso, defaults);
             if (!pso.Structs.ContainsKey(Root)) continue;
             foreach (var bucket in pso.Structs.Values)
             {
@@ -103,10 +128,37 @@ public sealed class ClothingLibrary
                     }
             }
         }
-        var library = new ClothingLibrary(bases, presets, tiles, hairPresets, hairSets);
+        var library = new ClothingLibrary(bases, presets, tiles, hairPresets, hairSets, defaults);
         library._hairFlags.UnionWith(flags);
         foreach (var (k, v) in underSets) library._underSets.TryAdd(k, v);
         return library;
+    }
+
+    private static void ReadDefaults(PsoFile pso, Dictionary<uint, ulong>[] defaults)
+    {
+        if (!pso.Structs.TryGetValue(DefaultsRoot, out var root)) return;
+        foreach (int o in pso.Objects(DefaultsRoot))
+            for (int l = 0; l < DefaultLists.Length; l++)
+            {
+                if (MetaReader.Member(root, DefaultLists[l]) is not { } map) continue;
+                int at = o + map.Offset;
+                int buckets = (int)pso.U32(at);
+                ulong reference = pso.U64(at + 8);
+                int block = (int)(reference & 0xfff) - 1;
+                if (buckets is <= 0 or > 4096 || block < 0 || block >= pso.Blocks.Count || pso.Resolve(reference) is not { } first) continue;
+                if (!pso.Structs.TryGetValue(pso.Blocks[block].Hash, out var bucket) || MetaReader.Member(bucket, Occupancy) is not { } occupancy || MetaReader.Member(bucket, Entries) is not { } entries) continue;
+                if (!pso.Structs.TryGetValue(bucket.Name - 1, out var entry) || MetaReader.Member(entry, 0x063fa3f2) is not { } item) continue;
+                bool wide = (item.Type & 0xff) == 0x4f;
+                int slots = Math.Max(1, (bucket.Size - entries.Offset) / entry.Size);
+                for (int b = 0; b < buckets; b++)
+                    for (int k = 0; k < slots; k++)
+                    {
+                        int head = first + b * bucket.Size;
+                        if (pso.Data[head + occupancy.Offset + k] == 0) continue;
+                        int e = head + entries.Offset + k * entry.Size;
+                        defaults[l].TryAdd(pso.U32(e), wide ? pso.U64(e + item.Offset) : pso.U32(e + item.Offset));
+                    }
+            }
     }
 
     private static int Offset(SchemaStruct def, uint member) => MetaReader.Member(def, member)?.Offset ?? -1;
@@ -190,14 +242,14 @@ public sealed class ClothingLibrary
             }
             return values;
         }
-        (uint, ulong, byte, byte)[] Wide(uint member)
+        Param[] Wide(uint member)
         {
             if (List(member) is not var (count, list)) return [];
-            var values = new (uint, ulong, byte, byte)[count];
+            var values = new Param[count];
             for (int k = 0; k < count; k++)
             {
                 int p = list + 24 * k;
-                values[k] = (pso.U32(p), pso.U64(p + 8), pso.Data[p + 16], pso.Data[p + 17]);
+                values[k] = new Param(pso.U32(p), pso.U64(p + 8), pso.Data[p + 16], pso.Data[p + 17]);
             }
             return values;
         }
@@ -230,11 +282,11 @@ public sealed class ClothingLibrary
     {
         if (!_presets.TryGetValue(preset, out var p)) return null;
         foreach (var c in p.Colours)
-            if (c.Name == TileTint && c.Index == 0 && c.Sub == sub) return Rgb(c.Value);
+            if (c.Name == TileTint && c.Index == 0 && c.Sub == sub) return Rgb((uint)c.Value);
         if (sub < p.Bases.Length && _bases.TryGetValue(p.Bases[sub], out var b))
         {
             foreach (var c in b.Colours)
-                if (c.Name == TileTint && c.Index == 0) return Rgb(c.Value);
+                if (c.Name == TileTint && c.Index == 0) return Rgb((uint)c.Value);
         }
         return null;
     }
@@ -252,7 +304,7 @@ public sealed class ClothingLibrary
 
     private static bool Matches(byte owner, int sub, bool own) => !own || owner == sub || owner == 255;
 
-    private uint? Value(Record preset, int sub, uint name, Func<Record, Param[]> list)
+    private ulong? Value(Record preset, int sub, uint name, Func<Record, Param[]> list)
     {
         bool own = true;
         foreach (var r in Chain(preset, sub))
@@ -282,12 +334,112 @@ public sealed class ClothingLibrary
         var surfaces = new SubSurface[SubMaterials];
         for (int s = 0; s < SubMaterials; s++)
         {
-            float metal = Value(p, s, TileMetallic, r => r.Floats) is { } m ? BitConverter.UInt32BitsToSingle(m) : 0f;
-            float roughMult = Value(p, s, TileRoughnessMultiplier, r => r.Floats) is { } rm ? BitConverter.UInt32BitsToSingle(rm) : 1f;
-            uint flags = (Value(p, s, TileFlags, r => r.Ints) ?? 0) | (Value(p, s, TilePresetFlags, r => r.Ints) ?? 0);
+            float metal = Value(p, s, TileMetallic, r => r.Floats) is { } m ? BitConverter.UInt32BitsToSingle((uint)m) : 0f;
+            float roughMult = Value(p, s, TileRoughnessMultiplier, r => r.Floats) is { } rm ? BitConverter.UInt32BitsToSingle((uint)rm) : 1f;
+            uint flags = (uint)((Value(p, s, TileFlags, r => r.Ints) ?? 0) | (Value(p, s, TilePresetFlags, r => r.Ints) ?? 0));
             surfaces[s] = new SubSurface(Math.Clamp(roughMult, 0f, 4f), Math.Clamp(metal, 0f, 1f), Texture(p, s, TileMaterialMap), (flags & MetalMapFlag) != 0);
         }
         return surfaces;
+    }
+
+    private static readonly uint TileScale = Joaat.Hash("tilescale"), TileRotation = Joaat.Hash("tilerotation"), TileNormalMap = Joaat.Hash("tilenormalmap");
+    private static readonly uint MaskMap = Joaat.Hash("tintmaskmap"), MaskTint = Joaat.Hash("tintmasktint"), MaskOpacity = Joaat.Hash("tintmaskopacity"), MaskFlags = Joaat.Hash("tintmaskflags");
+    private static readonly uint MaskScale = Joaat.Hash("tintmaskscale"), MaskRotation = Joaat.Hash("tintmaskrotation"), MaskTranslation = Joaat.Hash("tintmasktranslation");
+    private static readonly uint MaskRoughness = Joaat.Hash("tintmaskroughness"), MaskRoughnessOpacity = Joaat.Hash("tintmaskroughnessopacity");
+    private static readonly uint MaskMetallic = Joaat.Hash("tintmaskmetallic"), MaskMetallicOpacity = Joaat.Hash("tintmaskmetallicopacity");
+    private static readonly uint PatternMap = Joaat.Hash("tintablepatternmap"), PatternTint = Joaat.Hash("tintablepatterntint"), PatternOpacity = Joaat.Hash("tintablepatternopacity");
+    private static readonly uint PatternScale = Joaat.Hash("tintablepatternscale"), PatternRotation = Joaat.Hash("tintablepatternrotation"), PatternTranslation = Joaat.Hash("tintablepatterntranslation");
+    private static readonly uint AlbedoVariation = Joaat.Hash("albedovariationblendamount"), CurvatureBlend = Joaat.Hash("curvatureblendamount"), CurvatureMultiplier = Joaat.Hash("curvaturemultiplier");
+    private static readonly uint CurvatureMidtone = Joaat.Hash("curvatureblendmidtone"), AbrasionBlend = Joaat.Hash("abrasionmapblendamount"), AbrasionMidtone = Joaat.Hash("abrasionmapblendmidtone");
+    private static readonly uint RoughnessBlend = Joaat.Hash("roughnessmapblendamount"), RoughnessMidtone = Joaat.Hash("roughnessmapblendmidtone");
+    private static readonly uint StitchesBlend = Joaat.Hash("stitchesblendamount"), StitchTint = Joaat.Hash("stitchtint");
+    private static readonly uint SheenColour = Joaat.Hash("sheencolor"), SheenBlend = Joaat.Hash("sheenblend"), SheenRoughness = Joaat.Hash("sheenfallbackroughness");
+
+    private Record? BaseOf(Record preset, int sub) => sub >= 0 && sub < preset.Bases.Length && _bases.TryGetValue(preset.Bases[sub], out var b) ? b : null;
+
+    private Record? TileOf(Record preset, int sub)
+    {
+        uint tile = sub >= 0 && sub < preset.Tiles.Length && preset.Tiles[sub] != 0 ? preset.Tiles[sub] : BaseOf(preset, sub)?.Tile ?? 0;
+        return tile != 0 && _tiles.TryGetValue(tile, out var t) ? t : null;
+    }
+
+    private ulong? Find(Record preset, int sub, Func<Record, Param[]> list, uint name, int index, int fallback, bool tile = false, bool shared = true)
+    {
+        bool Hit(Param x) => x.Name == name && (x.Index == index || index is 0 or 255 && x.Index is 0 or 255);
+        if (sub >= 0)
+            foreach (var x in list(preset))
+                if (Hit(x) && x.Sub == sub) return x.Value;
+        if (shared || sub < 0)
+            foreach (var x in list(preset))
+                if (Hit(x) && x.Sub == 255) return x.Value;
+        if (sub >= 0)
+        {
+            if (BaseOf(preset, sub) is { } b)
+                foreach (var x in list(b))
+                    if (Hit(x)) return x.Value;
+            if (tile && TileOf(preset, sub) is { } t)
+                foreach (var x in list(t))
+                    if (Hit(x)) return x.Value;
+        }
+        return fallback >= 0 && _defaults[fallback].TryGetValue(name, out var d) ? d : null;
+    }
+
+    private float? FloatOf(Record preset, int sub, uint name, int index, bool tile = false, bool defaults = true) =>
+        Find(preset, sub, r => r.Floats, name, index, defaults ? DefaultFloats : -1, tile) is { } v ? BitConverter.UInt32BitsToSingle((uint)v) : null;
+
+    private uint? ColourOf(Record preset, int sub, uint name, int index, bool shared = true) =>
+        Find(preset, sub, r => r.Colours, name, index, -1, shared: shared) is { } v ? (uint)v : null;
+
+    private float DefaultFloat(uint name, float otherwise) =>
+        _defaults[DefaultFloats].TryGetValue(name, out var v) ? BitConverter.UInt32BitsToSingle((uint)v) : otherwise;
+
+    public GarmentFabric? Fabric(uint preset)
+    {
+        if (!_presets.TryGetValue(preset, out var p)) return null;
+        var subs = new FabricSub?[SubMaterials];
+        for (int s = 0; s < SubMaterials; s++)
+        {
+            if (ColourOf(p, s, TileTint, 0, shared: false) is not { } colour) continue;
+            uint? colour2 = ColourOf(p, s, TileTint, 2, shared: false) is { } c2 and not 0 ? c2 : null;
+            var tile = TileOf(p, s);
+            ulong TileTexture(uint name) => tile?.Textures.FirstOrDefault(x => x.Name == name && x.Value != 0)?.Value ?? 0;
+            float scale = FloatOf(p, s, TileScale, 0, tile: true) ?? 1f;
+            float rotation = FloatOf(p, s, TileRotation, 0, tile: true) ?? 0f;
+            FabricPlace Place(uint scaleName, uint rotationName, uint shiftName, int pair, int single)
+            {
+                float? u = FloatOf(p, s, scaleName, pair), v = FloatOf(p, s, scaleName, pair + 1);
+                return new FabricPlace(u ?? scale, v ?? u ?? scale, FloatOf(p, s, rotationName, single) ?? 0f, FloatOf(p, s, shiftName, pair) ?? 0f, FloatOf(p, s, shiftName, pair + 1) ?? 0f);
+            }
+            var layers = new List<FabricLayer>();
+            for (int l = 0; l < 4; l++)
+            {
+                if (Find(p, s, r => r.Textures, MaskMap, l, DefaultTextures) is not { } mask || mask == 0) continue;
+                float opacity = Math.Max(0f, FloatOf(p, s, MaskOpacity, l) ?? 0f);
+                float roughOpacity = Math.Clamp(FloatOf(p, s, MaskRoughnessOpacity, l) ?? 0f, 0f, 1f);
+                float metalOpacity = Math.Clamp(FloatOf(p, s, MaskMetallicOpacity, l) ?? 0f, 0f, 1f);
+                if (opacity <= 0 && roughOpacity <= 0 && metalOpacity <= 0) continue;
+                uint flags = (uint)(Find(p, s, r => r.Ints, MaskFlags, l, DefaultInts) ?? 0);
+                layers.Add(new FabricLayer(mask, ColourOf(p, s, MaskTint, l), ColourOf(p, s, MaskTint, 4 + l), opacity,
+                    Math.Clamp(FloatOf(p, s, MaskRoughness, l) ?? 0f, 0f, 1f), roughOpacity, Math.Clamp(FloatOf(p, s, MaskMetallic, l) ?? 0f, 0f, 1f), metalOpacity,
+                    (flags & 4) != 0, Place(MaskScale, MaskRotation, MaskTranslation, 2 * l, l)));
+            }
+            FabricPattern? pattern = null;
+            float patternOpacity = FloatOf(p, s, PatternOpacity, 255) ?? 1f;
+            if (Find(p, s, r => r.Textures, PatternMap, 255, DefaultTextures) is { } map and not 0 && patternOpacity > 0)
+                pattern = new FabricPattern(map, patternOpacity, Place(PatternScale, PatternRotation, PatternTranslation, 0, 255),
+                    [.. Enumerable.Range(0, 3).Select(i => ColourOf(p, s, PatternTint, i))], [.. Enumerable.Range(3, 3).Select(i => ColourOf(p, s, PatternTint, i))]);
+            uint tileFlags = (uint)((Find(p, s, r => r.Ints, TileFlags, 0, DefaultInts, tile: true) ?? 0) | (Find(p, s, r => r.Ints, TilePresetFlags, 0, DefaultInts, tile: true) ?? 0));
+            subs[s] = new FabricSub(colour, colour2, TileTexture(TileMaterialMap), TileTexture(TileNormalMap), scale, rotation, pattern, layers,
+                FloatOf(p, s, CurvatureBlend, 0) ?? 0f, FloatOf(p, s, CurvatureMultiplier, 0) ?? 1f, FloatOf(p, s, AbrasionBlend, 0) ?? 0f,
+                FloatOf(p, s, TileRoughnessMultiplier, 0, tile: true) ?? 1f, Math.Clamp(FloatOf(p, s, TileMetallic, 0, tile: true) ?? 0f, 0f, 1f), (tileFlags & MetalMapFlag) != 0,
+                Math.Clamp(FloatOf(p, s, RoughnessBlend, 0, tile: true) ?? 1f, 0f, 1f));
+        }
+        if (subs.All(x => x is null)) return null;
+        uint?[] stitchTints = [.. Enumerable.Range(0, 3).Select(i => ColourOf(p, -1, StitchTint, i) is { } c && c >> 24 != 0 ? c : (uint?)null)];
+        float stitchBlend = FloatOf(p, -1, StitchesBlend, 0, defaults: false) ?? (stitchTints.Any(t => t is not null) ? DefaultFloat(StitchesBlend, 1f) : 0f);
+        uint? sheenColour = ColourOf(p, -1, SheenColour, 0) ?? (_defaults[DefaultColours].TryGetValue(SheenColour, out var sc) ? (uint)sc : null);
+        return new GarmentFabric(subs, FloatOf(p, -1, AlbedoVariation, 0) ?? 0f, FloatOf(p, -1, CurvatureMidtone, 0) ?? 0.5f, FloatOf(p, -1, AbrasionMidtone, 0) ?? 0.5f,
+            FloatOf(p, -1, RoughnessMidtone, 0) ?? 0.5f, Math.Clamp(stitchBlend, 0f, 1f), stitchTints, sheenColour, FloatOf(p, -1, SheenBlend, 0), FloatOf(p, -1, SheenRoughness, 0));
     }
 
     private static uint Rgb(uint abgr) => abgr & 0x00ff_ffff;
