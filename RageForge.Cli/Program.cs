@@ -34,6 +34,9 @@ if (Gta5Commands.Run(args) is { } gta5Result)
 if (UserCommands.Run(args) is { } userResult)
     return userResult;
 
+if (VehicleCommands.Run(args) is { } vehicleResult)
+    return vehicleResult;
+
 if (args is ["index", var gameRoot])
 {
     if (!Directory.Exists(gameRoot)) { Console.Error.WriteLine($"Folder not found: {gameRoot}"); return 1; }
@@ -175,6 +178,7 @@ if (args is ["info", var path])
 }
 
 UserCommands.PrintUsage();
+VehicleCommands.PrintUsage();
 Console.WriteLine();
 Gta5Commands.PrintUsage();
 return args.Length == 0 ? 0 : 1;

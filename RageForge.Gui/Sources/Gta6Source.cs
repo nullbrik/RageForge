@@ -13,7 +13,7 @@ using RageForge.Gui.ViewModels;
 
 namespace RageForge.Gui.Sources;
 
-public sealed class Gta6Source : IGameSource
+public sealed partial class Gta6Source : IGameSource
 {
     public const string EncryptedTocNotice =
         "The archive's table of contents is encrypted and RageForge does not decrypt it. Entries were located by scanning for compressed data: archive paths and file names from the table of contents are not available. Displayed names come from data inside each resource, or are generated.";
@@ -56,12 +56,8 @@ public sealed class Gta6Source : IGameSource
             return _paint ??= RageForge.Gta6.Vehicles.VehiclePaint.Load(_all, FolderPath);
     }
 
-    private IReadOnlyList<RageForge.Gta6.Model.DecodedMesh> Attachments(IndexEntry entry, RageResource body, TextureCatalog catalog, IReadOnlyList<RageForge.Gta6.Model.DecodedMesh> meshes)
-    {
-        if (entry.Category != AssetCategory.Vehicles || Vehicles() is not { } data) return [];
-        RageForge.Gta6.Vehicles.VehicleAssembler.Paint(meshes, entry.Name, data, Paint());
-        return RageForge.Gta6.Vehicles.VehicleAssembler.Wheels(body, entry.Name, data, ModelEntries(), FolderPath, catalog);
-    }
+    private IReadOnlyList<RageForge.Gta6.Model.DecodedMesh> Attachments(IndexEntry entry, RageResource body, TextureCatalog catalog, IReadOnlyList<RageForge.Gta6.Model.DecodedMesh> meshes) =>
+        Attachments(entry, body, catalog, meshes, null);
     private List<IndexEntry>? _modelEntriesSource;
 
     public Gta6Source(string folder)
@@ -383,7 +379,7 @@ public sealed class Gta6Source : IGameSource
         return (folderRows, total);
     }
 
-    public PreviewViewModel? Open(RowItem row) => new(row, FolderPath, GetCatalogAsync, ModelEntries) { Attachments = Attachments };
+    public PreviewViewModel? Open(RowItem row) => OpenWithGarage(row);
 
     public ModelLookup ModelEntries()
     {
