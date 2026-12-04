@@ -21,6 +21,7 @@ public sealed class Poser
     private readonly Matrix4x4[] _skin;
     private SampledChannel?[] _rotation = [];
     private SampledChannel?[] _translation = [];
+    private SampledTrack?[] _scale = [];
     private BoneLocal?[] _shape = [];
     private BoneLocal?[] _face = [];
     private Quaternion?[] _turns = [];
@@ -210,12 +211,20 @@ public sealed class Poser
             (c.Rotation ? _rotation : _translation)[c.Bone] = c;
             Duration = MathF.Max(Duration, c.Times[^1]);
         }
+        _scale = new SampledTrack?[n];
+        foreach (var s in ClipSampler.SampleScale(clip))
+            if (_rig.IndexOf(s.Bone) is { } bone)
+            {
+                _scale[bone] = s;
+                Duration = MathF.Max(Duration, s.Times[^1]);
+            }
     }
 
     public void Rest()
     {
         _rotation = [];
         _translation = [];
+        _scale = [];
         Apply(-1);
     }
 
@@ -233,7 +242,8 @@ public sealed class Poser
     private BoneLocal Animated(int i, float t)
     {
         var b = _rig.Bones[i];
-        if (t < 0 || (_rotation.Length == 0 || _rotation[i] is null) && (_translation.Length == 0 || _translation[i] is null)) return _rest[i];
+        bool scaled = i < _scale.Length && _scale[i] is not null;
+        if (t < 0 || (_rotation.Length == 0 || _rotation[i] is null) && (_translation.Length == 0 || _translation[i] is null) && !scaled) return _rest[i];
         var shape = Layer(i);
         var rotation = shape?.Rotation ?? b.Rotation;
         var translation = shape?.Translation ?? b.Translation;
@@ -250,7 +260,9 @@ public sealed class Poser
             translation = Vector3.Lerp(new Vector3(tr.Values[a].X, tr.Values[a].Y, tr.Values[a].Z), new Vector3(tr.Values[c].X, tr.Values[c].Y, tr.Values[c].Z), k);
         }
         if (i < _turns.Length && _turns[i] is { } turn) rotation = Quaternion.Normalize(RigProgram.Mul(rotation, turn));
-        return new BoneLocal(translation, rotation, shape?.Scale ?? b.Scale);
+        var scale = shape?.Scale ?? b.Scale;
+        if (scaled && ClipSampler.Evaluate(_scale[i]!, t) is var sv) scale = new Vector3(sv.X, sv.Y, sv.Z);
+        return new BoneLocal(translation, rotation, scale);
     }
 
     public void Apply(float time)

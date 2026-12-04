@@ -60,6 +60,9 @@ if (PedCommands.Run(args) is { } pedResult)
 if (AnimCommands.Run(args) is { } animResult)
     return animResult;
 
+if (StoryCommands.Run(args) is { } storyResult)
+    return storyResult;
+
 if (AudioCommands.Run(args) is { } audioResult)
     return audioResult;
 
@@ -241,6 +244,7 @@ ShaderDbCommands.PrintUsage();
 Console.WriteLine();
 PedCommands.PrintUsage();
 AnimCommands.PrintUsage();
+StoryCommands.PrintUsage();
 Console.WriteLine();
 AudioCommands.PrintUsage();
 Console.WriteLine();
