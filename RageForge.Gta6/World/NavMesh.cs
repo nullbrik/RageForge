@@ -22,8 +22,25 @@ public sealed class NavMesh
     public required NavPolygon[] Polygons { get; init; }
     public required Vector3 Min { get; init; }
     public required Vector3 Max { get; init; }
+    public uint AreaId { get; init; }
+    public uint ContentFlags { get; init; }
+
+    public int RoadPolygons => Polygons.Count(p => p.IsRoad);
+
+    public Dictionary<uint, int> FlagCounts()
+    {
+        var result = new Dictionary<uint, int>();
+        foreach (var p in Polygons) result[p.Flags] = result.GetValueOrDefault(p.Flags) + 1;
+        return result;
+    }
 
     public static bool Probe(RageResource r) => r.Sys.Length >= 0xd0 && r.U32(0x14) == Version;
+
+    public static (Vector3 Min, Vector3 Max)? Bounds(RageResource r)
+    {
+        if (!Probe(r) || r.SysOff(r.U64(0xa0)) is not { } tree) return null;
+        return (new Vector3(r.F32(tree), r.F32(tree + 4), r.F32(tree + 8)), new Vector3(r.F32(tree + 0x10), r.F32(tree + 0x14), r.F32(tree + 0x18)));
+    }
 
     public static NavMesh? Parse(RageResource r)
     {
@@ -59,7 +76,7 @@ public sealed class NavMesh
             }
             if (valid) polygons.Add(new NavPolygon(corners, r.U32(o + 0x18), r.U32(o)));
         }
-        return new NavMesh { Vertices = vertices, Polygons = [.. polygons], Min = min, Max = max };
+        return new NavMesh { Vertices = vertices, Polygons = [.. polygons], Min = min, Max = max, AreaId = r.U32(0xc8), ContentFlags = r.U32(0x10) };
     }
 
     private static List<int>? Items(RageResource r, int field, int stride)
@@ -81,13 +98,14 @@ public sealed class NavMesh
         return result.Count == count ? result : null;
     }
 
-    public DecodedMesh ToMesh()
+    public DecodedMesh ToMesh(bool roadsOnly = false)
     {
         var positions = new List<Vec3>();
         var indices = new List<uint>();
         var colours = new List<byte>();
         foreach (var p in Polygons)
         {
+            if (roadsOnly && !p.IsRoad) continue;
             uint start = (uint)positions.Count;
             byte[] colour = p.IsRoad ? [90, 90, 96, 255] : [70, 150, 90, 255];
             foreach (int v in p.Vertices)
