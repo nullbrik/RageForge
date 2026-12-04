@@ -381,6 +381,13 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
                 ShowText($"Text table    {strings.Count:N0} strings    key joaat(lowercase label)", sb.ToString());
                 return;
             }
+            var metaView = await Task.Run(() => RageForge.Gta6.Meta.MetaPreview.Meta(e.Load(path, withGfx: true)), ct);
+            ct.ThrowIfCancellationRequested();
+            if (metaView is var (metaInfo, metaText))
+            {
+                ShowText(metaInfo, metaText);
+                return;
+            }
         }
         if (Categorizer.IsModel(e.Category))
         {
@@ -472,6 +479,21 @@ public sealed partial class PreviewViewModel : ViewModelBase, IDisposable
                     ? $"RBF binary XML v{st.Version}    root {st.Root}    {st.Elements + st.ValueElements:N0} elements    {RowItem.FormatSize((ulong)data.Length)}"
                     : $"RBF    {RowItem.FormatSize((ulong)data.Length)}";
                 return;
+
+            case ResourceKind.Pso or ResourceKind.Gfx or ResourceKind.Bin:
+                var view = await Task.Run(() => e.Kind switch
+                {
+                    ResourceKind.Pso => RageForge.Gta6.Meta.MetaPreview.Pso(data),
+                    ResourceKind.Gfx => RageForge.Gta6.Meta.MetaPreview.Movie(data),
+                    _ => RageForge.Gta6.Meta.MetaPreview.Binary(data),
+                }, ct);
+                ct.ThrowIfCancellationRequested();
+                if (view is var (viewInfo, viewText))
+                {
+                    ShowText(viewInfo, viewText);
+                    return;
+                }
+                break;
 
             case ResourceKind.Xml or ResourceKind.Text:
                 Text = Encoding.UTF8.GetString(data, 0, Math.Min(data.Length, MaxTextBytes));
