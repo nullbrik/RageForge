@@ -25,4 +25,8 @@ public sealed record ViewSettings
     public float AlphaReference { get; init; } = 0.5f;
     public float Wetness { get; init; }
     public bool LinearAlbedo { get; init; }
+    public bool AutoExposure { get; init; }
+    public float Exposure { get; init; } = 1f;
+    public bool Bloom { get; init; }
+    public int Slot { get; init; } = -1;
 }
