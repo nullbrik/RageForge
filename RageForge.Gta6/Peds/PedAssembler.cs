@@ -235,9 +235,14 @@ public static class PedAssembler
             var groups = Enumerable.Range(0, pieces.Length).Where(i => SkinZone(character.Pieces[i]) == zone).SelectMany(i => pieces[i])
                 .Where(m => !m.Strands && m.Texture is not null).GroupBy(m => m.Texture!.Value.Key);
             foreach (var group in groups)
-                if (SkinOverlayBake.Bake(group.First().Texture!.Value, [.. group], layers, chromophore, overlays.Lut, catalog.Decode) is { } painted)
-                    foreach (var m in group)
-                        Apply(m, painted, painted.Key);
+            {
+                var (painted, bumped) = SkinOverlayBake.Bake(group.First().Texture!.Value, group.First().NormalMap, [.. group], layers, chromophore, overlays.Lut, catalog.Decode);
+                foreach (var m in group)
+                {
+                    if (painted is { } p) Apply(m, p, p.Key);
+                    if (bumped is { } n) m.NormalMap = n;
+                }
+            }
         }
     }
 
