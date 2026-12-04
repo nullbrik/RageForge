@@ -11,11 +11,7 @@ namespace RageForge.Gui.Views;
 
 public partial class SplashWindow : Window
 {
-#if DEBUG
-    private const int MinStepMs = 2500;
-#else
-    private const int MinStepMs = 350;
-#endif
+    private const int StepAnimationMs = 120;
     private const int FrameMs = 16;
 
     private double _shown;
@@ -32,10 +28,8 @@ public partial class SplashWindow : Window
         for (int i = 0; i < steps.Count; i++)
         {
             StatusText.Text = steps[i].Label;
-            var sw = Stopwatch.StartNew();
             await steps[i].Work();
-            int rest = MinStepMs - (int)sw.ElapsedMilliseconds;
-            await AnimateTo((i + 1) / (double)steps.Count, Math.Max(rest, 120));
+            await AnimateTo((i + 1) / (double)steps.Count, StepAnimationMs);
         }
     }
 
