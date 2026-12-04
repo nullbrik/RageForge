@@ -222,7 +222,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         public GpuTexture? Specular { get; init; }
         public float SpecularIntensity { get; init; }
         public bool Decal { get; init; }
-        public bool FixedNormal { get; init; }
+        public bool Strand { get; init; }
         public GpuTexture? Mask { get; init; }
         public GpuTexture[] Layers { get; init; } = [];
         public int IndexType { get; init; } = GL_UNSIGNED_INT;
@@ -451,7 +451,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private DrawArraysInstancedFn? _drawArraysInstanced;
     private VertexAttribDivisorFn? _attribDivisor;
     private int _program, _gridProgram, _gridVao, _gridVbo, _gridCount;
-    private int _uMvp, _uModel, _uInstanced, _uTex, _uNormalTex, _uHasTex, _uHasNormal, _uCutout, _uBlend, _uLight, _uEye, _gMvp, _uEmissive, _uFixedNormal, _uBumpiness, _uCoverage, _uAlphaRef, _sAlphaRef, _uBillboard, _uEyeModel, _uSpecTex, _uHasSpec, _uSpecIntensity;
+    private int _uMvp, _uModel, _uInstanced, _uTex, _uNormalTex, _uHasTex, _uHasNormal, _uCutout, _uBlend, _uLight, _uEye, _gMvp, _uEmissive, _uStrand, _uBumpiness, _uCoverage, _uAlphaRef, _sAlphaRef, _uBillboard, _uEyeModel, _uSpecTex, _uHasSpec, _uSpecIntensity;
     private float _emissiveAlways, _emissiveNight;
     private int _uVertexAo;
     private int _uLightColor, _uFill, _uSkyAmbient, _uGroundAmbient, _uFog, _uDirAmbient, _uArtificialUp, _uArtificialDown;
@@ -461,7 +461,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
     private int _waterProgram, _waterVao, _waterVbo, _wVp, _wArea, _wEye, _wLight, _wLightColor, _wZenith, _wHorizon, _wDeep, _wFog;
     private int _wMesh, _wHole0, _wHole1, _meshWaterVao, _meshWaterVbo, _meshWaterCount;
     private int _lightProgram, _lightVao, _lightVbo, _lightCount, _lVp, _lRight, _lUp, _lEye, _lNight, _lPixel;
-    private int _shadowProgram, _sMvp, _sInstanced, _sCutout, _shadowFbo, _shadowTex, _uShadowVp, _uShadowOn, _uShadowTexel, _uShadowMap, _uClipZeroToOne;
+    private int _shadowProgram, _sMvp, _sInstanced, _sCutout, _shadowFbo, _shadowTex, _uShadowVp, _uShadowOn, _uShadowTexel, _uShadowSplit, _uShadowBias, _uShadowMap, _uClipZeroToOne;
     private bool _shadowFailed;
     private int _chunkVersion;
     private (int Version, Matrix4x4 View, Vector3 Light, float Aspect)? _shadowState;
@@ -832,6 +832,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         uniform mat4 uShadowVp[6];
         uniform float uShadowOn;
         uniform float uShadowTexel;
+        uniform float uShadowSplit;
+        uniform float uShadowBias;
         uniform int uClipZeroToOne;
 
         vec3 cascadeCoord(int i, vec3 world) {
@@ -840,12 +842,12 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         }
 
         float cascadeLit(int i, vec3 p) {
-            float z = p.z - 0.000125;
-            float tx = uShadowTexel / 6.0;
+            float z = p.z - uShadowBias;
+            float tx = uShadowTexel / uShadowSplit;
             float lit = 0.0;
             for (int x = -1; x <= 1; x++)
                 for (int y = -1; y <= 1; y++)
-                    lit += texture(uShadowMap, vec3((p.x + float(i)) / 6.0 + float(x) * tx, p.y + float(y) * uShadowTexel, z));
+                    lit += texture(uShadowMap, vec3((p.x + float(i)) / uShadowSplit + float(x) * tx, p.y + float(y) * uShadowTexel, z));
             return lit / 9.0;
         }
 
@@ -875,7 +877,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         uniform highp int uBillboard;
         uniform float uAlphaRef;
         uniform float uEmissive;
-        uniform int uFixedNormal;
+        uniform int uStrand;
         uniform float uVertexAo;
         uniform int uBlend;
         uniform vec4 uLight;
@@ -915,6 +917,47 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             return normalize(mat3(t * inv, b * inv, n) * m);
         }
 
+        float hairG(float b, float theta) {
+            return exp(-0.5 * theta * theta / (b * b)) / (2.5066283 * b);
+        }
+
+        float hairF(float c) {
+            return 0.046461 + (1.0 - 0.046461) * pow(1.0 - c, 5.0);
+        }
+
+        vec3 hairT(vec3 colour, float p) {
+            vec3 lc = log(max(colour, vec3(0.0001)));
+            return exp(-0.0478501 * lc * lc * p);
+        }
+
+        vec3 hairLight(vec3 colour, vec3 t, vec3 v, vec3 l, float rough, float scatter) {
+            float vol = dot(v, l);
+            float sinL = clamp(dot(t, l), -1.0, 1.0);
+            float sinV = clamp(dot(t, v), -1.0, 1.0);
+            float cosD = cos(0.5 * abs(asin(sinV) - asin(sinL)));
+            vec3 lp = l - sinL * t;
+            vec3 vp = v - sinV * t;
+            float cosPhi = dot(lp, vp) * inversesqrt(dot(lp, lp) * dot(vp, vp) + 0.0001);
+            float cosHalf = sqrt(clamp(0.5 + 0.5 * cosPhi, 0.0, 1.0));
+            float np = 1.19 / cosD + 0.36 * cosD;
+            float shift = 0.035;
+            float r2 = rough * rough;
+            vec3 s = vec3(hairG(r2 * 1.4142135 * cosHalf + 0.02, sinL + sinV + 2.0 * shift) * 0.25 * cosHalf * hairF(sqrt(clamp(0.5 + 0.5 * vol, 0.0, 1.0))));
+            float a = 1.0 / np;
+            float h = cosHalf * (1.0 + a * (0.6 - 0.8 * cosPhi));
+            float fTT = hairF(cosD * sqrt(clamp(1.0 - h * h, 0.0, 1.0)));
+            s += hairG(r2 * 0.5 + 0.02, sinL + sinV - shift) * exp(-3.65 * cosPhi - 3.98) * (1.0 - fTT) * (1.0 - fTT)
+                * hairT(colour, 0.5 * sqrt(max(1.0 - h * h * a * a, 0.0)) / cosD * 2.0);
+            float fTRT = hairF(cosD * 0.5);
+            s += hairG(r2 * 2.0 + 0.02, sinL + sinV - 4.0 * shift) * exp(17.0 * cosPhi - 16.78) * (1.0 - fTRT) * (1.0 - fTRT) * fTRT
+                * hairT(colour, 0.8 / cosD * 2.0);
+            float kajiya = 1.0 - abs(sinL);
+            vec3 fakeN = normalize(v - t * sinV);
+            float ndl = clamp((dot(fakeN, l) + 1.0) * 0.25, 0.0, 1.0);
+            s += sqrt(colour) * (mix(ndl, kajiya, 0.33) * scatter / 3.14159);
+            return max(s, vec3(0.0));
+        }
+
         void main() {
             vec4 base = uHasTex == 1 ? (uUseArray == 1 ? texture(uTexArray, vec3(vUv, vUv1.x)) : texture(uTex, vUv)) : vec4(0.62, 0.64, 0.68, 1.0);
             if (uLayers > 0) {
@@ -941,7 +984,9 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
 
             vec3 v = normalize(uEye.xyz - vWorld);
             vec3 n = normalize(vNormal);
-            if (uFixedNormal == 0 && dot(n, v) < 0.0) n = -n;
+            vec3 strand = n;
+            if (uStrand == 1) n = normalize(v - strand * dot(strand, v));
+            if (dot(n, v) < 0.0) n = -n;
             if (uHasNormal == 1) n = perturb(n, vWorld - uEye.xyz, vUv);
 
             vec3 key = normalize(uLight.xyz);
@@ -969,6 +1014,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             vec3 color = albedo * (ambient + uLightColor.rgb * dKey + vec3(0.55, 0.65, 0.8) * dFill)
                 + uLightColor.rgb * spec * shade + ambient * rim;
             color += albedo * uEmissive;
+            if (uStrand == 1)
+                color = hairLight(base.rgb, strand, v, key, 0.33, 0.5) * uLightColor.rgb * 3.0 * shadowAt(vWorld) + sqrt(base.rgb) * 0.4 * uSkyAmbient.rgb;
             color = applyFog(color, uFog, length(uEye.xyz - vWorld));
             float outAlpha = uBlend == 1 || uCoverage == 1 ? base.a : 1.0;
             fragColor = vec4(finish(color), outAlpha);
@@ -1416,6 +1463,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _uShadowVp = gl.GetUniformLocationString(_program, "uShadowVp");
             _uShadowOn = gl.GetUniformLocationString(_program, "uShadowOn");
             _uShadowTexel = gl.GetUniformLocationString(_program, "uShadowTexel");
+            _uShadowSplit = gl.GetUniformLocationString(_program, "uShadowSplit");
+            _uShadowBias = gl.GetUniformLocationString(_program, "uShadowBias");
             _uClipZeroToOne = gl.GetUniformLocationString(_program, "uClipZeroToOne");
             _uShadowMap = gl.GetUniformLocationString(_program, "uShadowMap");
             _uTexArray = gl.GetUniformLocationString(_program, "uTexArray");
@@ -1427,7 +1476,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _uHasNormal = gl.GetUniformLocationString(_program, "uHasNormal");
             _uCutout = gl.GetUniformLocationString(_program, "uCutout");
             _uEmissive = gl.GetUniformLocationString(_program, "uEmissive");
-            _uFixedNormal = gl.GetUniformLocationString(_program, "uFixedNormal");
+            _uStrand = gl.GetUniformLocationString(_program, "uStrand");
             _uBumpiness = gl.GetUniformLocationString(_program, "uBumpiness");
             _uCoverage = gl.GetUniformLocationString(_program, "uCoverage");
             _uBillboard = gl.GetUniformLocationString(_program, "uBillboard");
@@ -2370,7 +2419,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             var nrm = uv is not null ? m.NormalMap : null;
             bool blend = tex is not null && !m.TextureCutout && m.Pass is MaterialPass.Alpha or MaterialPass.Decal;
             var mesh = UploadGeometry(gl, chunk, verts, [.. m.Indices], tex, nrm, m.TextureCutout, blend, terrain?.Mask, terrain?.Layers, m.Emissive, null, m.Bumpiness, m.Coverage, decal: m.Pass == MaterialPass.Decal);
-            if (m.FixedNormals) mesh = mesh with { FixedNormal = true };
+            if (m.Strands) mesh = mesh with { Strand = true };
             if (terrain is null) chunk.Posable.Add((m, uv, mesh.Vbo));
             chunk.Batches.Add(new GpuBatch(mesh, Vector3.Zero, float.PositiveInfinity, false, m.Indices.Count / 3));
         }
@@ -2450,7 +2499,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         float lightScale = 0f;
         _gbuffer = ms && _hdr;
         var atmosphere = world ? AtmosphereSource?.Invoke(TimeOfDay) ?? Atmosphere.At(TimeOfDay) : default;
-        bool shadowed = world && Shadows && atmosphere.Night < 0.5f && RenderShadows(gl, model, view, w / (float)h, near, atmosphere.Light, eye);
+        bool shadowed = world ? Shadows && atmosphere.Night < 0.5f && RenderShadows(gl, model, view, w / (float)h, near, atmosphere.Light, eye) : RenderModelShadow(gl, model, ModelLight);
         if (shadowed)
         {
             gl.BindFramebuffer(GL_FRAMEBUFFER, ms ? _msFbo : fb);
@@ -2494,22 +2543,25 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         var eyeModel = Matrix4x4.Invert(model, out var toModel) ? Vector3.Transform(eye, toModel) : eye;
         _uniform3f?.Invoke(_uEyeModel, eyeModel.X, eyeModel.Y, eyeModel.Z);
         gl.Uniform1i(_uBillboard, 0);
-        gl.Uniform1i(_uFixedNormal, 0);
+        gl.Uniform1i(_uStrand, 0);
+        if (shadowed)
+        {
+            var cascades = world ? _shadowVp : Enumerable.Repeat(_modelShadowVp, CascadeCount).ToArray();
+            fixed (Matrix4x4* matrices = cascades)
+                gl.UniformMatrix4fv(_uShadowVp, CascadeCount, false, matrices);
+            gl.Uniform1f(_uShadowOn, 1f);
+            gl.Uniform1f(_uShadowTexel, 1f / (world ? ShadowSize : ModelShadowSize));
+            gl.Uniform1f(_uShadowSplit, world ? CascadeCount : 1f);
+            gl.Uniform1f(_uShadowBias, world ? WorldShadowBias : ModelShadowBias);
+            gl.ActiveTexture(GL_TEXTURE0 + ShadowUnit);
+            gl.BindTexture(GL_TEXTURE_2D, world ? _shadowTex : _modelShadowTex);
+            gl.ActiveTexture(GL_TEXTURE0);
+        }
+        else
+            gl.Uniform1f(_uShadowOn, 0f);
         if (world)
         {
             float exposure = (float)Exposure;
-            if (shadowed)
-            {
-                fixed (Matrix4x4* cascades = _shadowVp)
-                    gl.UniformMatrix4fv(_uShadowVp, CascadeCount, false, cascades);
-                gl.Uniform1f(_uShadowOn, 1f);
-                gl.Uniform1f(_uShadowTexel, 1f / ShadowSize);
-                gl.ActiveTexture(GL_TEXTURE0 + ShadowUnit);
-                gl.BindTexture(GL_TEXTURE_2D, _shadowTex);
-                gl.ActiveTexture(GL_TEXTURE0);
-            }
-            else
-                gl.Uniform1f(_uShadowOn, 0f);
             gl.Uniform1f(_uVertexAo, VertexOcclusion ? 1f : 0f);
             SetVec(_uLight, atmosphere.Light, 0);
             SetVec(_uLightColor, atmosphere.LightColor * exposure, 0);
@@ -2526,9 +2578,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         }
         else
         {
-            var toEye = Vector3.Normalize(eye - target);
-            var side = Vector3.Normalize(Vector3.Cross(Vector3.UnitY, toEye));
-            var light = Vector3.Normalize(toEye + side * 0.6f + Vector3.UnitY * 0.8f);
+            var light = ModelLight;
             SetVec(_uLight, light, 0);
             SetVec(_uLightColor, new Vector3(0.95f, 0.91f, 0.86f), 0);
             SetVec(_uFill, Vector3.Normalize(new Vector3(-light.X, 0.35f, -light.Z)), 0.35f);
@@ -2537,7 +2587,6 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             _emissiveAlways = 0.25f;
             _emissiveNight = 0f;
             gl.Uniform1f(_uVertexAo, 0f);
-            gl.Uniform1f(_uShadowOn, 0f);
             SetVec(_uFog, Vector3.Zero, 0);
         }
 
@@ -2619,7 +2668,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
 
     private struct DrawState
     {
-        public int Texture, Normal, HasTexture, HasNormal, Cutout, Coverage, Billboard, Mask, Layers, UseArray, Array, Specular, FixedNormal;
+        public int Texture, Normal, HasTexture, HasNormal, Cutout, Coverage, Billboard, Mask, Layers, UseArray, Array, Specular, Strand;
         public float Emissive, Bumpiness, SpecularIntensity;
         public int Layer0, Layer1, Layer2, Layer3;
     }
@@ -2710,6 +2759,7 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         if (_shadowTex != 0) gl.DeleteTexture(_shadowTex);
         _shadowFbo = _shadowTex = 0;
         _shadowState = null;
+        FreeModelShadow(gl);
     }
 
     private static Vector3[] SliceCorners(Matrix4x4 viewInverse, float aspect, float near, float far)
@@ -2840,6 +2890,83 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
             }
         }
         return near <= far ? (near, far) : null;
+    }
+
+    private static readonly Vector3 ModelLight = Vector3.Normalize(new Vector3(0.45f, 0.75f, 0.35f));
+
+    private const int ModelShadowSize = 4096;
+    private const float ModelShadowBias = 0.0012f;
+    private const float WorldShadowBias = 0.000125f;
+    private int _modelShadowFbo, _modelShadowTex;
+    private bool _modelShadowFailed;
+    private Matrix4x4 _modelShadowVp;
+
+    private unsafe bool EnsureModelShadowTarget(GlInterface gl)
+    {
+        if (_modelShadowFbo != 0) return true;
+        if (_modelShadowFailed) return false;
+        _modelShadowTex = gl.GenTexture();
+        gl.BindTexture(GL_TEXTURE_2D, _modelShadowTex);
+        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, ModelShadowSize, ModelShadowSize, 0, GL_DEPTH_COMPONENT, GL_FLOAT, IntPtr.Zero);
+        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER_SHADOW, GL_LINEAR);
+        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER_SHADOW, GL_LINEAR);
+        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S_SHADOW, GL_CLAMP_TO_EDGE_SHADOW);
+        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T_SHADOW, GL_CLAMP_TO_EDGE_SHADOW);
+        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+        gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LESS_SHADOW);
+        gl.BindTexture(GL_TEXTURE_2D, 0);
+        _modelShadowFbo = gl.GenFramebuffer();
+        gl.BindFramebuffer(GL_FRAMEBUFFER, _modelShadowFbo);
+        gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, _modelShadowTex, 0);
+        if (gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) return true;
+        FreeModelShadow(gl);
+        _modelShadowFailed = true;
+        return false;
+    }
+
+    private void FreeModelShadow(GlInterface gl)
+    {
+        if (_modelShadowFbo != 0) gl.DeleteFramebuffer(_modelShadowFbo);
+        if (_modelShadowTex != 0) gl.DeleteTexture(_modelShadowTex);
+        _modelShadowFbo = _modelShadowTex = 0;
+    }
+
+    private unsafe bool RenderModelShadow(GlInterface gl, Matrix4x4 model, Vector3 light)
+    {
+        if (_shadowProgram == 0 || _radius <= 0 || !EnsureModelShadowTarget(gl)) return false;
+        float r = MathF.Max(2f * _radius * 0.55f + 0.7f, 1f);
+        var up = MathF.Abs(light.Y) > 0.95f ? Vector3.UnitX : Vector3.UnitY;
+        _modelShadowVp = Matrix4x4.CreateLookAt(_center + light * (r + 1f), _center, up) * Matrix4x4.CreateOrthographicOffCenter(-r, r, -r, r, 0.1f, 2f * r + 2f);
+        var fitted = _modelShadowVp;
+
+        gl.BindFramebuffer(GL_FRAMEBUFFER, _modelShadowFbo);
+        gl.Viewport(0, 0, ModelShadowSize, ModelShadowSize);
+        gl.ClearDepth(1f);
+        gl.Clear(GL_DEPTH_BUFFER_BIT);
+        gl.Enable(GL_DEPTH_TEST);
+        gl.DepthFunc(GL_LEQUAL);
+        gl.Disable(GL_CULL_FACE);
+        if (_polygonOffset is { } offset)
+        {
+            gl.Enable(GL_POLYGON_OFFSET_FILL);
+            offset(2f, 2f);
+        }
+        gl.UseProgram(_shadowProgram);
+        gl.Uniform1i(_sLodOn, 0);
+        gl.Uniform1i(_sCutout, 0);
+        gl.Uniform1i(_sInstanced, 0);
+        var mvp = model * fitted;
+        gl.UniformMatrix4fv(_sMvp, 1, false, &mvp);
+        foreach (var chunk in _chunks.Values)
+            foreach (var b in chunk.Batches)
+            {
+                if (b.Mesh.Blend || b.Mesh.Coverage) continue;
+                gl.BindVertexArray(b.Mesh.Vao);
+                gl.DrawElements(GL_TRIANGLES, b.Mesh.Count, b.Mesh.IndexType, IntPtr.Zero);
+            }
+        gl.BindVertexArray(0);
+        gl.Disable(GL_POLYGON_OFFSET_FILL);
+        return true;
     }
 
     private unsafe bool RenderShadows(GlInterface gl, Matrix4x4 model, Matrix4x4 view, float aspect, float near, Vector3 light, Vector3 eye)
@@ -3644,8 +3771,8 @@ public sealed class ModelViewport : OpenGlControlBase, Avalonia.Rendering.ICusto
         }
         float em = m.Emissive switch { 1 => _emissiveAlways, 2 => _emissiveNight, _ => 0f };
         if (em != s.Emissive) { gl.Uniform1f(_uEmissive, em); s.Emissive = em; }
-        int fixedNormal = m.FixedNormal ? 1 : 0;
-        if (fixedNormal != s.FixedNormal) { gl.Uniform1i(_uFixedNormal, fixedNormal); s.FixedNormal = fixedNormal; }
+        int strand = m.Strand ? 1 : 0;
+        if (strand != s.Strand) { gl.Uniform1i(_uStrand, strand); s.Strand = strand; }
         if (texture != s.Texture)
         {
             gl.ActiveTexture(GL_TEXTURE0);
