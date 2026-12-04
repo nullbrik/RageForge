@@ -109,7 +109,7 @@ public static class PedAssembler
                 else if (slot == PedSlot.Skin && skin is { } s)
                     Apply(m, s, SkinKey ^ face!.Value.Albedo);
                 else if (slot == PedSlot.Clothing && clothing is not null && character.Pieces[i].Preset is var preset and not 0 && clothing.Has(preset)
-                    && Garment(m, catalog, clothing.ColoursOf(preset), preset, cloth) is { } garment)
+                    && Garment(m, catalog, clothing.ColoursOf(preset), clothing.SurfacesOf(preset), preset, cloth) is { } garment)
                     Apply(m, garment, garment.Key);
                 else if (m.TextureParams.FirstOrDefault(p => p.Param == MaterialMaskParam) is { Hash: not 0 } mask)
                 {
@@ -231,7 +231,34 @@ public static class PedAssembler
         return new DecodedTexture { Rgba = rgba, Width = SkinTexels, Height = SkinTexels, Mip = 0, Key = SkinKey ^ face.Key };
     }
 
-    private static DecodedTexture? Garment(DecodedMesh m, TextureCatalog catalog, uint?[] colours, uint preset, Dictionary<ulong, DecodedTexture?> cache)
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<ulong, (float Rough, float Metal)> TileMeans = new();
+
+    private static (float Rough, float Metal)? TileMean(TextureCatalog catalog, ulong map)
+    {
+        if (map == 0) return null;
+        if (TileMeans.TryGetValue(map, out var known)) return known;
+        if (catalog.Decode(map) is not { } t || t.Rgba.Length < 4) return null;
+        double r = 0, b = 0;
+        int n = t.Rgba.Length / 4;
+        for (int o = 0; o < t.Rgba.Length; o += 4)
+        {
+            r += t.Rgba[o];
+            b += t.Rgba[o + 2];
+        }
+        var mean = ((float)(r / n / 255), (float)(b / n / 255));
+        TileMeans[map] = mean;
+        return mean;
+    }
+
+    private static (float Rough, float Metal) SurfaceOf(SubSurface s, TextureCatalog catalog)
+    {
+        var mean = TileMean(catalog, s.MaterialMap);
+        float rough = Math.Clamp((mean?.Rough ?? 0.5f) * s.RoughnessMultiplier, 0f, 1f);
+        float metal = s.MetalFromMap && mean is { } mm ? mm.Metal : s.Metallic;
+        return (rough, Math.Clamp(metal, 0f, 1f));
+    }
+
+    private static DecodedTexture? Garment(DecodedMesh m, TextureCatalog catalog, uint?[] colours, SubSurface[]? surfaces, uint preset, Dictionary<ulong, DecodedTexture?> cache)
     {
         ulong shadeHash = m.TextureParams.FirstOrDefault(p => p.Param == SpecularParam).Hash;
         if (shadeHash == 0) shadeHash = m.TextureParams.FirstOrDefault(p => p.Param == MaterialMaskParam).Hash;
@@ -248,21 +275,37 @@ public static class PedAssembler
             m.VertexTint = tint;
         }
         ulong key = ClothKey ^ shadeHash ^ (idsHash * 31) ^ ((ulong)preset << 17) ^ (idsHash == 0 ? 1UL : 0UL);
-        if (cache.TryGetValue(key, out var known)) return known;
+        if (cache.TryGetValue(key, out var known))
+        {
+            if (cache.TryGetValue(key ^ 0x4d52_0000_0000_0000UL, out var knownMr)) m.MetalRoughness = knownMr;
+            return known;
+        }
         DecodedTexture? result = null;
+        var subs = surfaces?.Select(s => SurfaceOf(s, catalog)).ToArray();
         if (catalog.Decode(shadeHash) is { } shade)
         {
             var ids = idsHash != 0 ? catalog.Decode(idsHash) : null;
             var rgba = new byte[shade.Rgba.Length];
+            var mr = subs is null ? null : new byte[shade.Rgba.Length];
             for (int y = 0, o = 0; y < shade.Height; y++)
                 for (int x = 0; x < shade.Width; x++, o += 4)
                 {
                     float g = shade.Rgba[o + 1] / 125f;
                     uint c = 0xffffff;
+                    int sub = 0;
                     if (ids is { } id)
                     {
                         int ix = (int)(x * id.Width / shade.Width), iy = (int)(y * id.Height / shade.Height);
-                        c = ColourOf((id.Rgba[4 * (iy * (int)id.Width + ix)] * 63 + 127) / 255);
+                        sub = Math.Clamp((id.Rgba[4 * (iy * (int)id.Width + ix)] * 63 + 127) / 255, 0, 7);
+                        c = ColourOf(sub);
+                    }
+                    if (mr is not null && subs is not null)
+                    {
+                        var (rough, metal) = subs[sub];
+                        mr[o] = 255;
+                        mr[o + 1] = (byte)(rough * 255 + 0.5f);
+                        mr[o + 2] = (byte)(metal * 255 + 0.5f);
+                        mr[o + 3] = 255;
                     }
                     else if (m.VertexTint is null)
                     {
@@ -274,6 +317,12 @@ public static class PedAssembler
                     rgba[o + 3] = 255;
                 }
             result = new DecodedTexture { Rgba = rgba, Width = shade.Width, Height = shade.Height, Mip = 0, Key = key };
+            if (mr is not null)
+            {
+                var mrKey = key ^ 0x4d52_0000_0000_0000UL;
+                if (!cache.TryGetValue(mrKey, out var mrTexture)) cache[mrKey] = mrTexture = new DecodedTexture { Rgba = mr, Width = shade.Width, Height = shade.Height, Mip = 0, Key = mrKey };
+                m.MetalRoughness = mrTexture;
+            }
         }
         cache[key] = result;
         return result;

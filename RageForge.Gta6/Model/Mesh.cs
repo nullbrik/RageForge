@@ -90,6 +90,7 @@ public sealed class DecodedMesh
     public bool Coverage { get; set; }
     public bool Strands { get; set; }
     public bool Skin { get; set; }
+    public RageForge.Gta6.Ttpf.DecodedTexture? MetalRoughness { get; set; }
     public IReadOnlyDictionary<uint, uint[]> Constants { get; set; } = new Dictionary<uint, uint[]>();
     public RageForge.Gta6.Ttpf.DecodedTexture? SkinDetailNormal { get; set; }
     public RageForge.Gta6.Ttpf.DecodedTexture? SkinDetailControl { get; set; }
