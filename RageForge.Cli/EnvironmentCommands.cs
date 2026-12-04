@@ -16,6 +16,7 @@ static partial class EnvironmentCommands
             "env-docs" => Docs,
             "ocean" => OceanData,
             "game-shapes" => GameShapeData,
+            "world-env" => WorldEnvData,
             "water-grids" => (root, index, output) => WaterGridData(root, index, output, args.Contains("--tiles")),
             _ => null,
         };
@@ -46,6 +47,7 @@ static partial class EnvironmentCommands
         Console.WriteLine("  rageforge ocean <game> <out>                  ocean presets, calming curves, wave spectra, shore wave patches and constants, water globals");
         Console.WriteLine("  rageforge water-grids <game> <out> [--tiles]  water fog, height and shore grids placed on the map, mean sea level and ocean control maps");
         Console.WriteLine("  rageforge game-shapes <game> <out>            game shape volumes: fog volumes with profiles, timecycle modifier volumes, named locations, all nodes");
+        Console.WriteLine("  rageforge world-env <game> <out>              fog volumes and profiles, custom clouds, trains, procedural tags, region tints, scenic views, parking splines, sprinklers, visual settings");
     }
 
     private static string Safe(string s) => string.Concat(s.Select(c => char.IsLetterOrDigit(c) || c is '_' or '-' or '.' ? c : '_'));
