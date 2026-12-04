@@ -1,5 +1,6 @@
 /* RAGEFORGE - Texel Decoder */
 
+using System.Buffers.Binary;
 using BCnEncoder.Decoder;
 using BCnEncoder.Shared;
 
@@ -15,8 +16,8 @@ public static class TexelDecoder
 
         if (fmt == TexelFormat.Unknown)
             throw new NotSupportedException("unsupported texel format.");
-        if (fmt is TexelFormat.R16F or TexelFormat.Rgba16F)
-            return DecodeHalf(fmt, data, wu, hu);
+        if (fmt.FloatChannels() > 0)
+            return DecodeFloat(fmt, data, wu, hu);
         if (fmt.BlockDim() == 1)
             return DecodeLinear(fmt, data, wu, hu);
 
@@ -73,37 +74,79 @@ public static class TexelDecoder
         return rgba;
     }
 
-    private static byte[] DecodeHalf(TexelFormat fmt, byte[] data, int w, int h)
+    public static (float[] Values, int Channels) ToFloats(TexelFormat fmt, ReadOnlySpan<byte> data, uint w, uint h)
     {
+        int channels = fmt.FloatChannels();
+        if (channels == 0)
+            throw new NotSupportedException($"{fmt} is not a float format.");
         long bpe = fmt.BytesPerElem();
-        bool single = fmt == TexelFormat.R16F;
-        int n = (int)Math.Min((long)w * h, data.LongLength / bpe);
+        long n = (long)w * h;
+        var values = new float[n * channels];
+        for (long i = 0; i < n && (i + 1) * bpe <= data.Length; i++)
+            for (int c = 0; c < channels; c++)
+                values[i * channels + c] = FloatAt(fmt, data, i * bpe, c);
+        return (values, channels);
+    }
 
-        float Channel(int i, int c) => Half16(data, i * bpe + c * 2);
-        float Peak(int i) => single ? Channel(i, 0) : MathF.Max(Channel(i, 0), MathF.Max(Channel(i, 1), Channel(i, 2)));
+    private static float FloatAt(TexelFormat fmt, ReadOnlySpan<byte> b, long o, int c)
+    {
+        float v = fmt switch
+        {
+            TexelFormat.R32F or TexelFormat.Rgba32F => BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(b[(int)(o + c * 4)..])),
+            TexelFormat.R11G11B10F => SmallFloat(BinaryPrimitives.ReadUInt32LittleEndian(b[(int)o..]), c),
+            _ => (float)BitConverter.UInt16BitsToHalf(BinaryPrimitives.ReadUInt16LittleEndian(b[(int)(o + c * 2)..])),
+        };
+        return float.IsNaN(v) ? 0f : v;
+    }
+
+    private static float SmallFloat(uint packed, int channel)
+    {
+        int shift = channel switch { 0 => 0, 1 => 11, _ => 22 };
+        int mantissaBits = channel == 2 ? 5 : 6;
+        uint bits = (packed >> shift) & ((1u << (mantissaBits + 5)) - 1);
+        uint mantissa = bits & ((1u << mantissaBits) - 1);
+        int exponent = (int)(bits >> mantissaBits);
+        float fraction = mantissa / (float)(1 << mantissaBits);
+        return exponent switch
+        {
+            0 => fraction * MathF.Pow(2f, -14),
+            31 => mantissa == 0 ? float.PositiveInfinity : float.NaN,
+            _ => (1f + fraction) * MathF.Pow(2f, exponent - 15),
+        };
+    }
+
+    private static byte[] DecodeFloat(TexelFormat fmt, byte[] data, int w, int h)
+    {
+        var (values, channels) = ToFloats(fmt, data, (uint)w, (uint)h);
+        int n = w * h;
+
+        float Peak(int i)
+        {
+            float m = values[i * channels];
+            for (int c = 1; c < Math.Min(channels, 3); c++)
+                m = MathF.Max(m, values[i * channels + c]);
+            return m;
+        }
 
         float scale = Exposure(n, Peak);
         var rgba = new byte[(long)w * h * 4];
         for (int i = 0; i < n; i++)
         {
             long o = (long)i * 4;
-            if (single)
+            if (channels == 1)
             {
-                rgba[o] = rgba[o + 1] = rgba[o + 2] = ToSrgb8(Channel(i, 0) * scale);
+                rgba[o] = rgba[o + 1] = rgba[o + 2] = ToSrgb8(values[i] * scale);
             }
             else
             {
-                rgba[o] = ToSrgb8(Channel(i, 0) * scale);
-                rgba[o + 1] = ToSrgb8(Channel(i, 1) * scale);
-                rgba[o + 2] = ToSrgb8(Channel(i, 2) * scale);
+                rgba[o] = ToSrgb8(values[i * channels] * scale);
+                rgba[o + 1] = ToSrgb8(values[i * channels + 1] * scale);
+                rgba[o + 2] = channels > 2 ? ToSrgb8(values[i * channels + 2] * scale) : (byte)0;
             }
             rgba[o + 3] = 255;
         }
         return rgba;
     }
-
-    private static float Half16(byte[] b, long o) =>
-        (float)BitConverter.UInt16BitsToHalf((ushort)(b[o] | (b[o + 1] << 8)));
 
     private static float Exposure(int n, Func<int, float> peakAt)
     {
@@ -164,6 +207,19 @@ public static class TexelDecoder
                         o[1] = data[si + 3];
                         o[2] = data[si + 5];
                         o[3] = data[si + 7];
+                    }
+                    break;
+                case TexelFormat.R16:
+                    if (si + 2 <= data.Length) { o[0] = o[1] = o[2] = data[si + 1]; }
+                    break;
+                case TexelFormat.Rgb10A2:
+                    if (si + 4 <= data.Length)
+                    {
+                        uint v = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(si));
+                        o[0] = (byte)(v >> 2);
+                        o[1] = (byte)(v >> 12);
+                        o[2] = (byte)(v >> 22);
+                        o[3] = (byte)((v >> 30) * 85);
                     }
                     break;
                 case TexelFormat.A8:

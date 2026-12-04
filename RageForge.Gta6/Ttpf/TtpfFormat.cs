@@ -21,6 +21,13 @@ public enum TtpfFormat
     R16F,
     Rgba16F,
     Rgba16,
+    A8,
+    R16,
+    R32F,
+    Rg16F,
+    Rgb10A2,
+    R11G11B10F,
+    Rgba32F,
     Unknown,
 }
 
@@ -43,6 +50,13 @@ public static class TtpfFormats
         TtpfFormat.R16F => TexelFormat.R16F,
         TtpfFormat.Rgba16F => TexelFormat.Rgba16F,
         TtpfFormat.Rgba16 => TexelFormat.Rgba16,
+        TtpfFormat.A8 => TexelFormat.A8,
+        TtpfFormat.R16 => TexelFormat.R16,
+        TtpfFormat.R32F => TexelFormat.R32F,
+        TtpfFormat.Rg16F => TexelFormat.Rg16F,
+        TtpfFormat.Rgb10A2 => TexelFormat.Rgb10A2,
+        TtpfFormat.R11G11B10F => TexelFormat.R11G11B10F,
+        TtpfFormat.Rgba32F => TexelFormat.Rgba32F,
         _ => TexelFormat.Unknown,
     };
 
@@ -58,40 +72,41 @@ public static class TtpfFormats
         >= 97 and <= 99 => TtpfFormat.Bc7,
         >= 27 and <= 32 => TtpfFormat.Rgba8,
         87 or 88 or 90 or 91 => TtpfFormat.Bgra8,
-        >= 60 and <= 65 => TtpfFormat.R8,
+        >= 60 and <= 64 => TtpfFormat.R8,
+        65 => TtpfFormat.A8,
         >= 48 and <= 52 => TtpfFormat.Rg8,
         54 => TtpfFormat.R16F,
+        53 or 56 or 57 => TtpfFormat.R16,
         10 => TtpfFormat.Rgba16F,
         11 => TtpfFormat.Rgba16,
+        >= 39 and <= 41 => TtpfFormat.R32F,
+        33 or 34 => TtpfFormat.Rg16F,
+        >= 23 and <= 25 => TtpfFormat.Rgb10A2,
+        26 => TtpfFormat.R11G11B10F,
+        2 => TtpfFormat.Rgba32F,
         _ => TtpfFormat.Unknown,
     };
 
-    public static uint BlockDim(this TtpfFormat f) => f switch
-    {
-        TtpfFormat.Rgba8 or TtpfFormat.Bgra8 or TtpfFormat.R8 or TtpfFormat.Rg8 or TtpfFormat.R16F
-            or TtpfFormat.Rgba16F or TtpfFormat.Rgba16 or TtpfFormat.Unknown => 1,
-        _ => 4,
-    };
+    public static uint BlockDim(this TtpfFormat f) => f == TtpfFormat.Unknown ? 1 : f.ToTexel().BlockDim();
 
-    public static uint BytesPerElem(this TtpfFormat f) => f switch
-    {
-        TtpfFormat.Bc1 or TtpfFormat.Bc4 => 8,
-        TtpfFormat.Bc2 or TtpfFormat.Bc3 or TtpfFormat.Bc5 or TtpfFormat.Bc6U or TtpfFormat.Bc6S or TtpfFormat.Bc7 => 16,
-        TtpfFormat.Rgba8 or TtpfFormat.Bgra8 => 4,
-        TtpfFormat.Rg8 or TtpfFormat.R16F => 2,
-        TtpfFormat.Rgba16F or TtpfFormat.Rgba16 => 8,
-        TtpfFormat.R8 => 1,
-        _ => 0,
-    };
+    public static uint BytesPerElem(this TtpfFormat f) => f.ToTexel().BytesPerElem();
+
+    public static bool IsFloat(this TtpfFormat f) => f.ToTexel().FloatChannels() > 0;
 
     public static string DxgiName(uint f) => f switch
     {
+        2 => "R32G32B32A32_FLOAT",
         10 => "R16G16B16A16_FLOAT",
         11 => "R16G16B16A16_UNORM",
+        24 => "R10G10B10A2_UNORM",
+        26 => "R11G11B10_FLOAT",
         28 => "R8G8B8A8_UNORM",
         29 => "R8G8B8A8_UNORM_SRGB",
+        34 => "R16G16_FLOAT",
+        41 => "R32_FLOAT",
         49 => "R8G8_UNORM",
         54 => "R16_FLOAT",
+        56 => "R16_UNORM",
         61 => "R8_UNORM",
         65 => "A8_UNORM",
         71 => "BC1_UNORM",
