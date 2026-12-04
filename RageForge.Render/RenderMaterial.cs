@@ -33,7 +33,11 @@ public sealed record PaintLook(float Metal, float Roughness, float ClearCoat, fl
 
 public sealed record PaintOverrideLook(Vector3? Colour, PaintLook? Finish, float Wear);
 
-public sealed record StrandLook(bool Ramped, bool StandardBsdf, float FresnelScale, Vector3 Centre, Func<float, int, int>? Indices);
+public sealed record StrandLook(bool Ramped, bool StandardBsdf, float FresnelScale, Vector3 Centre, Func<float, int, int>? Indices)
+{
+    public Func<float, int, int>? ShadowIndices { get; init; }
+    public Func<float, int, int>? DepthIndices { get; init; }
+}
 
 public sealed class RenderMaterial
 {

@@ -111,10 +111,14 @@ public static class RenderMeshAdapter
         }
         var centre = m.Positions.Count == 0 ? Vector3.Zero : (low + high) * 0.5f;
         if (m.StrandPiece is not { } piece) return new StrandLook(false, false, 1f, centre, null);
-        Func<float, int, int>? indices = null;
-        if (piece.Lod is { } lod && piece.Strands > 0)
-            indices = (distance, count) => count % piece.Strands != 0 ? count : piece.Indices(count, lod.Share(distance, StrandLodRule.ReferenceLines, MathF.Tan(0.4f)));
-        return new StrandLook(piece.Ramped, piece.StandardBsdf, piece.FresnelScale, centre, indices);
+        if (piece.Lod is not { } lod || piece.Strands <= 0) return new StrandLook(piece.Ramped, piece.StandardBsdf, piece.FresnelScale, centre, null);
+        float tan = MathF.Tan(0.4f);
+        return new StrandLook(piece.Ramped, piece.StandardBsdf, piece.FresnelScale, centre,
+            (distance, count) => count % piece.Strands != 0 ? count : piece.Indices(count, lod.Share(distance, StrandLodRule.ReferenceLines, tan)))
+        {
+            ShadowIndices = (distance, count) => piece.ShadowIndices(count, distance, StrandLodRule.ReferenceLines, tan),
+            DepthIndices = (distance, count) => piece.DepthIndices(count, distance, StrandLodRule.ReferenceLines, tan),
+        };
     }
 
     public static PaintOverrideLook? Paint(PaintOverride? over)

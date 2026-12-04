@@ -138,16 +138,25 @@ public sealed partial class D3D12Renderer
         list.SetGraphicsRoot32BitConstants(1, pass.AsSpan());
     }
 
-    private void Draw(ID3D12GraphicsCommandList list, GpuMesh mesh, float alphaReference, ref int draws, ref long triangles, bool lod = false)
+    private enum StrandCut
+    {
+        None,
+        Main,
+        Shadow,
+        Depth,
+    }
+
+    private void Draw(ID3D12GraphicsCommandList list, GpuMesh mesh, float alphaReference, ref int draws, ref long triangles, StrandCut cut = StrandCut.None)
     {
         var constants = mesh.Draw;
         constants.AlphaReference = alphaReference;
         uint count = mesh.IndexCount;
         var material = mesh.Source.Material;
-        if (lod && material.Strand is { Indices: { } indices })
+        if (cut != StrandCut.None && material.Strand is { } strand
+            && (cut switch { StrandCut.Main => strand.Indices, StrandCut.Shadow => strand.ShadowIndices, _ => strand.DepthIndices }) is { } indices)
         {
             int drawn = Math.Clamp(indices(Vector3.Distance(_eye, mesh.Center), (int)count), 0, (int)count);
-            constants.StrandPiece.X = Math.Clamp(count / (float)Math.Max(drawn, 1), 1f, 50f);
+            constants.StrandPiece.X = cut == StrandCut.Main ? Math.Clamp(count / (float)Math.Max(drawn, 1), 1f, 50f) : 1f;
             count = (uint)drawn;
             if (count == 0) return;
         }
@@ -184,7 +193,7 @@ public sealed partial class D3D12Renderer
         foreach (var mesh in _drawn)
         {
             if (mesh.Pass is MeshPass.Blend or MeshPass.Decal or MeshPass.Coverage) continue;
-            Draw(list, mesh, frame.View.AlphaReference, ref draws, ref triangles);
+            Draw(list, mesh, frame.View.AlphaReference, ref draws, ref triangles, StrandCut.Shadow);
         }
         _shadowMap.Transition(list, ShaderRead);
     }
@@ -214,7 +223,7 @@ public sealed partial class D3D12Renderer
                 bound = pso;
             }
             float alpha = mesh.Pass == MeshPass.Coverage ? CoverageShadowAlpha : frame.View.AlphaReference;
-            Draw(list, mesh, alpha, ref draws, ref triangles);
+            Draw(list, mesh, alpha, ref draws, ref triangles, StrandCut.Depth);
         }
         t.Occlusion.Transition(list, ShaderRead);
         return true;
@@ -265,7 +274,7 @@ public sealed partial class D3D12Renderer
         foreach (var mesh in _drawn)
             if (mesh.Pass == MeshPass.Strand)
             {
-                Draw(list, mesh, alphaRef, ref draws, ref triangles, true);
+                Draw(list, mesh, alphaRef, ref draws, ref triangles, StrandCut.Main);
                 _strandsDrawn = true;
             }
 
