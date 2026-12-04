@@ -18,6 +18,7 @@
         <KeyBinding Gesture="F5" Command="{Binding RefreshCommand}" />
     </Window.KeyBindings>
 
+    <Panel>
     <DockPanel>
 
         <Menu DockPanel.Dock="Top" Background="{DynamicResource RfChrome}" Padding="2,0">
@@ -91,6 +92,7 @@
                 <MenuItem Header="Enable _DLC" ToggleType="CheckBox" IsVisible="{Binding !IsNativeWorld}" IsChecked="{Binding GameWorld.EnableDlc, Mode=OneWay}"
                           Command="{Binding GameWorld.ToggleDlcCommand}" />
                 <Separator />
+                <MenuItem Header="Command _palette..." Name="MenuPalette" InputGesture="Ctrl+K" />
                 <MenuItem Header="_Refresh" Command="{Binding RefreshCommand}" InputGesture="F5" />
             </MenuItem>
             <MenuItem Header="_Index" IsVisible="{Binding HasIndexMenu}">
@@ -612,4 +614,6 @@
         </Grid>
         </Panel>
     </DockPanel>
+    <v:PaletteView DataContext="{Binding Palette}" />
+    </Panel>
 </Window>

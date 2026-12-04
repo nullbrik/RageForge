@@ -16,6 +16,13 @@ public sealed partial class MainViewModel
 
     public LibraryViewModel Library { get; private set; } = null!;
 
+    public PaletteViewModel Palette { get; private set; } = null!;
+
+    public IReadOnlyList<(string Page, string Label, string Detail, string Glyph)> NativePages { get; } =
+    [
+        (LibraryPage, "Library", "Every model as thumbnails", "\uE8F1"),
+    ];
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsExplorerMode), nameof(IsJobsPage), nameof(IsStatusPage), nameof(IsLibraryPage))]
     private string? _page;
@@ -88,6 +95,7 @@ public sealed partial class MainViewModel
         Jobs = new JobsViewModel(() => FolderPath);
         StatusPageModel = new StatusViewModel(this);
         Library = new LibraryViewModel(this);
+        Palette = new PaletteViewModel(this);
         Jobs.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(JobsViewModel.ActiveCount)) OnPropertyChanged(nameof(JobsBadge));

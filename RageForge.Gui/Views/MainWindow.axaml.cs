@@ -31,6 +31,7 @@ public partial class MainWindow : Window
             await vm.OpenFilesAsync(paths);
         });
         MenuExit.Click += (_, _) => Close();
+        MenuPalette.Click += (_, _) => Vm?.Palette.Toggle();
         MenuChangeGame.Click += (_, _) => App.BackToLauncher(this);
         MenuExport.Click += async (_, _) => await ExportAsync();
         CtxExport.Click += async (_, _) => await ExportAsync();
@@ -200,6 +201,12 @@ public partial class MainWindow : Window
             if (e.Key == Key.D1) mode.IsExplorerMode = true;
             else if (e.Key == Key.D2) mode.IsWorldMode = true;
             else mode.IsPedsMode = true;
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.K && e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        {
+            Vm?.Palette.Toggle();
             e.Handled = true;
             return;
         }
