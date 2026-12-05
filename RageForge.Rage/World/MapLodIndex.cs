@@ -22,7 +22,7 @@ public sealed record MapLodSummary(uint Name, uint Parent, Vector2 StreamMin, Ve
 
 public sealed class MapLodIndex
 {
-    public const int MaxLevel = 4;
+    public const int MaxLevel = 5;
 
     private readonly MapLodSummary[] _maps;
     private readonly int[] _bases;
@@ -51,7 +51,8 @@ public sealed class MapLodIndex
         LodLevel.Lod => 1,
         LodLevel.Slod1 => 2,
         LodLevel.Slod2 => 3,
-        LodLevel.Slod3 or LodLevel.Slod4 => 4,
+        LodLevel.Slod3 => 4,
+        LodLevel.Slod4 => 5,
         _ => 0,
     };
 
