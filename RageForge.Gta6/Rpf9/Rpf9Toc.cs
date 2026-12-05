@@ -26,9 +26,11 @@ public sealed class Rpf9Toc
     private const int HeaderSize = 0x40;
     private const int Chunk = 0x10000;
     private const uint MaxToc = 1u << 28;
+    private const int MaxPresize = 1 << 24;
 
     private readonly byte[] _raw;
     private readonly int[] _indexed;
+    private readonly int[] _slots;
     private readonly int _rowIndex, _data, _direct;
 
     private Rpf9Toc(byte[] raw, IReadOnlyList<Rpf9Column> columns, int[] indexed, int rowIndex, int data, int direct)
@@ -36,6 +38,10 @@ public sealed class Rpf9Toc
         _raw = raw;
         Columns = columns;
         _indexed = indexed;
+        _slots = new int[columns.Count];
+        Array.Fill(_slots, -1);
+        for (int k = 0; k < indexed.Length; k++)
+            _slots[indexed[k]] = k;
         _rowIndex = rowIndex;
         _data = data;
         _direct = direct;
@@ -79,7 +85,7 @@ public sealed class Rpf9Toc
         byte selector = raw[0x2E];
         int a = HeaderSize;
         int b = a + Round16(sections * 8L);
-        if (tail > block || b + block > raw.Length || indexEnd > raw.Length)
+        if (tail > block || (long)b + block > raw.Length || indexEnd > raw.Length)
             throw new InvalidDataException("Table of contents header does not add up.");
         if (selector != 0)
         {
@@ -90,14 +96,15 @@ public sealed class Rpf9Toc
             cipher.BlockDecrypt(header, Range(raw, b, b + block - tail));
         }
 
-        int descriptor = -1;
+        long found = -1;
         for (int i = 0; i < sections; i++)
             if (U16(raw, a + i * 8) == 1)
-                descriptor = b + checked((int)U32(raw, a + i * 8 + 4));
-        if (descriptor >= 0)
+                found = b + (long)U32(raw, a + i * 8 + 4);
+        if (found >= 0)
         {
-            if (descriptor + 22 > raw.Length)
+            if (found + 22 > raw.Length)
                 throw new InvalidDataException("Key descriptor is outside the table of contents.");
+            int descriptor = (int)found;
             uint keyId = U32(raw, descriptor);
             ushort kind = U16(raw, descriptor + 4);
             var iv = raw.AsSpan(descriptor + 6, 16).ToArray();
@@ -153,7 +160,7 @@ public sealed class Rpf9Toc
     {
         if (column < 0 || row >= Rows) return null;
         if (Columns[column].Flags != 0) return row;
-        int slot = Array.IndexOf(_indexed, column);
+        int slot = _slots[column];
         if (slot < 0) return null;
         int width = IndexWidth;
         long at = _rowIndex + ((long)row * _indexed.Length + slot) * width;
@@ -184,7 +191,8 @@ public sealed class Rpf9Toc
         int ids = Column(FileIdColumn);
         if (ids >= 0 && Columns[ids].ElementSize != 8) ids = -1;
         var entries = new List<Rpf9TocEntry>();
-        for (uint row = 0; row < Rows; row++)
+        uint rows = Rows;
+        for (uint row = 0; row < rows; row++)
         {
             long? file = files >= 0 ? Element(files, row) : null;
             long? resource = file is null && resources >= 0 ? Element(resources, row) : null;
@@ -261,8 +269,13 @@ public sealed class Rpf9Toc
     public static (byte[] First, byte[] Second) UnpackParts(ReadOnlySpan<byte> stored, int start, long unpacked, uint flags, bool second = true)
     {
         if (start > stored.Length) throw new InvalidDataException("Stored bytes are shorter than their prefix.");
+        return UnpackParts(stored.ToArray(), start, unpacked, flags, second);
+    }
+
+    private static (byte[] First, byte[] Second) UnpackParts(byte[] source, int start, long unpacked, uint flags, bool second)
+    {
+        if (start > source.Length) throw new InvalidDataException("Stored bytes are shorter than their prefix.");
         int want = checked((int)unpacked);
-        var source = stored.ToArray();
         if ((flags & RawDeflateFlag) != 0)
         {
             var (whole, used) = Inflate(source, 0, true, want) ?? throw new InvalidDataException("The deflate stream is damaged.");
@@ -271,21 +284,23 @@ public sealed class Rpf9Toc
             return (whole, []);
         }
         int p = start;
-        var first = Chunks(source, ref p, want, true);
+        var inflater = new Inflater(false);
+        byte[] buffer = [];
+        var first = Chunks(source, ref p, want, true, inflater, ref buffer);
         if (first.Length != want) throw new InvalidDataException($"Unpacked to {first.Length} bytes, the table says {want}.");
-        return (first, second ? Chunks(source, ref p, int.MaxValue, false) : []);
+        return (first, second ? Chunks(source, ref p, int.MaxValue, false, inflater, ref buffer) : []);
     }
 
-    private static byte[] Chunks(byte[] source, ref int p, int want, bool exact)
+    private static byte[] Chunks(byte[] source, ref int p, int want, bool exact, Inflater inflater, ref byte[] buffer)
     {
-        var output = new MemoryStream();
+        var output = new MemoryStream(exact ? Math.Min(want, MaxPresize) : 0);
         while (p < source.Length && output.Length < want)
         {
             if (!exact && source.AsSpan(p).IndexOfAnyExcept((byte)0) < 0) break;
             int left = (int)Math.Min(want - output.Length, int.MaxValue);
-            if (source.Length - p >= 2 && source[p] == 0x78 && source[p + 1] == 0xDA && Inflate(source, p, false, exact ? left : Array.MaxLength - 1) is var (part, used))
+            if (source.Length - p >= 2 && source[p] == 0x78 && source[p + 1] == 0xDA && Inflate(inflater, source, p, exact ? left : Array.MaxLength - 1, ref buffer) is var (written, used))
             {
-                output.Write(part);
+                output.Write(buffer, 0, written);
                 p = Round16(p + (long)used);
                 continue;
             }
@@ -294,25 +309,35 @@ public sealed class Rpf9Toc
             output.Write(source, p, n);
             p = Round16(p + (long)n);
         }
-        return output.ToArray();
+        return output.Length == output.Capacity ? output.GetBuffer() : output.ToArray();
     }
 
     private static (byte[] Data, int Used)? Inflate(byte[] source, int offset, bool raw, int limit)
     {
-        var inflater = new Inflater(raw);
+        byte[] buffer = [];
+        if (Inflate(new Inflater(raw), source, offset, limit, ref buffer) is not var (written, used)) return null;
+        Array.Resize(ref buffer, written);
+        return (buffer, used);
+    }
+
+    private static (int Written, int Used)? Inflate(Inflater inflater, byte[] source, int offset, int limit, ref byte[] buffer)
+    {
+        inflater.Reset();
         inflater.SetInput(source, offset, source.Length - offset);
-        var output = new byte[Math.Min(limit, Chunk) + 1];
+        int capacity = Math.Min(limit, Chunk) + 1;
+        if (buffer.Length < capacity) buffer = new byte[capacity];
         int written = 0;
         try
         {
             while (!inflater.IsFinished)
             {
-                if (written == output.Length)
+                if (written == capacity)
                 {
                     if (written > limit) return null;
-                    Array.Resize(ref output, Math.Min(output.Length * 2, limit + 1));
+                    capacity = Math.Min(capacity * 2, limit + 1);
+                    if (buffer.Length < capacity) Array.Resize(ref buffer, capacity);
                 }
-                int n = inflater.Inflate(output, written, output.Length - written);
+                int n = inflater.Inflate(buffer, written, capacity - written);
                 if (n == 0 && (inflater.IsNeedingInput || inflater.IsNeedingDictionary)) return null;
                 written += n;
             }
@@ -322,8 +347,7 @@ public sealed class Rpf9Toc
             return null;
         }
         if (written > limit) return null;
-        Array.Resize(ref output, written);
-        return (output, source.Length - offset - inflater.RemainingInput);
+        return (written, source.Length - offset - inflater.RemainingInput);
     }
 
     public static byte[] ReadFile(Stream stream, long archiveBase, Rpf9TocEntry entry, IRpf9Cipher? cipher) =>
