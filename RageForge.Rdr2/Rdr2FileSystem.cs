@@ -127,9 +127,14 @@ public sealed class Rdr2FileSystem : IDisposable
         var p = prefix.Replace('/', '\\').Trim('\\');
         if (p.Length == 0)
             return Files;
-        var withSep = p + "\\";
-        return Files.Where(f => f.Path.Equals(p, StringComparison.OrdinalIgnoreCase)
-            || f.Path.StartsWith(withSep, StringComparison.OrdinalIgnoreCase));
+        return UnderPrefix(p);
+    }
+
+    private IEnumerable<Rdr2File> UnderPrefix(string prefix)
+    {
+        foreach (var (path, file) in _byPath)
+            if (path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && (path.Length == prefix.Length || path[prefix.Length] == '\\'))
+                yield return file;
     }
 
     public void Dispose()
