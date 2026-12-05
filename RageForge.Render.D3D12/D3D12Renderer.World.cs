@@ -887,7 +887,7 @@ public sealed partial class D3D12Renderer
         return near <= far ? (near, far) : null;
     }
 
-    private bool RenderCascades(ID3D12GraphicsCommandList list, FrameRequest frame, WorldFrame world, float aspect, ref int draws, ref long triangles)
+    private bool RenderCascades(ID3D12GraphicsCommandList list, FrameRequest frame, WorldFrame world, ScreenTargets t, float aspect, ref int draws, ref long triangles)
     {
         var light = frame.Sky.KeyDirection;
         var camera = frame.Camera;
@@ -942,6 +942,7 @@ public sealed partial class D3D12Renderer
                 _cascadeDirty[c] = false;
             }
         _shadowFilled = true;
+        list.SetGraphicsRootConstantBufferView(3, _ring.Constants(BuildWorldConstants(frame, world, t, false)));
 
         var pipelines = _worldPipelines!;
         _cascades.Transition(list, ResourceStates.DepthWrite);
@@ -1145,20 +1146,10 @@ public sealed partial class D3D12Renderer
         return Oriented(vertices, triangles, new Vector3(0f, 0f, 0.66f));
     }
 
-    private void RenderWorld(ID3D12GraphicsCommandList list, FrameRequest frame, WorldFrame world, ScreenTargets t, bool skyLight, ref int draws, ref long triangles)
+    private WorldConstants BuildWorldConstants(FrameRequest frame, WorldFrame world, ScreenTargets t, bool shadowed)
     {
-        _worldPipelines ??= new WorldPipelines(_device);
-        var pipelines = _worldPipelines;
-        ProcessWorld(list);
-        UpdateVisibility(list, world.Visibility);
-        UpdateWorldBuffers(list);
-        EnsureWorldTargets(t);
         var camera = frame.Camera;
         var eye = camera.Eye;
-        UpdateDetail(eye, frame.Moving);
-        float aspect = t.Width / (float)t.Height;
-        bool shadowed = RenderCascades(list, frame, world, aspect, ref draws, ref triangles);
-
         var view = camera.View;
         var night = Math.Clamp(world.Night, 0f, 1f);
         var holes = _waterHoles;
@@ -1183,10 +1174,29 @@ public sealed partial class D3D12Renderer
             Bindings2 = new UInt4((uint)_gSpecular!.Srv, (uint)t.SceneDepth.Srv, 0, 0),
         };
         for (int c = 0; c < CascadeCount; c++) wc.CascadeViewProj[c] = _cascadeVp[c];
+        return wc;
+    }
+
+    private void RenderWorld(ID3D12GraphicsCommandList list, FrameRequest frame, WorldFrame world, ScreenTargets t, bool skyLight, ref int draws, ref long triangles)
+    {
+        _worldPipelines ??= new WorldPipelines(_device);
+        var pipelines = _worldPipelines;
+        ProcessWorld(list);
+        UpdateVisibility(list, world.Visibility);
+        UpdateWorldBuffers(list);
+        EnsureWorldTargets(t);
+        var camera = frame.Camera;
+        var eye = camera.Eye;
+        UpdateDetail(eye, frame.Moving);
+        float aspect = t.Width / (float)t.Height;
+        bool shadowed = RenderCascades(list, frame, world, t, aspect, ref draws, ref triangles);
+
+        var wc = BuildWorldConstants(frame, world, t, shadowed);
+        var night = Math.Clamp(world.Night, 0f, 1f);
         ulong worldCb = _ring.Constants(wc);
         list.SetGraphicsRootConstantBufferView(3, worldCb);
 
-        TargetTexture[] targets = [t.Scene, _gAlbedo, _gNormal, _gSpecular];
+        TargetTexture[] targets = [t.Scene, _gAlbedo!, _gNormal!, _gSpecular!];
         foreach (var target in targets) target.Transition(list, ResourceStates.RenderTarget);
         t.SceneDepth.Transition(list, ResourceStates.DepthWrite);
         var rtvs = targets.Select(x => _device.Targets.Cpu(x.Rtv)).ToArray();
@@ -1282,9 +1292,9 @@ public sealed partial class D3D12Renderer
         if (world.LightScale > 0f && _volumeCount[0] + _volumeCount[1] > 0)
         {
             t.SceneDepth.Transition(list, ShaderRead);
-            _gAlbedo.Transition(list, ShaderRead);
-            _gNormal.Transition(list, ShaderRead);
-            _gSpecular.Transition(list, ShaderRead);
+            _gAlbedo!.Transition(list, ShaderRead);
+            _gNormal!.Transition(list, ShaderRead);
+            _gSpecular!.Transition(list, ShaderRead);
             list.OMSetRenderTargets(rtvs[0], null);
             Use(pipelines.Volumes);
             for (int slot = 0; slot < 2; slot++)
