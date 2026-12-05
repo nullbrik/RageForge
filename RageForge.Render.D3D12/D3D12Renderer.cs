@@ -171,6 +171,7 @@ public sealed partial class D3D12Renderer : IRenderer
         ApplyScene(slot);
         ApplyPose(slot);
         ApplyHair(frame.Hair);
+        ApplyOverlays(_list);
         if (frame.View.Slot >= 0 && _meshes.Count > 0)
         {
             _solo[0] = _meshes[frame.View.Slot % _meshes.Count];
@@ -547,6 +548,7 @@ public sealed partial class D3D12Renderer : IRenderer
         _device.WaitIdle();
         _profiler.Dispose();
         DisposePost();
+        DisposeOverlays();
         DisposeWorld();
         foreach (var mesh in _meshes) mesh.Dispose();
         _meshes.Clear();

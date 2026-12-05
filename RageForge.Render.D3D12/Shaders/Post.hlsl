@@ -272,3 +272,21 @@ float4 PSExposure(FullscreenOut i) : SV_Target
     c += (InterleavedNoise(i.Position.xy) - 0.5) / 255.0;
     return float4(c, 1.0);
 }
+
+static const float2 OverlayCorners[6] = { float2(0, 0), float2(1, 0), float2(0, 1), float2(0, 1), float2(1, 0), float2(1, 1) };
+
+float4 VSOverlay(uint id : SV_VertexID) : SV_Position
+{
+    float2 origin = float2(Pass.y & 0xffff, Pass.y >> 16);
+    float2 size = float2(Pass.z & 0xffff, Pass.z >> 16);
+    float2 screen = float2(Pass.w & 0xffff, Pass.w >> 16);
+    float2 p = (origin + OverlayCorners[id] * size) / screen;
+    return float4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
+}
+
+float4 PSOverlay(float4 position : SV_Position) : SV_Target
+{
+    Texture2D<float4> layer = ResourceDescriptorHeap[Pass.x];
+    int2 origin = int2(Pass.y & 0xffff, Pass.y >> 16);
+    return layer.Load(int3(int2(position.xy) - origin, 0));
+}

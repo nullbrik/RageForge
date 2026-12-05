@@ -204,6 +204,7 @@ public sealed partial class D3D12Viewport : NativeControlHost, IViewportLook
         if (_window == 0) return base.CreateNativeControlCore(parent);
         Windows[_window] = this;
         _failed = false;
+        ResetOverlays();
         try
         {
             _renderer = new D3D12Renderer();
@@ -232,6 +233,7 @@ public sealed partial class D3D12Viewport : NativeControlHost, IViewportLook
         DestroyWindow(_window);
         _window = 0;
         _carved = [];
+        ResetOverlays();
     }
 
     private void Fail(Exception e)
