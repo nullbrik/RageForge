@@ -170,7 +170,7 @@ public sealed partial class D3D12Renderer
         TrimShared(false);
         bool busy = _worldUpload is not null || _worldWork.Count > 0;
         Volatile.Write(ref _worldBacklog, _worldWork.Count + (_worldUpload is null ? 0 : 1));
-        if ((finished || dequeued) && !busy) WorldUploadsDrained?.Invoke();
+        if (finished || (dequeued && !busy)) WorldUploadsDrained?.Invoke();
     }
 
     private IEnumerable<bool> UploadWorldChunk(ID3D12GraphicsCommandList list, object key, WorldChunk chunk, WorldGpuChunk gpu)
