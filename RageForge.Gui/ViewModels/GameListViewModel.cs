@@ -210,6 +210,10 @@ public sealed partial class GameListViewModel : ViewModelBase
 
     public RageForge.Gta5.Maps.Gta5LodTree? LodTree => _streamer?.Tree;
 
+    public const float ExportRadius = RageForge.Gta6.Export.SceneGlbExporter.DefaultRadius;
+
+    public Vector3? ExportCenter => _camera?.Eye ?? (Focus.W > 0 ? new Vector3(Focus.X, Focus.Y, Focus.Z) : null);
+
     private void Attach(MapStreamer streamer)
     {
         if (ReferenceEquals(streamer, _streamer)) return;

@@ -358,6 +358,48 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
         });
     }
 
+    public async Task ExportConvertedAsync(IReadOnlyList<RowItem> rows, string outDir)
+    {
+        if (!CanExport || rows.Count == 0) return;
+        IsBusy = true;
+        try
+        {
+            var result = await Source.ExportConvertedAsync(rows, outDir, new Progress<string>(s => Status = s), CancellationToken.None);
+            Status = $"{result.Files:N0} files exported to {outDir}" + (result.Failed > 0 ? $", {result.Failed} failed" : string.Empty);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException or NotSupportedException)
+        {
+            Status = $"Export failed: {ex.Message}";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    public async Task ExportAreaAsync(string path)
+    {
+        if (GameWorld.ExportCenter is not { } center)
+        {
+            Status = "Load a map or stream the whole map first, then move the camera to the area to export.";
+            return;
+        }
+        IsBusy = true;
+        try
+        {
+            var result = await Source.ExportAreaAsync(center, GameListViewModel.ExportRadius, path, new Progress<string>(s => Status = s), CancellationToken.None);
+            if (result.Failed > 0) Status += $" ({result.Failed:N0} models not found)";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException or NotSupportedException)
+        {
+            Status = $"Export failed: {ex.Message}";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
     public async Task ExportModelAsync(RowItem row, string folder, RageForge.Gta5.Models.Gta5ModelExport what)
     {
         IsBusy = true;

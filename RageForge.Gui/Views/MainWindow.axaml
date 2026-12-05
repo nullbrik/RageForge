@@ -28,6 +28,8 @@
                 <MenuItem Header="_Change game..." Name="MenuChangeGame" />
                 <Separator IsVisible="{Binding CanExport}" />
                 <MenuItem Header="_Export selection..." Name="MenuExport" InputGesture="Ctrl+E" HotKey="Ctrl+E" IsVisible="{Binding CanExport}" />
+                <MenuItem Header="Export selection _converted..." Name="MenuExportConverted" InputGesture="Ctrl+Shift+E" HotKey="Ctrl+Shift+E" IsVisible="{Binding CanExport}" />
+                <MenuItem Header="Export world _area..." Name="MenuExportArea" IsVisible="{Binding !IsNativeWorld}" />
                 <MenuItem Header="Export _height map..." Name="MenuExportHeightMap" IsVisible="{Binding IsNativeWorld}" />
                 <MenuItem Header="Export _road network..." Name="MenuExportRoads" IsVisible="{Binding IsNativeWorld}" />
                 <MenuItem Header="_Cutscenes..." Name="MenuExportCutscene" IsVisible="{Binding IsNativeWorld}" />
@@ -284,6 +286,8 @@
                                 Command="{Binding LoadSelectedCommand}" Content="Load selected" ToolTip.Tip="Show only the selected map placement in 3D" />
                         <Button Grid.Column="2" Command="{Binding CancelLoadCommand}" Content="Stop" ToolTip.Tip="Cancel loading or stop map streaming" />
                     </Grid>
+                    <Button Name="ExportAreaButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="Export area..."
+                            ToolTip.Tip="Export the map within 100 m of the camera as one .glb (detailed models with their textures)" />
                 </StackPanel>
                 <TextBlock DockPanel.Dock="Bottom" Text="{Binding ListInfo}" Foreground="{DynamicResource RfSubtle}" Margin="8,4" />
                 <ListBox Name="GameWorldList" ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected}" Classes="details"
@@ -695,6 +699,7 @@
                             <MenuItem Header="Properties" Name="CtxProperties" />
                             <Separator IsVisible="{Binding CanExport}" />
                             <MenuItem Header="Export..." Name="CtxExport" IsVisible="{Binding CanExport}" />
+                            <MenuItem Header="Export converted..." Name="CtxExportConverted" IsVisible="{Binding CanExport}" />
                             <MenuItem Header="Export model..." Name="CtxExportModel" IsVisible="False" />
                             <Separator />
                             <MenuItem Header="Open in World" Name="CtxOpenWorld" IsVisible="{Binding IsNativeWorld}" />

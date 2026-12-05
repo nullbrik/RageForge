@@ -457,9 +457,18 @@ public sealed partial class Rdr2Source : IGameSource
         ? f.Path
         : row.Folder?.Payload is Container c ? c.FullPath ?? row.Folder.Path : row.Name;
 
-    public async Task<int> ExportAsync(IReadOnlyList<RowItem> rows, string outDir, IProgress<string> progress, CancellationToken ct)
+    public Task<Gta5ExportResult> ExportConvertedAsync(IReadOnlyList<RowItem> rows, string outDir, IProgress<string> progress, CancellationToken ct)
     {
-        if (_fs is not { } fs) return 0;
+        if (_fs is not { } fs)
+            throw new InvalidOperationException("The RDR2 archives are not loaded yet.");
+        var jobs = Jobs(fs, rows);
+        var resolver = Resolver();
+        var names = Names;
+        return Task.Run(() => RageForge.Rdr2.Export.Rdr2BatchExporter.Export(resolver, names, jobs, outDir, progress, ct), ct);
+    }
+
+    private static List<(Rdr2File File, string Relative)> Jobs(Rdr2FileSystem fs, IReadOnlyList<RowItem> rows)
+    {
         var jobs = new List<(Rdr2File File, string Relative)>();
         foreach (var row in rows)
         {
@@ -478,7 +487,13 @@ public sealed partial class Rdr2Source : IGameSource
                         jobs.Add((file, file.Path[cut..]));
             }
         }
+        return jobs;
+    }
 
+    public async Task<int> ExportAsync(IReadOnlyList<RowItem> rows, string outDir, IProgress<string> progress, CancellationToken ct)
+    {
+        if (_fs is not { } fs) return 0;
+        var jobs = Jobs(fs, rows);
         int done = 0, failed = 0;
         await Task.Run(() =>
         {

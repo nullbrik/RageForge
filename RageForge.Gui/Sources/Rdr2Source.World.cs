@@ -20,6 +20,22 @@ public sealed partial class Rdr2Source
 
     private void ResetWorld() => _world = null;
 
+    public async Task<RageForge.Gta5.Models.Gta5ExportResult> ExportAreaAsync(Vector3 center, float radius, string path, IProgress<string> progress, CancellationToken ct)
+    {
+        var world = await StreamedWorldAsync(progress, ct);
+        int hour = Hour;
+        var names = Names;
+        return await Task.Run(() =>
+        {
+            var loader = new Rdr2WorldLoader(world.World, names, RageForge.Gta6.Export.SceneGlbExporter.TextureSize);
+            var (scene, stats) = loader.Export(new Vector2(center.X, center.Y), radius, hour, ct, d => progress.Report($"Exporting the area: models {d}"));
+            var glb = RageForge.Gta6.Export.SceneGlbExporter.Write(scene.Models, scene.Instances, ct);
+            File.WriteAllBytes(path, glb.Glb);
+            progress.Report($"Exported {glb.Instances:N0} objects ({glb.Models:N0} models, {stats.MissingTextures:N0} textures not found) to {path}");
+            return new RageForge.Gta5.Models.Gta5ExportResult(1, stats.Absent);
+        }, ct);
+    }
+
     private static List<RowItem> WorldRows(Rdr2FileSystem fs) =>
         Rdr2World.BaseMaps(fs.Files)
             .Select(f => new RowItem
