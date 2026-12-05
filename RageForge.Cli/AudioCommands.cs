@@ -19,7 +19,8 @@ static class AudioCommands
 
     public static int? Run(string[] args) => args switch
     {
-        ["audio", var root, var filter, ..] => List(root, filter, args.Length >= 4 && int.TryParse(args[3], out var n) ? n : 20),
+        ["audio", var root, var filter] => List(root, filter, 20),
+        ["audio", var root, var filter, var count] when int.TryParse(count, out var n) => List(root, filter, n),
         ["audio-export", var root, var filter, var output, ..] => Export(root, filter, output, args[4..]),
         ["audio-meta", var root, ..] => Meta(root, args[2..]),
         ["audio-names", var root, ..] => Names(root, args[2..]),
@@ -86,10 +87,14 @@ static class AudioCommands
     private static List<IndexEntry>? Banks(List<IndexEntry> index, string filter, int max)
     {
         string dir = GameIndexer.DefaultIndexDir;
+        bool Match(IndexEntry e) => filter == "*" || e.Display.Contains(filter, StringComparison.OrdinalIgnoreCase) || e.Offset.ToString("x").Equals(filter, StringComparison.OrdinalIgnoreCase);
         var all = new List<IndexEntry>();
+        var aliases = new HashSet<(string, ulong)>();
         foreach (var group in index.Where(e => e.Kind == ResourceKind.Audio).GroupBy(e => e.Archive, StringComparer.OrdinalIgnoreCase))
         {
             if (group.Any(e => e.Toc is not null) || AudioBankIndex.Load(dir, group.Key) is not { } scanned) { all.AddRange(group); continue; }
+            foreach (var e in group)
+                if (Match(e)) aliases.Add((group.Key, e.Offset));
             var names = AudioWorkspace.LoadBankNames(dir, group.Key);
             foreach (var b in scanned.Banks)
                 all.Add(new IndexEntry
@@ -98,7 +103,7 @@ static class AudioCommands
                     Name = names.TryGetValue(b.Offset, out var n) ? n.Name : $"sound_{b.Offset:x}", Category = AssetCategory.Audio, Streams = [],
                 });
         }
-        return [.. all.Where(e => filter == "*" || e.Display.Contains(filter, StringComparison.OrdinalIgnoreCase) || e.Offset.ToString("x").Equals(filter, StringComparison.OrdinalIgnoreCase)).Take(max)];
+        return [.. all.Where(e => Match(e) || aliases.Contains((e.Archive, e.Offset))).Take(max)];
     }
 
     private static (Dictionary<uint, string> Streams, Dictionary<ulong, (uint, string)> Banks) NamesOf(string archive)
