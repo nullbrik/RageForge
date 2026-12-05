@@ -167,6 +167,35 @@ static class VehicleCommands
                 Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"  {FieldNames.Of(lamp.Bone),-20} steps {string.Join(" ", lamp.Steps.Select(x => $"{x.Offset:0.###}/{x.Flash}"))}{(c is { } v ? string.Create(CultureInfo.InvariantCulture, $"  at {at:0.##}s rgb {v.X:0.##} {v.Y:0.##} {v.Z:0.##}") : "")}"));
             }
         }
+        if (linked.FirstOrDefault() is { } first && LightAtlas.Load(catalog, first.Clock) is { } firstAtlas)
+        {
+            var vehicle = RageForge.Gta6.Export.Gta6VehicleExporter.Build(l, l.Models, catalog, name, new VehicleBuildOptions(), out _);
+            var lampBones = first.Lamps.Select(x => x.Bone).ToHashSet();
+            foreach (var bone in lampBones)
+            {
+                var b = vehicle.Skeleton?.Bones.FirstOrDefault(x => x.NameHash == bone);
+                Console.WriteLine($"lamp bone {MetaJson.Hex(bone)} {FieldNames.Of(bone)}: skeleton {(b is null ? "missing" : $"index {b.Index} {b.Name}")}");
+            }
+            int skinned = 0, palettes = 0, hits = 0;
+            var used = new HashSet<uint>();
+            foreach (var m in vehicle.All)
+            {
+                if (m.Joints is not { } joints) continue;
+                skinned++;
+                if (m.BonePalette is { } palette)
+                {
+                    palettes++;
+                    foreach (int j in joints.Distinct()) if (j < palette.Length) used.Add(palette[j]);
+                    if (palette.Any(lampBones.Contains)) hits++;
+                }
+                else if (vehicle.Skeleton is { } sk)
+                    foreach (int j in joints.Distinct()) if (j < sk.Bones.Count) used.Add(sk.Bones[j].NameHash);
+            }
+            Console.WriteLine($"{skinned} skinned meshes, {palettes} with a bone palette, {hits} palettes naming a lamp bone, {used.Count(lampBones.Contains)} lamp bones referenced by joints");
+            var near = vehicle.Skeleton?.Bones.Where(b => b.Name.Contains("siren", StringComparison.OrdinalIgnoreCase) || b.Name.Contains("light", StringComparison.OrdinalIgnoreCase)).Select(b => $"{b.Name}={MetaJson.Hex(b.NameHash)}{(used.Contains(b.NameHash) ? "*" : "")}") ?? [];
+            Console.WriteLine("light-like skeleton bones (* = used by joints): " + string.Join(" ", near));
+            Console.WriteLine($"Attach binds {VehicleLights.Attach(vehicle.All, first, firstAtlas, vehicle.Skeleton)} meshes");
+        }
         return 0;
     }
 

@@ -157,6 +157,12 @@ public partial class App : Application
             {
                 vm.IsPedsMode = true;
                 await vm.Peds.ShowByNameAsync(ped, Option(args, "--anim"));
+                var target = window.PedViewports.Active;
+                if (Option(args, "--shading") is { } shading && Enum.TryParse<RageForge.Gui.Controls.ViewportView>(shading, true, out var mode))
+                    target.ViewMode = mode;
+                if (Option(args, "--occlusion") is { } occlusion)
+                    target.ScreenOcclusion = occlusion != "0";
+                target.RequestNextFrameRendering();
             }
             int w = Array.IndexOf(args, "--world");
             if (w >= 0 && w + 1 < args.Length)
