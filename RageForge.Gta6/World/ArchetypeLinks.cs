@@ -199,7 +199,8 @@ public static class ArchetypeLinks
 
     public static void Save(string path, IReadOnlyList<ArchetypeLink> links, ArchetypeLinkStats stats)
     {
-        using var w = new Utf8JsonWriter(File.Create(path), new JsonWriterOptions { Indented = true });
+        using var stream = File.Create(path);
+        using var w = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true });
         w.WriteStartObject();
         w.WritePropertyName("stats");
         JsonSerializer.Serialize(w, stats);
