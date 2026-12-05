@@ -67,28 +67,37 @@ public sealed class Rdr2FileSystem : IDisposable
         var errors = new ConcurrentBag<Rdr2LoadError>();
         var tops = new Rpf8Archive?[paths.Count];
         int done = 0;
-        Parallel.For(0, paths.Count, i =>
+        try
         {
-            var rel = System.IO.Path.GetRelativePath(root, paths[i]);
-            try
+            Parallel.For(0, paths.Count, i =>
             {
-                if (!Rpf8Archive.IsRpf8(paths[i]))
+                var rel = System.IO.Path.GetRelativePath(root, paths[i]);
+                try
                 {
-                    errors.Add(new Rdr2LoadError(rel, "not an RPF8 archive"));
-                    return;
+                    if (!Rpf8Archive.IsRpf8(paths[i]))
+                    {
+                        errors.Add(new Rdr2LoadError(rel, "not an RPF8 archive"));
+                        return;
+                    }
+                    var top = Rpf8Archive.Open(paths[i], context, rel);
+                    tops[i] = top;
+                    var all = new List<Rpf8Archive>();
+                    Collect(top, all, errors);
+                    opened[i] = all;
                 }
-                var top = Rpf8Archive.Open(paths[i], context, rel);
-                tops[i] = top;
-                var all = new List<Rpf8Archive>();
-                Collect(top, all, errors);
-                opened[i] = all;
-            }
-            catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
-            {
-                errors.Add(new Rdr2LoadError(rel, e.Message));
-            }
-            progress?.Report($"{Interlocked.Increment(ref done)}/{paths.Count} {rel}");
-        });
+                catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
+                {
+                    errors.Add(new Rdr2LoadError(rel, e.Message));
+                }
+                progress?.Report($"{Interlocked.Increment(ref done)}/{paths.Count} {rel}");
+            });
+        }
+        catch
+        {
+            foreach (var top in tops)
+                top?.Dispose();
+            throw;
+        }
 
         var topLevel = tops.Where(a => a is not null).Select(a => a!).ToList();
         var archives = opened.OrderBy(kv => kv.Key).SelectMany(kv => kv.Value).ToList();
