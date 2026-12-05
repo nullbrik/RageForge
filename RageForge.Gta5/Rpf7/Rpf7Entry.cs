@@ -71,7 +71,7 @@ public sealed class Rpf7Entry
         long length = new FileInfo(path).Length;
         Span<byte> header = stackalloc byte[Rpf7ResourceFlags.HeaderSize];
         using (var stream = File.OpenRead(path))
-            header = header[..stream.Read(header)];
+            header = header[..stream.ReadAtLeast(header, header.Length, throwOnEndOfStream: false)];
         if (header.Length == Rpf7ResourceFlags.HeaderSize && System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(header) == Rpf7ResourceFlags.Rsc7Magic)
             return new Rpf7Entry(Rpf7EntryKind.Resource, 0, name)
             {

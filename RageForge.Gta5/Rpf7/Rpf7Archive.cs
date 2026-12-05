@@ -96,6 +96,8 @@ public sealed class Rpf7Archive : IDisposable
             throw new ArgumentException($"{entry.Path} is not a nested archive.", nameof(entry));
         if (entry.IsCompressed || entry.IsEncrypted)
             throw new NotSupportedException($"{entry.Path}: compressed or encrypted nested archives are not supported.");
+        if (entry.DataOffset + entry.SizeInArchive > Length)
+            throw new InvalidDataException($"{Path}\\{entry.Path}: nested archive runs past its parent.");
         return new Rpf7Archive(_handle, false, _keys, entry.Name, Path + "\\" + entry.Path,
             BaseOffset + entry.DataOffset, entry.SizeInArchive, this, entry);
     }

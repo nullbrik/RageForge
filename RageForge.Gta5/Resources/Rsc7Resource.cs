@@ -37,7 +37,10 @@ public sealed class Rsc7Resource
             throw new InvalidDataException("not an RSC7 resource.");
         uint sys = BinaryPrimitives.ReadUInt32LittleEndian(file.AsSpan(8));
         uint gfx = BinaryPrimitives.ReadUInt32LittleEndian(file.AsSpan(12));
-        int size = Rpf7ResourceFlags.PageSize(sys) + Rpf7ResourceFlags.PageSize(gfx);
+        long total = (long)Rpf7ResourceFlags.PageSize(sys) + Rpf7ResourceFlags.PageSize(gfx);
+        if (total > Array.MaxLength)
+            throw new InvalidDataException($"RSC7 resource claims {total} bytes.");
+        int size = (int)total;
         var data = new byte[size];
         using var input = new MemoryStream(file, Rpf7ResourceFlags.HeaderSize, file.Length - Rpf7ResourceFlags.HeaderSize);
         using var inflate = new DeflateStream(input, CompressionMode.Decompress);
@@ -82,11 +85,17 @@ public sealed class Rsc7Resource
         return block.AsSpan(offset, Math.Min(length, block.Length - offset));
     }
 
-    public ushort U16(ulong pointer) => BinaryPrimitives.ReadUInt16LittleEndian(Span(pointer, 2));
+    public ushort U16(ulong pointer) => BinaryPrimitives.ReadUInt16LittleEndian(Exact(pointer, 2));
 
-    public uint U32(ulong pointer) => BinaryPrimitives.ReadUInt32LittleEndian(Span(pointer, 4));
+    public uint U32(ulong pointer) => BinaryPrimitives.ReadUInt32LittleEndian(Exact(pointer, 4));
 
-    public ulong U64(ulong pointer) => BinaryPrimitives.ReadUInt64LittleEndian(Span(pointer, 8));
+    public ulong U64(ulong pointer) => BinaryPrimitives.ReadUInt64LittleEndian(Exact(pointer, 8));
+
+    private ReadOnlySpan<byte> Exact(ulong pointer, int length)
+    {
+        var span = Span(pointer, length);
+        return span.Length == length ? span : throw new InvalidDataException($"resource read of {length} bytes at 0x{pointer:x} runs past its page.");
+    }
 
     public byte U8(ulong pointer) => Span(pointer, 1)[0];
 
