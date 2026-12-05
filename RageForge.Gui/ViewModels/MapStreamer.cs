@@ -265,7 +265,9 @@ public sealed class MapStreamer
         try
         {
             int hour = _hour;
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
             var (scene, bytes, timed, nodes) = await Task.Run(() => Build(chunk, hour, cts.Token), cts.Token);
+            MemoryLog.Event($"stream chunk L{chunk.Level} map {chunk.Map}: {scene?.Instances.Count ?? 0} instances, {System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0} ms, {_loading.Count} loading");
             if (generation != _generation || cts.IsCancellationRequested) return;
             _loaded[chunk] = bytes;
             bool replaced = _stale.Remove(chunk);

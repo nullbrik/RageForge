@@ -495,7 +495,7 @@ public sealed class Gta5Source : IGameSource
         bool withDlc = dlc ?? Dlc;
         Dlc = withDlc;
         if (_world is { } current && current.Dlc != withDlc) _world = null;
-        var (_, build) = _world ??= (withDlc, Task.Run(() => Gta5World.Build(fs.Files.ToList(), progress, default, withDlc)));
+        var (_, build) = _world ??= (withDlc, Task.Run(() => { var clock = System.Diagnostics.Stopwatch.StartNew(); var world = Gta5World.Build(fs.Files.ToList(), progress, default, withDlc); MemoryLog.Event($"gta5 world index {clock.Elapsed.TotalSeconds:F1}s"); return world; }));
         try
         {
             return await build.WaitAsync(ct);

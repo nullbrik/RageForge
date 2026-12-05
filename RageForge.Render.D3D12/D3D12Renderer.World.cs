@@ -81,6 +81,9 @@ public sealed partial class D3D12Renderer
     private int _shadowTurn;
     private (int Version, Vector3 Min, Vector3 Max)? _worldBounds;
     private double _lastCpuMs = 8;
+    private double _uploadMs;
+    private int _uploadFrames, _uploadedChunks;
+    public string UploadText => $"world uploads {_uploadedChunks} chunks in {_uploadMs / 1000:F1} s over {_uploadFrames} frames";
     private readonly List<WorldGpuBatch> _visibleBatches = [];
     private readonly List<WorldGpuGroup> _visibleGroups = [];
     private readonly List<(WorldGpuMesh Mesh, WorldGpuGroup? Group)> _alphaDraws = [];
@@ -162,9 +165,15 @@ public sealed partial class D3D12Renderer
             _worldChunks[upload.Key] = upload.Gpu;
             _worldChunkVersion++;
             upload.Chunk.Uploaded?.Invoke();
+            _uploadedChunks++;
             _worldUpload = null;
             finished = true;
             _detailDirty = true;
+        }
+        if (_worldWork.Count > 0 || _worldUpload is not null || finished)
+        {
+            _uploadMs += clock.Elapsed.TotalMilliseconds;
+            _uploadFrames++;
         }
         ApplyDetail(list, clock, budget);
         TrimShared(false);

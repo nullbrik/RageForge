@@ -429,6 +429,7 @@ public sealed partial class D3D12Viewport
         {
             _statsAt = now;
             var s = renderer.Stats;
+            MemoryLog.Report("d3d12 world " + Name, () => renderer.UploadText);
             StatsUpdated?.Invoke($"D3D12  {_worldFrameMs:F1} ms CPU    {s.Draws:N0} draws    {s.Triangles / 1_000_000.0:F2} M triangles    {renderer.WorldChunkCount} chunks    {renderer.WorldTextureBytes >> 20} MB textures ({renderer.WorldDetailBytes >> 20} MB sharp)    {GC.GetTotalMemory(false) >> 20} MB managed");
         }
         if (more || moving || renderer.WorldBusy || !_worldOps.IsEmpty || renderer.WorldBacklog > 0) RequestFrame();

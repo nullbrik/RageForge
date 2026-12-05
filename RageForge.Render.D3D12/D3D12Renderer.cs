@@ -262,7 +262,7 @@ public sealed partial class D3D12Renderer : IRenderer
         var passes = string.Join(" ", _meshes.GroupBy(m => m.Pass).Select(g => $"{g.Key}={g.Count()}"));
         if (_meshes.Count <= 64)
             passes += "; " + string.Join(" | ", _meshes.Select((m, i) => $"{i}:{m.Pass}/{m.Source.Material.Alpha}/{m.Source.Material.Shading}/{m.Source.Vertices.Length}v/{(m.Source.Material.Albedo is null ? "noalb" : "alb")}"));
-        return $"d3d12 draws {Stats.Draws}, meshes {_meshes.Count} ({passes}), textures {textures >> 20} MB, mesh buffers {buffers >> 20} MB, rewrite staging {GpuMesh.StagingBytes >> 20} MB, upload ring {_ring.Size >> 20} MB, retired {_device.RetiredCount}";
+        return $"d3d12 draws {Stats.Draws}, meshes {_meshes.Count} ({passes}), textures {textures >> 20} MB, mesh buffers {buffers >> 20} MB, rewrite staging {GpuMesh.StagingBytes >> 20} MB, upload ring {_ring.Size >> 20} MB, retired {_device.RetiredCount}, {UploadText}";
     }
 
     private void BeginList(int slot)
