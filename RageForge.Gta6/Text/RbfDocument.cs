@@ -127,6 +127,7 @@ public static class RbfDocument
         var r = new Reader(data);
         var sb = new StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
         var stack = new List<Open>();
+        var xmlNames = new List<string?>();
         ushort version = 0;
         string root = "";
         int roots = 0, elements = 0, values = 0, attributes = 0, texts = 0, hexTexts = 0, maxDepth = 0;
@@ -191,7 +192,7 @@ public static class RbfDocument
             else
             {
                 int type = t >> 12;
-                string name = XmlName(r.Name(t & 0xfff));
+                string name = CachedName(xmlNames, t & 0xfff, r.Name(t & 0xfff));
                 if (stack.Count == 0)
                 {
                     if (++roots > 1) throw new RbfException("second root element", r.Pos - 2);
@@ -211,7 +212,7 @@ public static class RbfDocument
                     for (int i = 0; i < count; i++)
                     {
                         ushort a = r.U16();
-                        string attribute = XmlName(r.Name(a & 0xfff));
+                        string attribute = CachedName(xmlNames, a & 0xfff, r.Name(a & 0xfff));
                         string value = r.Value(a >> 12);
                         attributes++;
                         if (attribute == "content") content = value;
@@ -277,10 +278,16 @@ public static class RbfDocument
         return false;
     }
 
+    private static bool NeedsEscape(char c) => c is '&' or '<' or '>' or '"' || (c < 0x20 && c is not ('\t' or '\n' or '\r'));
+
     public static string Escape(string s)
     {
-        var sb = new StringBuilder(s.Length);
-        foreach (char c in s)
+        int first = 0;
+        while (first < s.Length && !NeedsEscape(s[first])) first++;
+        if (first == s.Length) return s;
+        var sb = new StringBuilder(s.Length + 16);
+        sb.Append(s, 0, first);
+        foreach (char c in s.AsSpan(first))
         {
             switch (c)
             {
@@ -295,6 +302,12 @@ public static class RbfDocument
             }
         }
         return sb.ToString();
+    }
+
+    private static string CachedName(List<string?> cache, int id, string name)
+    {
+        while (cache.Count <= id) cache.Add(null);
+        return cache[id] ??= XmlName(name);
     }
 
     public static string XmlName(string n)
