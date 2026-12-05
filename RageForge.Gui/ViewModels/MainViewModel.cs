@@ -630,7 +630,6 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
     private async Task RefreshRowsAsync(bool debounce)
     {
         _rowsCts?.Cancel();
-        _rowsCts?.Dispose();
         var cts = _rowsCts = new CancellationTokenSource();
         var node = CurrentNode;
         if (node is null) return;

@@ -236,7 +236,6 @@ public sealed partial class LibraryViewModel : ViewModelBase, IDisposable
     private async Task RefilterAsync(bool debounce)
     {
         _filterCts?.Cancel();
-        _filterCts?.Dispose();
         var cts = _filterCts = new CancellationTokenSource();
         var shelf = SelectedShelf;
         string q = Search.Trim();

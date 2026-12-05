@@ -88,7 +88,6 @@ public sealed partial class CharactersViewModel : ViewModelBase
     public async Task RefreshAsync()
     {
         _cts?.Cancel();
-        _cts?.Dispose();
         var cts = _cts = new CancellationTokenSource();
         var ped = _main.Peds.SelectedPed?.Character;
         int current = _main.Peds.SelectedOutfit;
