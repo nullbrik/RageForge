@@ -87,19 +87,21 @@ public static class PedAssembler
                 if (groomed[i] is not { } grooms) return;
                 var piece = character.Pieces[i];
                 var tone = clothing?.HairTone(piece.Tone) ?? linked;
-                var strands = new List<DecodedMesh>();
-                foreach (var g in grooms)
+                var built = new DecodedMesh?[grooms.Count];
+                Parallel.For(0, grooms.Count, k =>
                 {
+                    var g = grooms[k];
                     Groom? groom;
                     try { groom = Grooms.Parse(g.Load(Path.Combine(gameRoot, g.Archive), withGfx: true)); }
-                    catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException) { continue; }
-                    if (groom is null) continue;
+                    catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException) { return; }
+                    if (groom is null) return;
                     var look = StrandLookOf(strandTables, hairSets, piece, piece.Entry.Name, groom, linkedSet, strandColours);
                     var context = StrandContext.Resolve(strandTables, groom.ContextPreset, hairContext, character.Kind == PedKind.Animal);
                     var map = MaterialMapOf(strandTables, catalog, piece, groom);
                     if (context.Styled || map is not null) look = (look ?? new StrandLook(null, null, null)) with { Context = context, MaterialMap = map };
-                    strands.Add(Grooms.Ribbons(groom, tone, groom.PointsPerStrand > 6 ? 6 : 1, 0.0012f, (int)(g.Offset & 0x7fffffff), look, colliders));
-                }
+                    built[k] = Grooms.Ribbons(groom, tone, groom.PointsPerStrand > 6 ? 6 : 1, 0.0012f, (int)(g.Offset & 0x7fffffff), look, colliders);
+                });
+                var strands = built.OfType<DecodedMesh>().ToList();
                 if (strands.Count > 0) pieces[i] = strands;
             });
         }
