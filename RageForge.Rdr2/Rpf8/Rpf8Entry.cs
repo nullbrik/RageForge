@@ -18,17 +18,27 @@ public sealed class Rpf8Entry
     public const byte RawExtension = 0xFF;
 
     private readonly List<Rpf8Entry> _children = [];
+    private string _name;
+    private string? _extension;
 
     internal Rpf8Entry(Rpf8EntryKind kind, int index, string name)
     {
         Kind = kind;
         Index = index;
-        Name = name;
+        _name = name;
     }
 
     public Rpf8EntryKind Kind { get; }
     public int Index { get; }
-    public string Name { get; internal set; }
+    public string Name
+    {
+        get => _name;
+        internal set
+        {
+            _name = value;
+            _extension = null;
+        }
+    }
     public string Path { get; internal set; } = "";
     public Rpf8Entry? Parent { get; internal set; }
     public IReadOnlyList<Rpf8Entry> Children => _children;
@@ -64,7 +74,7 @@ public sealed class Rpf8Entry
 
     public long Length => IsDirectory ? 0 : DecompressedSize;
 
-    public string Extension => System.IO.Path.GetExtension(Name).ToLowerInvariant();
+    public string Extension => _extension ??= System.IO.Path.GetExtension(_name).ToLowerInvariant();
 
     public string TypeExtension => Rpf8Extensions.Of(this);
 
@@ -101,7 +111,7 @@ public sealed class Rpf8Entry
         long length = new FileInfo(path).Length;
         Span<byte> header = stackalloc byte[Rsc8Header.Size];
         using (var stream = File.OpenRead(path))
-            header = header[..stream.Read(header)];
+            header = header[..stream.ReadAtLeast(header, header.Length, throwOnEndOfStream: false)];
         if (Rsc8Header.TryRead(header, out var h))
             return new Rpf8Entry(Rpf8EntryKind.Resource, 0, name)
             {
