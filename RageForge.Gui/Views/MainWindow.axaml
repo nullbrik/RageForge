@@ -256,11 +256,11 @@
                                  TimeOfDay="{Binding TimeOfDay}" ShowWater="{Binding ShowWater}" Shadows="True" AutoExposure="True" LinearAlbedo="True" />
                 <c:D3D12Viewport Name="WorldD3D12Viewport" Scene="{Binding Scene}" SceneFocus="{Binding Focus}"
                                  TimeOfDay="{Binding TimeOfDay}" ShowWater="{Binding ShowWater}" Shadows="True" AutoExposure="True" LinearAlbedo="True" />
-                <Border VerticalAlignment="Top" HorizontalAlignment="Left" Margin="8" Padding="8,3" CornerRadius="3"
+                <Border Classes="hud" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="8" Padding="8,3" CornerRadius="3"
                         IsHitTestVisible="False">
                     <TextBlock Name="WorldStats" Foreground="#E0FFFFFF" FontFamily="{StaticResource RfMono}" FontSize="11" />
                 </Border>
-                <Border VerticalAlignment="Bottom" HorizontalAlignment="Stretch" Padding="10,5" IsHitTestVisible="False">
+                <Border Classes="hud" VerticalAlignment="Bottom" HorizontalAlignment="Stretch" Padding="10,5" IsHitTestVisible="False">
                     <Grid ColumnDefinitions="*,Auto">
                         <StackPanel>
                             <TextBlock Text="{Binding SceneInfo}" Foreground="White" TextTrimming="CharacterEllipsis" />
@@ -312,11 +312,11 @@
                 </Panel>
                 <TextBlock Text="{Binding Info}" Foreground="#C0FFFFFF" TextWrapping="Wrap" TextAlignment="Center" IsVisible="{Binding !HasScene}"
                            HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="520" />
-                <Border VerticalAlignment="Top" HorizontalAlignment="Left" Margin="8" Padding="8,3" CornerRadius="3"
+                <Border Classes="hud" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="8" Padding="8,3" CornerRadius="3"
                         IsHitTestVisible="False" IsVisible="{Binding HasScene}">
                     <TextBlock Name="GameWorldStats" Foreground="#E0FFFFFF" FontFamily="{StaticResource RfMono}" FontSize="11" />
                 </Border>
-                <Border VerticalAlignment="Bottom" HorizontalAlignment="Stretch" Padding="10,5" IsHitTestVisible="False"
+                <Border Classes="hud" VerticalAlignment="Bottom" HorizontalAlignment="Stretch" Padding="10,5" IsHitTestVisible="False"
                         IsVisible="{Binding SceneInfo, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                     <Grid ColumnDefinitions="*,Auto">
                         <StackPanel>
@@ -638,7 +638,7 @@
                             </StackPanel>
                     </Border>
                 </DockPanel>
-                <StackPanel VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="10,0,0,6" IsHitTestVisible="False">
+                <StackPanel Classes="hud" VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="10,0,0,6" IsHitTestVisible="False">
                     <TextBlock Text="{Binding Info}" Foreground="White" TextTrimming="CharacterEllipsis" />
                     <TextBlock Text="Left drag: rotate · Right drag: pan · Wheel: zoom · Double-click: reset"
                                Foreground="#B0FFFFFF" FontSize="11" />

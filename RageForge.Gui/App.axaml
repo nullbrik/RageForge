@@ -42,6 +42,11 @@
             <Setter Property="Background" Value="{DynamicResource RfSurface}" />
         </Style>
 
+        <Style Selector=":is(Control).hud">
+            <Setter Property="Effect">
+                <DropShadowEffect OffsetX="0" OffsetY="1" BlurRadius="3" Color="Black" Opacity="1" />
+            </Setter>
+        </Style>
         <Style Selector="TextBlock.icon">
             <Setter Property="FontFamily" Value="{StaticResource RfIcons}" />
             <Setter Property="FontSize" Value="14" />

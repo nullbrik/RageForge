@@ -77,6 +77,7 @@ public sealed partial class D3D12Viewport
             slot.Bitmap = new RenderTargetBitmap(size, dpi);
         }
         var bitmap = slot.Bitmap;
+        using (bitmap.CreateDrawingContext(true)) { }
         bitmap.Render(control);
         int stride = size.Width * 4;
         int bytes = stride * size.Height;

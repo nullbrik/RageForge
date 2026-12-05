@@ -200,7 +200,7 @@
                         </ScrollViewer>
                     </DockPanel>
                 </Border>
-                <TextBlock Text="Left drag: rotate · Right drag: pan · Wheel: zoom · Double-click: reset" Foreground="#80FFFFFF"
+                <TextBlock Classes="hud" Text="Left drag: rotate · Right drag: pan · Wheel: zoom · Double-click: reset" Foreground="#80FFFFFF"
                            FontSize="11" Margin="10,8" HorizontalAlignment="Left" VerticalAlignment="Bottom"
                            IsHitTestVisible="False" />
             </Panel>
