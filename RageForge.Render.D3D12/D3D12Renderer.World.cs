@@ -86,6 +86,8 @@ public sealed partial class D3D12Renderer
 
     public event Action? WorldUploadsDrained;
 
+    public event Action? WorldDetailReady;
+
     public Func<ulong, uint, RenderTexture?>? WorldTextureSource { get; set; }
 
     public int WorldBacklog => Volatile.Read(ref _worldBacklog) + _worldPending.Count;
@@ -549,6 +551,7 @@ public sealed partial class D3D12Renderer
                 catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException or ArgumentException) { texture = null; }
             }
             _detailDone.Enqueue((slot, size, texture));
+            WorldDetailReady?.Invoke();
         }
     }
 

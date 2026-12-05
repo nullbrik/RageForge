@@ -203,6 +203,7 @@ public sealed partial class D3D12Viewport
         renderer.WorldTextureSource = WorldTextureSourceFor(_textureSource);
         renderer.WorldChunkIncomplete += key => ChunkIncomplete?.Invoke(key);
         renderer.WorldUploadsDrained += () => UploadsDrained?.Invoke();
+        renderer.WorldDetailReady += () => Dispatcher.UIThread.Post(RequestFrame);
         renderer.SetWorldLightVolumes(Volumes(_lodLights));
         renderer.SetWorldSprites(Sprites(_spriteLights));
         if (_water is { } water) renderer.SetWorldWater(WaterMesh(water.Triangles), water.Holes);
