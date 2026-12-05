@@ -135,7 +135,11 @@ public sealed partial class ViewerWindow : Window
             if (e.Key == Key.Escape)
                 Close();
         };
-        Closed += (_, _) => Vm?.Dispose();
+        Closed += (_, _) =>
+        {
+            _pair.Dispose();
+            Vm?.Dispose();
+        };
     }
 
     private PreviewViewModel? Vm => DataContext as PreviewViewModel;
