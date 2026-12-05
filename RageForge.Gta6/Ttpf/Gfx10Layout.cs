@@ -315,17 +315,52 @@ public sealed class Gfx10Layout
         return baseAddr + blk * BlockBytes + InBlock(x % BlockWidth, y % BlockHeight, z) * _bpe;
     }
 
+    private ulong AxisPart(int axis, uint v)
+    {
+        ulong a = 0;
+        for (int k = 0; k < _eq.Length; k++)
+        {
+            var (ax, bit) = _eq[k];
+            bool match = axis == AxisZ ? ax != AxisX && ax != AxisY : ax == axis;
+            if (match)
+                a |= (ulong)((v >> bit) & 1) << k;
+        }
+        return a;
+    }
+
     public byte[] UntileSlice(ReadOnlySpan<byte> src, int m, uint slice)
     {
         var p = Mips[m];
         int b = (int)_bpe;
         var outBuf = new byte[(int)(p.Width * p.Height) * b];
-        for (uint y = 0; y < p.Height; y++)
+        ulong baseAddr = LevelStart(m, slice);
+        uint z = IsVolume ? slice % BlockDepth : 0;
+        ulong origin = baseAddr + AxisPart(AxisZ, z) * _bpe;
+        var xs = new ulong[p.Width];
+        var ys = new ulong[p.Height];
+        if (p.IsTail)
         {
             for (uint x = 0; x < p.Width; x++)
+                xs[x] = AxisPart(AxisX, x + p.TailX) * _bpe;
+            for (uint y = 0; y < p.Height; y++)
+                ys[y] = AxisPart(AxisY, y + p.TailY) * _bpe;
+        }
+        else
+        {
+            ulong pitch = DivCeil(p.Width, BlockWidth);
+            for (uint x = 0; x < p.Width; x++)
+                xs[x] = (x / BlockWidth) * BlockBytes + AxisPart(AxisX, x % BlockWidth) * _bpe;
+            for (uint y = 0; y < p.Height; y++)
+                ys[y] = (ulong)(y / BlockHeight) * pitch * BlockBytes + AxisPart(AxisY, y % BlockHeight) * _bpe;
+        }
+        ulong length = (ulong)src.Length;
+        for (uint y = 0; y < p.Height; y++)
+        {
+            ulong row = origin + ys[y];
+            for (uint x = 0; x < p.Width; x++)
             {
-                ulong s = Addr(m, slice, x, y);
-                if (s + (ulong)b <= (ulong)src.Length)
+                ulong s = row + xs[x];
+                if (s + (ulong)b <= length)
                 {
                     int d = (int)(y * p.Width + x) * b;
                     src.Slice((int)s, b).CopyTo(outBuf.AsSpan(d, b));
