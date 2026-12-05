@@ -11,6 +11,7 @@ public enum MaterialPass : byte
     Alpha,
     Decal,
     Cutout,
+    Water,
 }
 
 public sealed record MeshMaterial(DecodedTexture? Texture, bool Cutout, ulong? StreamHash, string? EmbeddedName, List<ulong> Hashes, MaterialPass Pass)
@@ -134,13 +135,7 @@ public static class Materials
 
     private static MeshMaterial ResolveShader(RageResource r, int s, Dictionary<int, EmbeddedTexture> embedded, TextureCatalog? catalog, uint maxDim)
     {
-        var pass = (s + 0x3c < r.Sys.Length ? r.Sys[s + 0x3c] : 0) switch
-        {
-            2 => MaterialPass.Alpha,
-            4 => MaterialPass.Decal,
-            8 => MaterialPass.Cutout,
-            _ => MaterialPass.Opaque,
-        };
+        var pass = PassOf(s + 0x3c < r.Sys.Length ? r.Sys[s + 0x3c] : (byte)0);
         if (r.SysOff(r.U64(s + 0x20)) is not { } pars || r.SysOff(r.U64(s + 0x10)) is not { } slots || pars + 8 > r.Sys.Length)
             return MeshMaterial.None with { Pass = pass };
 
@@ -301,6 +296,16 @@ public static class Materials
             }
         }
     }
+
+    public const byte WaterBucket = 0x40;
+
+    public static MaterialPass PassOf(byte bucket) => (bucket & WaterBucket) != 0 ? MaterialPass.Water : bucket switch
+    {
+        2 => MaterialPass.Alpha,
+        4 => MaterialPass.Decal,
+        8 => MaterialPass.Cutout,
+        _ => MaterialPass.Opaque,
+    };
 
     public static bool IsCutout(MaterialPass pass, DecodedTexture tex) =>
         pass == MaterialPass.Cutout || (pass is MaterialPass.Alpha or MaterialPass.Decal && RageForge.Core.Imaging.AlphaAnalysis.IsCutout(tex.Rgba));

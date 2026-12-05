@@ -28,6 +28,7 @@ public sealed class SceneBatch
     public int[] LodIds { get; init; } = [];
     public bool Blend { get; init; }
     public bool Decal { get; init; }
+    public bool Water { get; init; }
     public bool Small { get; init; }
     public MaterialLook Look { get; init; } = MaterialLook.None;
     public Vector3 Center { get; init; }
@@ -68,6 +69,7 @@ public static class SceneBatcher
     {
         public MaterialLook Look { get; init; } = MaterialLook.None;
         public TerrainBlend? Terrain { get; init; }
+        public bool Water { get; init; }
     }
 
     private sealed class KeyComparer : IEqualityComparer<Key>
@@ -82,10 +84,10 @@ public static class SceneBatcher
             && a.ArrayFormat == b.ArrayFormat && a.ArrayWidth == b.ArrayWidth && a.ArrayHeight == b.ArrayHeight && a.ArrayLevels == b.ArrayLevels
             && a.Bumpiness == b.Bumpiness && a.Coverage == b.Coverage && a.Billboard == b.Billboard
             && ReferenceEquals(a.Specular, b.Specular) && a.SpecularIntensity == b.SpecularIntensity && a.Look == b.Look
-            && ReferenceEquals(a.Terrain, b.Terrain);
+            && ReferenceEquals(a.Terrain, b.Terrain) && a.Water == b.Water;
 
         public int GetHashCode(Key k) => HashCode.Combine(HashCode.Combine(k.CellX, k.CellY, k.Small, Id(k.Texture), Id(k.Normal), k.Cutout, k.Blend, k.Decal),
-            Id(k.Mask), Id(k.Layer0), Id(k.Layer1), Id(k.Layer2), HashCode.Combine(Id(k.Layer3), k.Emissive, k.ArrayFormat, k.ArrayWidth, k.ArrayHeight, k.ArrayLevels, k.Bumpiness), HashCode.Combine(k.Coverage, k.Billboard, Id(k.Specular), k.SpecularIntensity, k.Look.Model, k.Terrain is null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(k.Terrain)));
+            Id(k.Mask), Id(k.Layer0), Id(k.Layer1), Id(k.Layer2), HashCode.Combine(Id(k.Layer3), k.Emissive, k.ArrayFormat, k.ArrayWidth, k.ArrayHeight, k.ArrayLevels, k.Bumpiness), HashCode.Combine(k.Coverage, k.Billboard, Id(k.Specular), k.SpecularIntensity, k.Look.Model, k.Terrain is null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(k.Terrain), k.Water));
 
         private static int Id(byte[]? a) => a is null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(a);
     }
@@ -137,7 +139,8 @@ public static class SceneBatcher
         int cellX, int cellY, bool small, DecodedMesh mesh, bool arrays = false)
     {
         int vc = mesh.Positions.Count;
-        var uv = mesh.Uvs.Count > 0 && mesh.Uvs[0].Uv.Count == vc ? mesh.Uvs[0].Uv : null;
+        bool water = mesh.Pass == MaterialPass.Water;
+        var uv = !water && mesh.Uvs.Count > 0 && mesh.Uvs[0].Uv.Count == vc ? mesh.Uvs[0].Uv : null;
         var terrain = uv is not null && mesh.Terrain is { LayerUv: { } lu } t && lu.Count == vc ? t : null;
         var tex = uv is not null && terrain is null ? mesh.Texture : null;
         var nrm = uv is not null ? mesh.NormalMap : null;
@@ -150,7 +153,7 @@ public static class SceneBatcher
         var key = new Key(cellX, cellY, small, blocks is null ? tex?.Rgba : null, nrm?.Rgba, cutout, blend, mesh.Pass == MaterialPass.Decal,
             terrain?.Mask.Rgba, Layer(layers, 0), Layer(layers, 1), Layer(layers, 2), Layer(layers, 3), tex is not null ? mesh.Emissive : (byte)0,
             blocks?.Format, blocks?.Width ?? 0, blocks?.Height ?? 0, blocks?.Levels.Length ?? 0, nrm is not null ? mesh.Bumpiness : 0f, tex is not null && mesh.Coverage, billboard is not null, spec?.Rgba, spec is null ? 0f : mesh.SpecularIntensity)
-        { Look = terrain is null ? mesh.Look ?? ShadingModels.Classify(mesh.Shader, mesh.Constants) : MaterialLook.None, Terrain = terrain?.Blend };
+        { Look = terrain is null ? mesh.Look ?? ShadingModels.Classify(mesh.Shader, mesh.Constants) : MaterialLook.None, Terrain = terrain?.Blend, Water = water };
         return (key, tex, nrm, terrain, uv, terrain?.LayerUv ?? billboard);
     }
 
@@ -364,6 +367,7 @@ public static class SceneBatcher
             LodIds = g.Parts.Any(p => p.LodId < 0) ? [] : [.. g.Parts.Select(p => p.LodId).Distinct()],
             Blend = g.Key.Blend,
             Decal = g.Key.Decal,
+            Water = g.Key.Water,
             Small = g.Key.Small,
             Look = g.Key.Look,
             Center = (min + max) * 0.5f,

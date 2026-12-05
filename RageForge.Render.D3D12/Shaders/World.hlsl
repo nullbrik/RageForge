@@ -622,22 +622,20 @@ bool InsideHole(float2 g, float4 hole)
     return all(g > hole.xy) && all(g < hole.zw);
 }
 
-WorldTargets PSWater(WaterOut i)
+WorldTargets WaterSurface(float3 world)
 {
-    float2 g = float2(i.World.x, -i.World.z);
-    if (i.Mesh == 0 && (InsideHole(g, WaterHole0) || InsideHole(g, WaterHole1))) discard;
-    float2 p = i.World.xz;
+    float2 p = world.xz;
     float3 n = normalize(float3(
         sin(p.x * 0.21 + p.y * 0.13) * 0.035 + sin(p.x * 0.83 - p.y * 0.57) * 0.018 + sin(p.x * 2.7 + p.y * 1.9) * 0.008,
         1.0,
         cos(p.y * 0.19 - p.x * 0.11) * 0.035 + cos(p.y * 0.77 + p.x * 0.49) * 0.018 + cos(p.y * 2.3 - p.x * 2.1) * 0.008));
-    float3 v = normalize(EyePos.xyz - i.World);
+    float3 v = normalize(EyePos.xyz - world);
     float f = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
     float3 r = reflect(-v, n);
     float3 sky = lerp(WorldHorizon.rgb, WorldZenith.rgb, pow(saturate(r.y), 0.45));
     float3 spec = LightColour.rgb * pow(max(dot(r, normalize(LightDir.xyz)), 0.0), 350.0) * 5.0;
     float3 colour = lerp(WorldDeep.rgb, sky, f) + spec;
-    float fog = 1.0 - exp(-pow(length(EyePos.xyz - i.World) * WorldHorizon.w, 2.0));
+    float fog = 1.0 - exp(-pow(length(EyePos.xyz - world) * WorldHorizon.w, 2.0));
     colour = lerp(colour, WorldHorizon.rgb, saturate(fog));
     WorldTargets o;
     o.Colour = float4(colour, lerp(0.82, 1.0, f));
@@ -645,6 +643,18 @@ WorldTargets PSWater(WaterOut i)
     o.Normal = 0.0;
     o.Specular = 0.0;
     return o;
+}
+
+WorldTargets PSWater(WaterOut i)
+{
+    float2 g = float2(i.World.x, -i.World.z);
+    if (i.Mesh == 0 && (InsideHole(g, WaterHole0) || InsideHole(g, WaterHole1))) discard;
+    return WaterSurface(i.World);
+}
+
+WorldTargets PSWorldWater(WorldOut i)
+{
+    return WaterSurface(i.World);
 }
 
 struct SpriteOut

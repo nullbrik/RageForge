@@ -39,6 +39,7 @@ public sealed class WorldMaterial
     public bool Cutout { get; init; }
     public bool Blend { get; init; }
     public bool Decal { get; init; }
+    public bool Water { get; init; }
     public bool Coverage { get; init; }
     public bool Billboard { get; init; }
     public byte Emissive { get; init; }

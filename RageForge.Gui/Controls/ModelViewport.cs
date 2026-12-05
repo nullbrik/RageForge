@@ -3081,7 +3081,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
     {
         foreach (var b in scene.Batches)
         {
-            if (b.Indices.Length == 0) continue;
+            if (b.Indices.Length == 0 || b.Water) continue;
             chunk.Batches.Add(new GpuBatch(UploadBatch(gl, chunk, b), ToYUp(b.Center), b.Radius, b.Small, b.Triangles) { LodIds = b.LodIds });
             b.Release();
             yield return true;
@@ -3107,7 +3107,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
                     meshes = [];
                     long bytes = 0;
                     foreach (var b in merged)
-                        if (b.Indices.Length > 0)
+                        if (b.Indices.Length > 0 && !b.Water)
                         {
                             bytes += (long)b.Vertices.Length * sizeof(float) + (long)b.Indices.Length * sizeof(uint);
                             meshes.Add(UploadBatch(gl, holder, b));
