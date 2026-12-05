@@ -1,12 +1,14 @@
 /* RAGEFORGE - Model Viewport Paint */
 
+using System.Diagnostics;
+using System.Numerics;
 using Avalonia;
 using Avalonia.OpenGL;
 using RageForge.Gta6.Model;
 
 namespace RageForge.Gui.Controls;
 
-public sealed record PaintOverride(uint? Colour, PaintFinish? Finish, float Wear);
+public sealed record PaintOverride(uint? Colour, PaintFinish? Finish, float Wear, bool Lights = false);
 
 public sealed partial class ModelViewport
 {
@@ -24,6 +26,8 @@ public sealed partial class ModelViewport
         uniform vec4 uPaintCoat;
         uniform vec4 uPaintFilm;
         uniform vec4 uPaintColour;
+        uniform vec4 uPaintLamps[16];
+        uniform int uPaintLampOn;
         """;
 
     private const string PaintFunctions = """
@@ -94,6 +98,7 @@ public sealed partial class ModelViewport
 
     private const string PaintSurface = """
                 bool painted = paintedPixel();
+                float paintCode = uBlend == 0 && uCoverage == 0 ? floor(vAlpha * 127.0 + 0.5) : 127.0;
                 float paintWorn = 0.0;
                 if (painted) {
                     if (uPaintColour.a > 0.5) albedo = uPaintColour.rgb;
@@ -112,9 +117,18 @@ public sealed partial class ModelViewport
 
     private const string PaintLayers = """
                 if (painted) color = paintCoat(color, albedo, n, v, key, sun, paintWorn);
+                if (uPaintLampOn == 1 && paintCode >= 80.0 && paintCode < 96.0) {
+                    vec3 lampRgb = uPaintLamps[int(paintCode) - 80].rgb;
+                    float lampLevel = max(lampRgb.r, max(lampRgb.g, lampRgb.b));
+                    if (uEmissive > 0.0) color += albedo * uEmissive * (min(lampLevel, 1.5) - 1.0);
+                    else color += lampRgb;
+                }
         """;
 
-    private int _uPaintBase = -1, _uPaintCoat = -1, _uPaintFilm = -1, _uPaintColour = -1;
+    private int _uPaintBase = -1, _uPaintCoat = -1, _uPaintFilm = -1, _uPaintColour = -1, _uPaintLampOn = -1;
+    private int[] _uPaintLamps = [];
+    private GlInterface? _paintGl;
+    private readonly Stopwatch _lampClock = Stopwatch.StartNew();
     private object? _boundPaint;
     private PaintOverride? _boundOverride;
 
@@ -146,6 +160,9 @@ public sealed partial class ModelViewport
         _uPaintCoat = gl.GetUniformLocationString(program, "uPaintCoat");
         _uPaintFilm = gl.GetUniformLocationString(program, "uPaintFilm");
         _uPaintColour = gl.GetUniformLocationString(program, "uPaintColour");
+        _uPaintLampOn = gl.GetUniformLocationString(program, "uPaintLampOn");
+        _uPaintLamps = [.. Enumerable.Range(0, PaintFinish.MaxLamps).Select(i => gl.GetUniformLocationString(program, $"uPaintLamps[{i}]"))];
+        _paintGl = gl;
         _boundPaint = null;
         _boundOverride = null;
         _paintSet = false;
@@ -157,15 +174,19 @@ public sealed partial class ModelViewport
     {
         if (_uPaintBase < 0) return;
         var over = own is null ? null : PaintOverride;
+        bool lampsOn = own?.Lamps is not null && over is { Lights: true };
+        if (lampsOn) AnimateLamps(own!.Lamps!);
         if (_paintSet && ReferenceEquals(own, _boundPaint) && ReferenceEquals(over, _boundOverride)) return;
         _paintSet = true;
         _boundPaint = own;
         _boundOverride = over;
-        if (own is null)
+        _paintGl?.Uniform1i(_uPaintLampOn, lampsOn ? 1 : 0);
+        if (own is not { Painted: true })
         {
             _uniform4f?.Invoke(_uPaintBase, 0, 0, 0, 0);
             return;
         }
+
         var f = over?.Finish ?? own;
         _uniform4f?.Invoke(_uPaintBase, 1, own.Metal, f.Roughness >= 0 ? f.Roughness : own.Roughness, over?.Wear ?? f.Wear);
         _uniform4f?.Invoke(_uPaintCoat, f.ClearCoat, f.ClearCoatRoughness, f.FlakeCoverage, f.FlakeSize);
@@ -176,6 +197,31 @@ public sealed partial class ModelViewport
             _uniform4f?.Invoke(_uPaintColour, Linear(c & 0xff), Linear((c >> 8) & 0xff), Linear((c >> 16) & 0xff), 1);
         }
         else _uniform4f?.Invoke(_uPaintColour, 0, 0, 0, 0);
+    }
+
+    private void AnimateLamps(Func<double, Vector3[]> lamps)
+    {
+        var values = lamps(_lampClock.Elapsed.TotalSeconds);
+        for (int k = 0; k < _uPaintLamps.Length; k++)
+        {
+            var c = k < values.Length ? values[k] : Vector3.Zero;
+            _uniform4f?.Invoke(_uPaintLamps[k], c.X, c.Y, c.Z, 0);
+        }
+        RequestNextFrameRendering();
+    }
+
+    public static void EncodePaintChannels(DecodedMesh m)
+    {
+        if (m.PaintChannels is not { } channels || channels.Count != m.Positions.Count || m.IsTranslucent) return;
+        var alpha = new byte[channels.Count];
+        for (int i = 0; i < alpha.Length; i++)
+        {
+            var c = channels[i];
+            int code = 127;
+            if (c.U <= -1 && c.U >= -PaintFinish.MaxLamps) code = 79 + (int)-c.U;
+            alpha[i] = (byte)((code * 255 + 126) / 127);
+        }
+        m.VertexAlpha = alpha;
     }
 
     private void OnPaintOverrideChanged()

@@ -117,6 +117,10 @@ public sealed partial class Gta6Source
             var library = Library();
             var vehicle = VehicleBuild.Assemble(body, entry.Name, meshes, library, library.Models, catalog, new VehicleBuildOptions { Configuration = garage?.Configuration ?? 0 });
             var extra = new List<DecodedMesh>(vehicle.Pieces.SelectMany(p => p.Meshes));
+            uint model = VehicleAssembler.ModelOf(entry.Name);
+            if (garage is not null && library.Lights.For(data, model).FirstOrDefault() is { } pattern && LightAtlas.Load(catalog, pattern.Clock) is { } atlas)
+                VehicleLights.Attach(meshes.Concat(extra), pattern, atlas, vehicle.Skeleton);
+            foreach (var m in meshes.Concat(extra)) RageForge.Gui.Controls.ModelViewport.EncodePaintChannels(m);
             if (garage?.Plate is PlateDefinition plate)
             {
                 if (VehiclePlates.Compose(plate, catalog, garage.PlateText, VehicleAssembler.ModelOf(entry.Name)) is { } composed) VehiclePlates.Apply(meshes.Concat(extra), composed);

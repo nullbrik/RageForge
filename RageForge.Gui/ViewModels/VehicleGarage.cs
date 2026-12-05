@@ -143,7 +143,11 @@ public sealed partial class VehicleGarage : ObservableObject
         SoundStatus = await horn();
     }
 
-    partial void OnSirenOnChanged(bool value) => _ = SwitchSiren(value);
+    partial void OnSirenOnChanged(bool value)
+    {
+        UpdatePaint();
+        _ = SwitchSiren(value);
+    }
 
     private async Task SwitchSiren(bool on)
     {
@@ -207,7 +211,7 @@ public sealed partial class VehicleGarage : ObservableObject
     {
         uint? colour = SelectedColour?.Value as uint?;
         var finish = SelectedFinish?.Value as PaintFinish;
-        PaintOverride = colour is null && finish is null && Wear <= 0 ? null : new PaintOverride(colour, finish, (float)Wear);
+        PaintOverride = colour is null && finish is null && Wear <= 0 && !SirenOn ? null : new PaintOverride(colour, finish, (float)Wear, SirenOn);
     }
 
     partial void OnSelectedFinishChanged(GarageChoice? value) => UpdatePaint();
