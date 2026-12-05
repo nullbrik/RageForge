@@ -37,10 +37,20 @@ public static class PedAssembler
     public const uint FresnelParam = 0xb5fe3acb;
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DecodedTexture Normal, DecodedTexture Control)?> DetailSheets = new();
 
+    public static Action<string>? Trace { get; set; }
+
+    private static void Mark(System.Diagnostics.Stopwatch clock, string phase)
+    {
+        if (Trace is not { } trace) return;
+        trace($"assemble {phase} {clock.Elapsed.TotalSeconds:F2}s");
+        clock.Restart();
+    }
+
     public static AssembledPed Assemble(string gameRoot, PedCharacter character, TextureCatalog catalog, FacePresets faces, Wardrobe? wardrobe = null, ClothingLibrary? clothing = null,
         HairLinks? hair = null, SkinMaterials? skinMaterials = null, PedDecorations? decorations = null, SkinOverlays? overlays = null, PedStitches? stitches = null,
         HairStrandTables? strandTables = null, HairAssetSets? hairSets = null, PartSkins? partSkins = null, HairBodies? bodies = null, HairContextKind hairContext = HairContextKind.Dry)
     {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         var pieces = new IReadOnlyList<DecodedMesh>[character.Pieces.Count];
         var groomed = new List<RageForge.Gta6.Index.IndexEntry>?[character.Pieces.Count];
         var worn = WornHairStates(character);
@@ -66,6 +76,7 @@ public static class PedAssembler
             }
         });
 
+        Mark(clock, "pieces");
         if (groomed.Any(g => g is not null))
         {
             var bind = HairBodies.BindWorld(skeletons.SelectMany(s => s));
@@ -93,6 +104,7 @@ public static class PedAssembler
             });
         }
 
+        Mark(clock, "grooms");
         SkinRegions.Hide(character.Pieces, pieces);
 
         var (face, source) = character.Head is { } head ? faces.For(head.Name) : (null, null);
@@ -100,6 +112,16 @@ public static class PedAssembler
         var faceNormal = face is { Normal: not 0 } fn ? catalog.Decode(fn.Normal) : null;
         var skin = faceTexture is { } ft ? SkinTone(ft) : (DecodedTexture?)null;
         var cloth = new Dictionary<ulong, DecodedTexture?>();
+        var decoded = new System.Collections.Concurrent.ConcurrentDictionary<ulong, DecodedTexture?>();
+        DecodedTexture? DecodeOnce(ulong hash) => decoded.GetOrAdd(hash, h => catalog.Decode(h));
+        if (clothing is not null)
+            Parallel.For(0, pieces.Length, i =>
+            {
+                var piece = character.Pieces[i];
+                if (piece.Slot == PedSlot.Clothing && piece.Preset != 0 && clothing.Fabric(piece.Preset) is { } fabric)
+                    Fabrics(pieces[i], catalog, fabric, piece.Preset, stitches);
+            });
+        Mark(clock, "fabrics");
 
         for (int i = 0; i < pieces.Length; i++)
         {
@@ -108,10 +130,8 @@ public static class PedAssembler
             ulong rampKey = ramp is null ? 0 : (ulong)ramp.Aggregate(17L, (h, c) => h * 31 + c) << 1;
             var piece = character.Pieces[i];
             var skinSpec = (slot is PedSlot.Skin or PedSlot.Head) && skinMaterials?.Of(piece.Material) is { } sm ? sm : ((ulong, ulong)?)null;
-            var specular = skinSpec is { } ss && ss.Item1 != 0 ? catalog.Decode(ss.Item1) : null;
-            var detail = skinSpec is { } sd && sd.Item2 != 0 ? catalog.Decode(sd.Item2) : null;
-            if (slot == PedSlot.Clothing && clothing is not null && piece.Preset != 0 && clothing.Fabric(piece.Preset) is { } fabric)
-                Fabrics(pieces[i], catalog, fabric, piece.Preset, stitches);
+            var specular = skinSpec is { } ss && ss.Item1 != 0 ? DecodeOnce(ss.Item1) : null;
+            var detail = skinSpec is { } sd && sd.Item2 != 0 ? DecodeOnce(sd.Item2) : null;
             foreach (var m in pieces[i])
             {
                 if (slot is PedSlot.Skin or PedSlot.Head && !m.Strands)
@@ -157,10 +177,14 @@ public static class PedAssembler
                 }
             }
         }
+        Mark(clock, "materials");
         if (character.Kind == PedKind.Animal) partSkins?.Apply(character, pieces, catalog);
         if (overlays is not null) PaintOverlays(character, pieces, overlays, catalog);
+        Mark(clock, "overlays");
         if (clothing is not null) PaintUnderHair(character, pieces, clothing, catalog);
+        Mark(clock, "underhair");
         var report = decorations is null ? null : Decorate(character, pieces, catalog, decorations);
+        Mark(clock, "decorations");
         return new AssembledPed(character, pieces, source, [.. skeletons.SelectMany(s => s)]) { Decorations = report };
     }
 
@@ -307,19 +331,20 @@ public static class PedAssembler
         string key = string.Join(",", slices);
         return DetailSheets.GetOrAdd(key, _ =>
         {
-            var normal = Sheet(catalog, DetailNormalAtlas, slices, 0x5348_454e_0000_0000UL ^ (ulong)key.GetHashCode());
-            var control = Sheet(catalog, DetailControlAtlas, slices, 0x5348_4543_0000_0000UL ^ (ulong)key.GetHashCode());
+            var normal = Sheet(catalog, DetailNormalAtlas, slices, 0x5348_454e_0000_0000UL ^ RageForge.Core.Hashing.Joaat.Hash(key));
+            var control = Sheet(catalog, DetailControlAtlas, slices, 0x5348_4543_0000_0000UL ^ RageForge.Core.Hashing.Joaat.Hash(key));
             return normal is { } n && control is { } c ? (n, c) : ((DecodedTexture, DecodedTexture)?)null;
         });
     }
 
     private static DecodedTexture? Sheet(TextureCatalog catalog, ulong atlas, uint[] slices, ulong key)
     {
+        if (catalog.DecodeSlices(atlas, slices) is not { } tiles) return null;
         uint w = 0, h = 0;
         byte[]? sheet = null;
         for (int r = 0; r < 16; r++)
         {
-            if (catalog.DecodeSlice(atlas, slices[r]) is not { } tile) return null;
+            if (!tiles.TryGetValue(slices[r], out var tile)) return null;
             if (sheet is null)
             {
                 (w, h) = (tile.Width, tile.Height);
@@ -498,8 +523,8 @@ public static class PedAssembler
             if (spec == 0 && shade == 0) continue;
             var parts = group.Select(m => new GarmentPart(m, KindOf(m.Shader), ConstantOf(m, HardAlphaParam) ?? 0f)).ToList();
             var normal = parts.Select(p => p.Mesh.NormalMap).FirstOrDefault(n => n is not null);
-            int shape = HashCode.Combine(preset, parts.Count, parts.Sum(p => p.Mesh.Positions.Count), parts.Sum(p => p.Mesh.Indices.Count), string.Join(",", parts.Select(p => (int)p.Kind)), normal?.Key ?? 0);
-            ulong key = ClothKey ^ 0x0046_4200_0000_0000UL ^ spec ^ (shade * 7) ^ (ids * 31) ^ ((ulong)(uint)shape << 13);
+            uint shape = RageForge.Core.Hashing.Joaat.Hash($"{preset},{parts.Count},{parts.Sum(p => p.Mesh.Positions.Count)},{parts.Sum(p => p.Mesh.Indices.Count)},{string.Join(",", parts.Select(p => (int)p.Kind))},{normal?.Key ?? 0}");
+            ulong key = ClothKey ^ 0x0046_4200_0000_0000UL ^ spec ^ (shade * 7) ^ (ids * 31) ^ ((ulong)shape << 13);
             var shadeTexture = shade != 0 ? catalog.Decode(shade) : null;
             if (GarmentBake.Bake(catalog, fabric, parts, spec != 0 ? catalog.Decode(spec) : null, shadeTexture, shadeTexture, ids != 0 ? catalog.Decode(ids) : null, stitches, normal, key) is not { } result)
                 continue;

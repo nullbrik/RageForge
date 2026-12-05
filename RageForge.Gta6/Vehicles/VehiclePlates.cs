@@ -327,7 +327,7 @@ public sealed class VehiclePlates
         int w = (int)bg.Width, h = (int)bg.Height;
         var (albedo, normal, chars) = Composite(plate, bg.Rgba, bn is { } n && n.Width == bg.Width && n.Height == bg.Height ? n.Rgba : null, w, h,
             sdf is { } s ? (s.Rgba, (int)s.Width, (int)s.Height) : null, fn is { } f ? (f.Rgba, (int)f.Width, (int)f.Height) : null, text, seed);
-        ulong key = plate.Albedo ^ 0x7a7e_0000_0000_0000UL ^ (ulong)(uint)chars.GetHashCode();
+        ulong key = plate.Albedo ^ 0x7a7e_0000_0000_0000UL ^ (ulong)RageForge.Core.Hashing.Joaat.Hash(chars);
         return new ComposedPlate(plate.Name, chars,
             new RageForge.Gta6.Ttpf.DecodedTexture { Rgba = albedo, Width = bg.Width, Height = bg.Height, Mip = 0, Key = key },
             new RageForge.Gta6.Ttpf.DecodedTexture { Rgba = normal, Width = bg.Width, Height = bg.Height, Mip = 0, Key = key ^ 1 });

@@ -301,7 +301,7 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
             {
                 try
                 {
-                    return FacePresets.Load(root, index);
+                    return FacePresets.Load(root, index, RageForge.Gta6.Index.GameIndexer.DefaultIndexDir);
                 }
                 catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
                 {
@@ -508,29 +508,56 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
         return _wardrobe;
     }
 
+    private static async Task Timed(string what, Task task)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        await task;
+        MemoryLog.Event($"peds {what} {clock.Elapsed.TotalSeconds:F2}s");
+    }
+
+    private static async Task<T> Timed<T>(string what, Task<T> task)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var result = await task;
+        MemoryLog.Event($"peds {what} {clock.Elapsed.TotalSeconds:F2}s");
+        return result;
+    }
+
     private async Task<AssembledPed> AssembleAsync(PedCharacter ped, TextureCatalog catalog, CancellationToken ct)
     {
-        var faces = ped.Head is null ? FacePresets.Empty : await Faces();
-        ct.ThrowIfCancellationRequested();
         var root = _gameRoot();
-        var wardrobe = await Wardrobe();
+        var facesTask = ped.Head is null ? Task.FromResult(FacePresets.Empty) : Faces();
+        var wardrobeTask = Wardrobe();
+        var clothingTask = Clothing();
+        var hairTask = Hair();
+        var skinTask = SkinMaterialsAsync();
+        var decorationsTask = DecorationsAsync();
+        var overlaysTask = Overlays();
+        var stitchesTask = Stitches();
+        var strandTablesTask = StrandTablesAsync();
+        var hairSetsTask = HairSetsAsync();
+        var partSkinsTask = PartSkinsAsync();
+        var hairBodiesTask = HairBodiesAsync();
+        await Timed("caches", Task.WhenAll(facesTask, wardrobeTask, clothingTask, hairTask, skinTask, decorationsTask, overlaysTask, stitchesTask,
+            strandTablesTask, hairSetsTask, partSkinsTask, hairBodiesTask));
         ct.ThrowIfCancellationRequested();
-        var clothing = await Clothing();
-        var hair = await Hair();
-        ct.ThrowIfCancellationRequested();
+        var hair = await hairTask;
         if (HairLighting is null && hair is not null)
             HairLighting = await Task.Run(() => HairLighting.Load(catalog), ct);
-        var skin = await SkinMaterialsAsync();
-        var decorations = await DecorationsAsync();
-        var overlays = await Overlays();
-        var stitches = await Stitches();
-        var strandTables = hair is null ? null : await StrandTablesAsync();
-        var hairSets = hair is null ? null : await HairSetsAsync();
-        var partSkins = await PartSkinsAsync();
-        var hairBodies = hair is null ? null : await HairBodiesAsync();
+        var faces = await facesTask;
+        var wardrobe = await wardrobeTask;
+        var clothing = await clothingTask;
+        var skin = await skinTask;
+        var decorations = await decorationsTask;
+        var overlays = await overlaysTask;
+        var stitches = await stitchesTask;
+        var strandTables = hair is null ? null : await strandTablesTask;
+        var hairSets = hair is null ? null : await hairSetsTask;
+        var partSkins = await partSkinsTask;
+        var hairBodies = hair is null ? null : await hairBodiesTask;
         var hairContext = HairContext;
         ct.ThrowIfCancellationRequested();
-        return await Task.Run(() => PedAssembler.Assemble(root, ped, catalog, faces, wardrobe, clothing, hair, skin, decorations, overlays, stitches, strandTables, hairSets, partSkins, bodies: hairBodies, hairContext: hairContext), ct);
+        return await Timed("assemble", Task.Run(() => PedAssembler.Assemble(root, ped, catalog, faces, wardrobe, clothing, hair, skin, decorations, overlays, stitches, strandTables, hairSets, partSkins, bodies: hairBodies, hairContext: hairContext), ct));
     }
 
     private async Task ShowAsync(PedCharacter ped)
@@ -539,16 +566,18 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
         var cts = _loadCts = new CancellationTokenSource();
         IsLoading = true;
         Info = $"Assembling {ped.Name}...";
+        var total = System.Diagnostics.Stopwatch.StartNew();
+        if (MemoryLog.Enabled) PedAssembler.Trace = MemoryLog.Event;
         _status($"Peds: assembling {ped.Name} ({ped.Pieces.Count} pieces)...");
         try
         {
-            var catalog = await _catalog();
+            var catalog = await Timed("catalog", _catalog());
             var assembled = await AssembleAsync(ped, catalog, cts.Token);
             if (cts.IsCancellationRequested) return;
             _timer?.Stop();
             _timer = null;
-            var bodies = await Bodies();
-            var poser = await Task.Run(() => Poser.Create(assembled.Meshes, [.. bodies.Select(b => Skeleton.Compose(assembled.Skeletons ?? [], b))]));
+            var bodies = await Timed("bodies", Bodies());
+            var poser = await Timed("poser", Task.Run(() => Poser.Create(assembled.Meshes, [.. bodies.Select(b => Skeleton.Compose(assembled.Skeletons ?? [], b))])));
             if (cts.IsCancellationRequested) return;
             _poser = poser;
             Meshes = assembled.Meshes;
@@ -564,6 +593,7 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
             Info = $"{ped.Name}    {ped.KindLabel}    {ped.Pieces.Count} pieces    {assembled.Meshes.Count} meshes ({assembled.Textured} textured)    {verts:N0} vertices"
                 + (assembled.FaceSource is { } f && f != ped.Head?.Name ? $"    face borrowed from {f}" : string.Empty);
             _status($"Peds: {ped.Name}: {string.Join(", ", ped.Pieces.Select(p => p.Name))}");
+            MemoryLog.Event($"peds total {ped.Name} {total.Elapsed.TotalSeconds:F2}s");
         }
         catch (OperationCanceledException)
         {

@@ -7,6 +7,9 @@ using RageForge.Gta6.Carve;
 using RageForge.Gta6.Index;
 using RageForge.Gta6.Model;
 
+if (Environment.GetEnvironmentVariable("RAGEFORGE_TRACE") is { Length: > 0 })
+    RageForge.Gta6.Peds.PedAssembler.Trace = Console.Error.WriteLine;
+
 if (OperatingSystem.IsWindows() && args is [GameExecutable.HostArgument, var cipherExe])
     return GameCipherHost.Run(cipherExe);
 
