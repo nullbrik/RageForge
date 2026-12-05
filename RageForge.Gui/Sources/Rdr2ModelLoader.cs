@@ -41,7 +41,7 @@ public sealed class Rdr2ModelLoader
                 DecodedTexture? albedo = null, normal = null, surface = null;
                 if (m.Uv0 is not null && material is not null)
                 {
-                    if (material.Albedo is { } a)
+                    if ((material.Albedo ?? material.WaterFog) is { } a)
                     {
                         albedo = Find(a, part, file, null);
                         if (albedo is null) missing++;
@@ -105,6 +105,7 @@ public sealed class Rdr2ModelLoader
             TextureName = material?.Albedo,
             TextureCutout = pass == MaterialPass.Cutout,
             Pass = pass,
+            Look = material?.Pass == Rdr2Pass.Water ? ShadingModels.WaterLook : null,
         };
         if (m.Uv0 is { } uv)
             mesh.Uvs.Add((0, uv.Select(t => new Vec2(t.X, t.Y)).ToList()));
