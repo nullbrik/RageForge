@@ -131,8 +131,9 @@ public static class HairExport
         for (int t = 0; t + 2 < groom.Roots.Length; t += 3)
         {
             int a = groom.Roots[t], b = groom.Roots[t + 1], c = groom.Roots[t + 2];
+            if ((uint)a >= (uint)normals.Length || (uint)b >= (uint)normals.Length || (uint)c >= (uint)normals.Length) continue;
             var n = Vector3.Cross(groom.Points[b * k] - groom.Points[a * k], groom.Points[c * k] - groom.Points[a * k]);
-            if (!float.IsFinite(n.X) || n.LengthSquared() < 1e-14f) continue;
+            if (!float.IsFinite(n.X + n.Y + n.Z) || n.LengthSquared() < 1e-14f) continue;
             n = Vector3.Normalize(n);
             normals[a] += n;
             normals[b] += n;

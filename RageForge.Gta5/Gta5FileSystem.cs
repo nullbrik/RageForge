@@ -68,28 +68,37 @@ public sealed class Gta5FileSystem : IDisposable
         var errors = new ConcurrentBag<Gta5LoadError>();
         var tops = new Rpf7Archive?[paths.Count];
         int done = 0;
-        Parallel.For(0, paths.Count, i =>
+        try
         {
-            var rel = System.IO.Path.GetRelativePath(root, paths[i]);
-            try
+            Parallel.For(0, paths.Count, i =>
             {
-                if (!Rpf7Archive.IsRpf7(paths[i]))
+                var rel = System.IO.Path.GetRelativePath(root, paths[i]);
+                try
                 {
-                    errors.Add(new Gta5LoadError(rel, "not an RPF7 archive"));
-                    return;
+                    if (!Rpf7Archive.IsRpf7(paths[i]))
+                    {
+                        errors.Add(new Gta5LoadError(rel, "not an RPF7 archive"));
+                        return;
+                    }
+                    var top = Rpf7Archive.Open(paths[i], keys, rel);
+                    tops[i] = top;
+                    var all = new List<Rpf7Archive>();
+                    Collect(top, all, errors);
+                    opened[i] = all;
                 }
-                var top = Rpf7Archive.Open(paths[i], keys, rel);
-                tops[i] = top;
-                var all = new List<Rpf7Archive>();
-                Collect(top, all, errors);
-                opened[i] = all;
-            }
-            catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException or NotSupportedException)
-            {
-                errors.Add(new Gta5LoadError(rel, e.Message));
-            }
-            progress?.Report($"{Interlocked.Increment(ref done)}/{paths.Count} {rel}");
-        });
+                catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException or NotSupportedException)
+                {
+                    errors.Add(new Gta5LoadError(rel, e.Message));
+                }
+                progress?.Report($"{Interlocked.Increment(ref done)}/{paths.Count} {rel}");
+            });
+        }
+        catch
+        {
+            foreach (var top in tops)
+                top?.Dispose();
+            throw;
+        }
 
         var topLevel = tops.Where(a => a is not null).Select(a => a!).ToList();
         var archives = opened.OrderBy(kv => kv.Key).SelectMany(kv => kv.Value).ToList();

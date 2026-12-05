@@ -157,7 +157,7 @@ public static class Gta5ModelExporter
     {
         var meshes = new List<GltfMesh>();
         var materials = new List<GltfMaterial>();
-        var materialIndex = new Dictionary<(string?, string?, GltfAlpha), int>();
+        var materialIndex = new Dictionary<(string?, string?, GltfAlpha, bool), int>();
         var pngs = new Dictionary<string, byte[]?>(StringComparer.OrdinalIgnoreCase);
 
         byte[]? Png(string? name, Gta5Part part)
@@ -193,7 +193,7 @@ public static class Gta5ModelExporter
                     Gta5RenderBucket.Alpha or Gta5RenderBucket.Decal => GltfAlpha.Blend,
                     _ => GltfAlpha.Opaque,
                 };
-                var key = (shader?.Diffuse, shader?.Normal, alpha);
+                var key = (shader?.Diffuse, shader?.Normal, alpha, m.Uv is not null);
                 if (!materialIndex.TryGetValue(key, out int material))
                 {
                     material = materials.Count;

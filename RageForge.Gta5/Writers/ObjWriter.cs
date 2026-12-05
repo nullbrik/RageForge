@@ -87,17 +87,6 @@ public static class ObjWriter
         return new ObjExport(obj.ToString(), mtl.ToString(), textures);
     }
 
-    public static void Save(ObjExport export, string objPath)
-    {
-        string dir = Path.GetDirectoryName(Path.GetFullPath(objPath))!;
-        Directory.CreateDirectory(dir);
-        File.WriteAllText(objPath, export.Obj, new UTF8Encoding(false));
-        string mtlName = export.Obj.Split('\n', 2)[0]["mtllib ".Length..].Trim();
-        File.WriteAllText(Path.Combine(dir, mtlName), export.Mtl, new UTF8Encoding(false));
-        foreach (var (file, png) in export.Textures)
-            File.WriteAllBytes(Path.Combine(dir, file), png);
-    }
-
     private static string Token(string name)
     {
         var sb = new StringBuilder(name.Length);

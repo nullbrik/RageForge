@@ -90,6 +90,8 @@ public sealed class Rdr2Texture
         for (int m = 0; m < Math.Max(1, (int)Mips); m++)
         {
             long size = LevelSize(m);
+            if (size > int.MaxValue)
+                break;
             var span = _resource!.SpanUpTo(_data + (ulong)offset, (int)size);
             if (span.Length < size)
                 break;

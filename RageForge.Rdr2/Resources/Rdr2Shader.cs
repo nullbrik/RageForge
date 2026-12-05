@@ -58,7 +58,7 @@ public sealed class Rdr2Shader
             var head = r.Span(paramData, 8);
             int buffers = head[0];
             int count = (int)BinaryPrimitives.ReadUInt32LittleEndian(head[4..]);
-            var list = r.Span(paramData + 8, count * 8);
+            var list = r.Span(paramData + 8, Rdr2Drawable.ByteLength(count, 8));
             for (int i = 0; i < count; i++)
                 infos.Add(new Rdr2ParamInfo(BinaryPrimitives.ReadUInt32LittleEndian(list[(i * 8)..]), BinaryPrimitives.ReadUInt32LittleEndian(list[(i * 8 + 4)..])));
 

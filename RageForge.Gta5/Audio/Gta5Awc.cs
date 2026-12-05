@@ -194,7 +194,7 @@ public static class Gta5Awc
     public static List<DecodedAudio> Pair(List<Gta5AwcTrack> tracks)
     {
         var result = new List<DecodedAudio>();
-        foreach (var g in tracks.GroupBy(t => t.Group < 0 ? -1 - tracks.IndexOf(t) : t.Group))
+        foreach (var g in tracks.Select((t, i) => (Track: t, Index: i)).GroupBy(x => x.Track.Group < 0 ? -1 - x.Index : x.Track.Group, x => x.Track))
         {
             var items = g.ToList();
             if (items.Count == 2 && items[0].Group >= 0 && items[0].SampleRate == items[1].SampleRate)

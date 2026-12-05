@@ -20,7 +20,7 @@ public static class Rpf7ResourceFlags
               + (((flags >> 7) & 0xF) << 6)
               + (((flags >> 5) & 0x3) << 7)
               + (((flags >> 4) & 0x1) << 8);
-        return (int)((0x200u << (int)(flags & 0xF)) * count);
+        return (int)Math.Min((ulong)(0x200u << (int)(flags & 0xF)) * count, int.MaxValue);
     }
 
     public static int Version(uint systemFlags, uint graphicsFlags) =>

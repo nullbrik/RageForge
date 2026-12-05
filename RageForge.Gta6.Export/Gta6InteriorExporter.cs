@@ -184,7 +184,8 @@ public static class Gta6InteriorExporter
     {
         var layout = interior.Layout;
         var entities = interior.Placement.Entities;
-        using var w = new Utf8JsonWriter(File.Create(path), new JsonWriterOptions { Indented = true });
+        using var stream = File.Create(path);
+        using var w = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true });
         void Vec(string name, Vector3 v)
         {
             w.WriteStartArray(name);
