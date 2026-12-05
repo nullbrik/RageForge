@@ -89,10 +89,16 @@ public sealed class MapStreamer
     private void UpdateLodLights()
     {
         var maps = _loaded.Keys.Select(c => c.Map).Where(Index.HasLodLights).Order().ToList();
-        string key = string.Join(',', maps);
+        string key = $"{_hour}:{string.Join(',', maps)}";
         if (key == _lightMaps) return;
         _lightMaps = key;
-        LodLightsChanged?.Invoke([.. maps.SelectMany(Index.LodLightsOf)]);
+        LodLightsChanged?.Invoke([.. maps.SelectMany(Index.LodLightsOf).Where(l => IsOnAt(l.Info.TimeAndStateFlags, _hour))]);
+    }
+
+    public static bool IsOnAt(uint timeAndStateFlags, int hour)
+    {
+        uint hours = timeAndStateFlags & 0xFFFFFF;
+        return hours == 0 || (hours & (1u << Math.Clamp(hour, 0, 23))) != 0;
     }
 
     public Func<int> UploadBacklog { get; set; } = () => 0;
@@ -112,6 +118,7 @@ public sealed class MapStreamer
             if (value == _hour) return;
             _hour = value;
             Refresh(_timed.Contains);
+            UpdateLodLights();
         }
     }
 
