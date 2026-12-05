@@ -76,7 +76,7 @@ static partial class Rdr2Commands
         var exponents = lightMaps.SelectMany(m => world.LodLightsOf(m)).GroupBy(l => l.Lod.FalloffExponent).OrderByDescending(g => g.Count()).Take(8);
         Console.WriteLine($"LOD light falloff exponents: {string.Join(", ", exponents.Select(g => $"{g.Key:G4} x{g.Count()}"))}");
         Console.WriteLine($"Weathers: {string.Join(", ", world.Weathers.Names)} ({world.Weathers.Unreadable} unreadable)");
-        Console.WriteLine($"Map state: {index.EnabledMapCount:N0} ymaps enabled, {world.ScriptedMaps:N0} script-managed ymaps disabled; {world.CullBoxes.Count:N0} cull boxes ({world.CullBoxes.Count(b => b.Enabled):N0} enabled)");
+        Console.WriteLine($"Map state: {index.EnabledMapCount:N0} ymaps enabled, {world.ScriptedMaps:N0} script-managed; {world.CullBoxes.Count:N0} cull boxes ({world.CullBoxes.Count(b => b.Enabled):N0} enabled)");
         Console.WriteLine($"Interiors: {world.InteriorCount:N0} interior archetypes, {world.InteriorInstances:N0} placed interior instances");
         if (ymap is null) return 0;
         var file = Require(fs, ymap);

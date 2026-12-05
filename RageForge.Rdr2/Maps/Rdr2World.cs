@@ -46,7 +46,7 @@ public sealed class Rdr2World
     public int InteriorCount => _interiors.Count;
     public int InteriorInstances { get; }
     public IReadOnlyList<Rdr2CullBox> CullBoxes { get; }
-    public int ScriptedMaps => Index.MapCount - Index.EnabledMapCount;
+    public int ScriptedMaps { get; private init; }
 
     public static readonly uint ParentListHash = Joaat.Hash("gtxd");
 
@@ -125,7 +125,7 @@ public sealed class Rdr2World
         var mapFiles = BaseMaps(ordered, Rdr2LevelFiles.EnabledArchives(dataFiles)).ToList();
         var summaries = new MapLodSummary?[mapFiles.Count];
         var lights = new Rdr2MapLights?[mapFiles.Count];
-        int unreadableMaps = 0, skipped = 0, interiorInstances = 0;
+        int unreadableMaps = 0, skipped = 0, interiorInstances = 0, scripted = 0;
         done = 0;
         Parallel.For(0, mapFiles.Count, options, i =>
         {
@@ -135,7 +135,8 @@ public sealed class Rdr2World
                 var map = Rdr2MapData.Read(meta);
                 var found = Rdr2LodLights.Read(meta);
                 if (!found.IsEmpty) lights[i] = found;
-                summaries[i] = MapLodSummary.Of(map, Rdr2MapData.IsLodInParentMap) with { Enabled = !Rdr2MapData.IsScripted(map) };
+                summaries[i] = MapLodSummary.Of(map, Rdr2MapData.IsLodInParentMap);
+                if (Rdr2MapData.IsScripted(map)) Interlocked.Increment(ref scripted);
                 Interlocked.Add(ref skipped, map.SkippedEntities);
                 Interlocked.Add(ref interiorInstances, map.Interiors.Count);
             }
@@ -165,6 +166,7 @@ public sealed class Rdr2World
             interiors, Rdr2CullBoxes.Load(dataFiles), interiorInstances)
         {
             Weathers = weathers,
+            ScriptedMaps = scripted,
             DistantLights = [.. keptLights.SelectMany(l => l.Distant)],
             _lights = [.. keptLights],
         };
