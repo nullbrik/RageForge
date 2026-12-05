@@ -5,7 +5,7 @@ using Avalonia.Threading;
 
 namespace RageForge.Gui.Controls;
 
-public sealed class ViewportPair
+public sealed class ViewportPair : IDisposable
 {
     private readonly ModelViewport _legacy;
     private readonly D3D12Viewport _modern;
@@ -51,4 +51,6 @@ public sealed class ViewportPair
         Active.RequestNextFrameRendering();
         Switched?.Invoke();
     }
+
+    public void Dispose() => ViewportPreference.Changed -= Apply;
 }

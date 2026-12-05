@@ -24,7 +24,7 @@ public partial class MainWindow : Window
         _gameWorldPair.Switched += () => Vm?.GameWorld.Reload();
         MenuLegacyViewport.IsChecked = RageForge.Gui.Controls.ViewportPreference.LegacyOpenGl;
         MenuLegacyViewport.Click += (_, _) => RageForge.Gui.Controls.ViewportPreference.LegacyOpenGl = MenuLegacyViewport.IsChecked;
-        RageForge.Gui.Controls.ViewportPreference.Changed += () => MenuLegacyViewport.IsChecked = RageForge.Gui.Controls.ViewportPreference.LegacyOpenGl;
+        RageForge.Gui.Controls.ViewportPreference.Changed += OnViewportPreferenceChanged;
         MenuOpenFolder.Click += async (_, _) => await PickGameFolderAsync();
         MenuOpenFile.Click += async (_, _) => await PickFilesAsync();
         DragDrop.SetAllowDrop(this, true);
@@ -185,8 +185,17 @@ public partial class MainWindow : Window
                 GameWorldD3D12Viewport.AtmosphereSource = source;
             };
         };
-        Closed += (_, _) => Vm?.Dispose();
+        Closed += (_, _) =>
+        {
+            RageForge.Gui.Controls.ViewportPreference.Changed -= OnViewportPreferenceChanged;
+            _pedPair.Dispose();
+            _worldPair.Dispose();
+            _gameWorldPair.Dispose();
+            Vm?.Dispose();
+        };
     }
+
+    private void OnViewportPreferenceChanged() => MenuLegacyViewport.IsChecked = RageForge.Gui.Controls.ViewportPreference.LegacyOpenGl;
 
     public (System.Numerics.Vector3 Target, float Yaw, float Pitch, float Distance)? StartView
     {
