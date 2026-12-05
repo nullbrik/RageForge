@@ -205,7 +205,9 @@ public sealed class Rdr2WorldLoader
                 [.. terrain.MaterialA.Select(Load)],
                 terrain.UvSet, terrain.LookupUvSet, terrain.UvScaleBias, terrain.HeightScale, terrain.HeightBias,
                 new Vector4(layers[0] is null ? 0f : 1f, layers[1] is null ? 0f : 1f, layers[2] is null ? 0f : 1f, layers[3] is null ? 0f : 1f),
-                (int)terrain.Params), Filled(layers), Load(terrain.Lookup) ?? EmptyLookup) : null;
+                (int)terrain.Params) is var blend && terrain.TintBlend != Vector4.Zero && Load(terrain.Tint) is { } tint
+                    ? blend with { Tint = tint, TintIntensity = terrain.TintIntensity, TintBlend = terrain.TintBlend }
+                    : blend, Filled(layers), Load(terrain.Lookup) ?? EmptyLookup) : null;
             blends[shader] = set;
         }
         if (set is null) return;

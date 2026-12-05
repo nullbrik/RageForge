@@ -247,6 +247,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         public byte Gap { get; init; }
         public TerrainBlend? Terrain { get; init; }
         public GpuTexture?[] Materials { get; init; } = [];
+        public GpuTexture? Tint { get; init; }
         public int ExtraVbo { get; init; }
     }
 
@@ -3071,7 +3072,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         if (b.Terrain is { } terrain && b.TerrainExtra is { } extra && b.Mask is not null && b.Layers is { Length: > 0 })
         {
             var mesh = UploadGeometry(gl, chunk, b.Vertices, b.Indices, null, null, b.Cutout, b.Blend, b.Mask, b.Layers, 0, null, 1f, false, false, null, 0f, b.Decal, extra);
-            return mesh with { Look = b.Look, Terrain = terrain, Materials = AcquireMaterials(gl, chunk, terrain) };
+            return mesh with { Look = b.Look, Terrain = terrain, Materials = AcquireMaterials(gl, chunk, terrain), Tint = terrain.Tint is { } tint ? AcquireTexture(gl, chunk, tint) : null };
         }
         return UploadGeometry(gl, chunk, b.Vertices, b.Indices, b.Texture, b.Normal, b.Cutout, b.Blend, b.Mask, b.Layers, b.Emissive, b.TextureArray, b.Bumpiness, b.Coverage, b.Billboard, b.Specular, b.SpecularIntensity, b.Decal) with { Look = b.Look };
     }
@@ -3539,7 +3540,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         public float Emissive, Bumpiness, SpecularIntensity, SheenRoughness;
         public int Layer0, Layer1, Layer2, Layer3;
         public Vector4 Weave, Sheen;
-        public int HasSpec, Terrain, Material3;
+        public int HasSpec, Terrain, Material3, Tint;
         public TerrainBlend? TerrainSet;
     }
 
@@ -4071,7 +4072,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
             {
                 Texture = -1, Normal = -1, HasTexture = -1, HasNormal = -1, Cutout = -1, Coverage = 0, Billboard = -1, Specular = -1, SpecularIntensity = -1, Mask = -1, Layers = -1, Emissive = -1, Bumpiness = -1, UseArray = -1, Array = -1,
                 Layer0 = -1, Layer1 = -1, Layer2 = -1, Layer3 = -1, Weave = new Vector4(-1), Sheen = new Vector4(-1), SheenRoughness = -1,
-                HasSpec = -1, Terrain = -1, Material3 = -1,
+                HasSpec = -1, Terrain = -1, Material3 = -1, Tint = -1,
             };
 
             for (int strands = 0; strands < 2; strands++)

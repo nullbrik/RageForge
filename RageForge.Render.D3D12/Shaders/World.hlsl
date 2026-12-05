@@ -55,9 +55,11 @@ cbuffer WorldDraw : register(b4)
     float4 HeightBias;
     float4 LayerPresent;
     uint LookupUvSet;
-    uint WorldDrawPad0;
+    uint TintTex;
     uint WorldDrawPad1;
     uint WorldDrawPad2;
+    float4 TintIntensity;
+    float4 TintBlend;
 };
 
 float WorldEmissive()
@@ -311,6 +313,17 @@ TerrainSurface BlendTerrain(float2 uv0, float2 uv1, float2 uv2, float4 vertex)
     float4 a2 = SampleTex(LayerTex.z, u2);
     float4 a3 = SampleTex(LayerTex.w, u3);
     float4 a = a0 * w.x + a1 * w.y + a2 * w.z + a3 * w.w;
+    if (TintTex != 0)
+    {
+        float3 tint = SampleTex(TintTex, uv0).rgb;
+        float4 level = TintIntensity / (TintIntensity + 1.0);
+        float4 f = saturate(float4(p0.w, p1.w, p2.w, p3.w) * TintBlend);
+        float3 t0 = lerp(a0.rgb, tint * level.x, f.x);
+        float3 t1 = lerp(a1.rgb, tint * level.y, f.y);
+        float3 t2 = lerp(a2.rgb, tint * level.z, f.z);
+        float3 t3 = lerp(a3.rgb, tint * level.w, f.w);
+        a.rgb = t0 * w.x + t1 * w.y + t2 * w.z + t3 * w.w;
+    }
     float4 p = p0 * w.x + p1 * w.y + p2 * w.z + p3 * w.w;
     TerrainSurface o;
     o.Albedo = float4(a.rgb, 1.0);

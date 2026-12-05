@@ -70,7 +70,10 @@ public struct WorldDrawConstants
     public Vector4 HeightBias;
     public Vector4 LayerPresent;
     public uint LookupUvSet;
-    public uint Pad0, Pad1, Pad2;
+    public uint TintTex;
+    public uint Pad1, Pad2;
+    public Vector4 TintIntensity;
+    public Vector4 TintBlend;
 }
 
 public sealed unsafe class ConstantPool : IDisposable
@@ -146,6 +149,7 @@ public sealed class WorldGpuMesh : IDisposable
     public WorldTextureSlot? Mask { get; init; }
     public WorldTextureSlot[] Layers { get; init; } = [];
     public WorldTextureSlot?[] Materials { get; init; } = [];
+    public WorldTextureSlot? Tint { get; init; }
     public ID3D12Resource? TerrainExtra { get; init; }
     public int TerrainExtraView { get; init; }
     public bool IsArray { get; init; }
@@ -165,6 +169,7 @@ public sealed class WorldGpuMesh : IDisposable
         v = v * 31 + (Mask?.Version ?? 0);
         foreach (var l in Layers) v = v * 31 + l.Version;
         foreach (var l in Materials) v = v * 31 + (l?.Version ?? 0);
+        v = v * 31 + (Tint?.Version ?? 0);
         return v;
     }
 

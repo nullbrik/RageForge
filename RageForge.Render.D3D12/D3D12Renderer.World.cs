@@ -269,6 +269,7 @@ public sealed partial class D3D12Renderer
         var mask = mat.Mask is { } mk && mat.Layers.Count > 0 ? AcquireWorldTexture(list, owner, mk) : null;
         WorldTextureSlot[] layerSlots = mask is null ? [] : [.. mat.Layers.Take(4).Select(l => AcquireWorldTexture(list, owner, l)).OfType<WorldTextureSlot>()];
         WorldTextureSlot?[] materialSlots = mask is not null && mat.Terrain is { } terrain ? [.. terrain.Materials.Take(4).Select(t => t is null ? null : AcquireWorldTexture(list, owner, t))] : [];
+        var tint = materialSlots.Length > 0 && mat.Terrain?.Tint is { } tt ? AcquireWorldTexture(list, owner, tt) : null;
         ID3D12Resource? extra = null;
         int extraView = 0;
         if (materialSlots.Length > 0 && m.TerrainExtra is { } source && source.Length >= vertexCount * 3)
@@ -291,6 +292,7 @@ public sealed partial class D3D12Renderer
             Mask = mask,
             Layers = layerSlots,
             Materials = materialSlots,
+            Tint = tint,
             TerrainExtra = extra,
             TerrainExtraView = extraView,
             IsArray = isArray,
@@ -473,6 +475,7 @@ public sealed partial class D3D12Renderer
         Want(m.Mask, size);
         foreach (var l in m.Layers) Want(l, size);
         foreach (var l in m.Materials) Want(l, size);
+        Want(m.Tint, size);
     }
 
     private static void Want(WorldTextureSlot? t, uint size)
@@ -738,6 +741,12 @@ public sealed partial class D3D12Renderer
             world.HeightBias = blend.HeightBias;
             world.LayerPresent = blend.Present;
             world.LookupUvSet = (uint)Math.Max(blend.LookupUvSet, 0);
+            if (m.Tint is { } tint)
+            {
+                world.TintTex = (uint)tint.Srv;
+                world.TintIntensity = blend.TintIntensity;
+                world.TintBlend = blend.TintBlend;
+            }
         }
         _worldConstants.Write(m.Constants, 0, draw);
         _worldConstants.Write(m.Constants, 256, world);

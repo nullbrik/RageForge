@@ -10,6 +10,7 @@ namespace RageForge.Gui.Controls;
 public sealed partial class ModelViewport
 {
     private const int TerrainMaterialUnit = 16;
+    private const int TerrainTintUnit = 17;
     private const int TerrainExtraStride = SceneBatcher.TerrainExtraStride * sizeof(float);
 
     private const string TerrainDeclarations = """
@@ -24,6 +25,8 @@ public sealed partial class ModelViewport
         uniform vec4 uHeightBias;
         uniform vec4 uLayerPresent;
         uniform vec4 uMaterialPresent;
+        uniform vec4 uTintIntensity;
+        uniform vec4 uTintBlend;
         uniform sampler2D uMaterial3;
         vec4 terrainSurface(out float occlusion);
 
@@ -54,6 +57,14 @@ public sealed partial class ModelViewport
             return present > 0.5 ? sampled : vec4(1.0, 0.75, 1.0, 0.0);
         }
 
+        vec3 terrainTint() {
+            return texture(uHairA, vUv).rgb;
+        }
+
+        vec3 terrainTinted(vec3 albedo, vec3 tint, float materialAlpha, float blend, float intensity) {
+            return mix(albedo, tint * (intensity / (intensity + 1.0)), clamp(materialAlpha * blend, 0.0, 1.0));
+        }
+
         vec4 terrainSurface(out float occlusion) {
             vec2 u0 = terrainLayerUv(uUvSet.x);
             vec2 u1 = terrainLayerUv(uUvSet.y);
@@ -66,15 +77,26 @@ public sealed partial class ModelViewport
             vec3 lookup = texture(uMask, terrainLookupUv()).rgb;
             vec4 masks = vec4(mix(lookup, vColour.rgb, vColour.a), 0.0);
             vec4 w = terrainWeights(masks, vec4(p0.z, p1.z, p2.z, p3.z));
-            vec4 a = texture(uLayer0, u0) * w.x + texture(uLayer1, u1) * w.y + texture(uLayer2, u2) * w.z + texture(uLayer3, u3) * w.w;
+            vec3 a0 = texture(uLayer0, u0).rgb;
+            vec3 a1 = texture(uLayer1, u1).rgb;
+            vec3 a2 = texture(uLayer2, u2).rgb;
+            vec3 a3 = texture(uLayer3, u3).rgb;
+            if (any(greaterThan(uTintBlend, vec4(0.0)))) {
+                vec3 tint = terrainTint();
+                a0 = terrainTinted(a0, tint, p0.w, uTintBlend.x, uTintIntensity.x);
+                a1 = terrainTinted(a1, tint, p1.w, uTintBlend.y, uTintIntensity.y);
+                a2 = terrainTinted(a2, tint, p2.w, uTintBlend.z, uTintIntensity.z);
+                a3 = terrainTinted(a3, tint, p3.w, uTintBlend.w, uTintIntensity.w);
+            }
+            vec3 a = a0 * w.x + a1 * w.y + a2 * w.z + a3 * w.w;
             vec4 p = p0 * w.x + p1 * w.y + p2 * w.z + p3 * w.w;
             occlusion = uTerrainParams != 0 ? clamp(p.r, 0.0, 1.0) : 1.0;
-            return vec4(a.rgb, 1.0);
+            return vec4(a, 1.0);
         }
 
         """;
 
-    private int _uTerrainBlend, _uTerrainParams, _uLookupUvSet, _uUvSet, _uUvScaleBias, _uHeightScale, _uHeightBias, _uLayerPresent, _uMaterialPresent, _uMaterial3;
+    private int _uTerrainBlend, _uTerrainParams, _uLookupUvSet, _uUvSet, _uUvScaleBias, _uHeightScale, _uHeightBias, _uLayerPresent, _uMaterialPresent, _uMaterial3, _uTintIntensity, _uTintBlend;
 
     private void LocateTerrain(GlInterface gl)
     {
@@ -88,6 +110,8 @@ public sealed partial class ModelViewport
         _uLayerPresent = gl.GetUniformLocationString(_program, "uLayerPresent");
         _uMaterialPresent = gl.GetUniformLocationString(_program, "uMaterialPresent");
         _uMaterial3 = gl.GetUniformLocationString(_program, "uMaterial3");
+        _uTintIntensity = gl.GetUniformLocationString(_program, "uTintIntensity");
+        _uTintBlend = gl.GetUniformLocationString(_program, "uTintBlend");
     }
 
     private void PrepareTerrain(GlInterface gl)
@@ -112,7 +136,12 @@ public sealed partial class ModelViewport
     private void BindTerrain(GlInterface gl, GpuMesh m, ref DrawState s)
     {
         int blend = m.Terrain is not null ? 1 : 0;
-        if (blend != s.Terrain) { gl.Uniform1i(_uTerrainBlend, blend); s.Terrain = blend; }
+        if (blend != s.Terrain)
+        {
+            gl.Uniform1i(_uTerrainBlend, blend);
+            gl.Uniform1i(_uHairA, blend == 1 ? TerrainTintUnit : HairUnit + 2);
+            s.Terrain = blend;
+        }
         if (m.Terrain is not { } t) return;
         if (!ReferenceEquals(t, s.TerrainSet))
         {
@@ -125,11 +154,14 @@ public sealed partial class ModelViewport
             SetVec4(_uHeightBias, t.HeightBias);
             SetVec4(_uLayerPresent, t.Present);
             SetVec4(_uMaterialPresent, new Vector4(Present(0), Present(1), Present(2), Present(3)));
+            SetVec4(_uTintIntensity, t.TintIntensity);
+            SetVec4(_uTintBlend, m.Tint is not null ? t.TintBlend : Vector4.Zero);
         }
         BindUnit(gl, 0, Material(0), ref s.Texture);
         BindUnit(gl, 1, Material(1), ref s.Normal);
         BindUnit(gl, SpecularUnit, Material(2), ref s.Specular);
         BindUnit(gl, TerrainMaterialUnit, Material(3), ref s.Material3);
+        BindUnit(gl, TerrainTintUnit, m.Tint?.Name ?? 0, ref s.Tint);
         gl.ActiveTexture(GL_TEXTURE0);
 
         int Material(int i) => i < m.Materials.Length ? m.Materials[i]?.Name ?? 0 : 0;

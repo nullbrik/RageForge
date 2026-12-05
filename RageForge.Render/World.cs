@@ -21,6 +21,9 @@ public sealed class WorldTerrainBlend
     public Vector4 HeightBias { get; init; }
     public Vector4 Present { get; init; } = Vector4.One;
     public int Params { get; init; }
+    public WorldTexture? Tint { get; init; }
+    public Vector4 TintIntensity { get; init; }
+    public Vector4 TintBlend { get; init; }
 }
 
 public sealed class WorldMaterial

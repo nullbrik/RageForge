@@ -8,7 +8,12 @@ public readonly record struct Vec3(float X, float Y, float Z);
 public readonly record struct Vec2(float U, float V);
 
 public sealed record TerrainBlend(RageForge.Gta6.Ttpf.DecodedTexture?[] Materials, System.Numerics.Vector4 UvSet, int LookupUvSet, System.Numerics.Vector4 UvScaleBias,
-    System.Numerics.Vector4 HeightScale, System.Numerics.Vector4 HeightBias, System.Numerics.Vector4 Present, int Params);
+    System.Numerics.Vector4 HeightScale, System.Numerics.Vector4 HeightBias, System.Numerics.Vector4 Present, int Params)
+{
+    public RageForge.Gta6.Ttpf.DecodedTexture? Tint { get; init; }
+    public System.Numerics.Vector4 TintIntensity { get; init; }
+    public System.Numerics.Vector4 TintBlend { get; init; }
+}
 
 public sealed record TerrainLayers(RageForge.Gta6.Ttpf.DecodedTexture Mask, RageForge.Gta6.Ttpf.DecodedTexture?[] Layers, List<Vec2>? LayerUv)
 {

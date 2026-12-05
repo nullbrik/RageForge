@@ -26,7 +26,9 @@ public sealed record Rdr2Terrain(
     int LookupUvSet,
     Vector4 HeightScale,
     Vector4 HeightBias,
-    Rdr2TerrainParams Params)
+    Rdr2TerrainParams Params,
+    Vector4 TintIntensity,
+    Vector4 TintBlend)
 {
     public const int Layers = 4;
     public const float HeightRange = 0.1f;
@@ -44,6 +46,8 @@ public sealed record Rdr2Terrain(
     public static readonly uint LookupUvSetParam = Joaat.Hash("lookupuvset");
     public static readonly uint HeightScaleParam = Joaat.Hash("hbbrangescale1234");
     public static readonly uint HeightBiasParam = Joaat.Hash("hbbrangebias1234");
+    public static readonly uint TintIntensityParam = Joaat.Hash("tintintensity");
+    public static readonly uint TintBlendParam = Joaat.Hash("tintblendamount");
 
     private static uint[] Hashes(params string[] names) => [.. names.Select(Joaat.Hash)];
 
@@ -58,6 +62,9 @@ public sealed record Rdr2Terrain(
     {
         if (!IsUber(shaderName)) return null;
         string?[] Textures(uint[] names) => [.. names.Select(shader.Texture)];
+        var intensity = shader.Constant(TintIntensityParam);
+        var blend = shader.Constant(TintBlendParam);
+        bool tinted = shader.Texture(TintParam) is not null && intensity is { Length: > 0 } && blend is { Length: > 0 };
         return new Rdr2Terrain(
             Textures(AlbedoParams),
             Textures(NormalParams),
@@ -72,7 +79,9 @@ public sealed record Rdr2Terrain(
             shader.Constant(LookupUvSetParam) is [var l, ..] && float.IsFinite(l) ? (int)MathF.Round(l) : 1,
             Vector(shader.Constant(HeightScaleParam), Vector4.One),
             Vector(shader.Constant(HeightBiasParam), Vector4.Zero),
-            ParamsOf(shaderName!));
+            ParamsOf(shaderName!),
+            tinted ? Vector(intensity, Vector4.Zero) : Vector4.Zero,
+            tinted ? Vector(blend, Vector4.Zero) : Vector4.Zero);
     }
 
     public static Vector4 Vector(float[]? values, Vector4 fallback)
@@ -105,6 +114,12 @@ public sealed record Rdr2Terrain(
         f = Vector4.Max(f - new Vector4(top), Vector4.Zero) * present;
         float sum = f.X + f.Y + f.Z + f.W;
         return sum > 0f ? f / sum : Vector4.Zero;
+    }
+
+    public static Vector3 Tinted(Vector3 albedo, Vector3 tint, float materialAlpha, float blend, float intensity)
+    {
+        float f = Math.Clamp(materialAlpha * blend, 0f, 1f);
+        return Vector3.Lerp(albedo, tint * (intensity / (intensity + 1f)), f);
     }
 
     public static (float Occlusion, float Roughness) Surface(Rdr2TerrainParams mode, Vector4 materialA, float albedoAlpha) => mode switch
