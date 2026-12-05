@@ -61,8 +61,8 @@ public sealed class Rdr2World
 
     public static bool IsMap(Rdr2File f) => f.Entry.IsResource && f.Entry.Extension == ".ymap";
 
-    public static IEnumerable<Rdr2File> BaseMaps(IEnumerable<Rdr2File> files) =>
-        files.Where(f => IsMap(f) && IsBaseLevel(f))
+    public static IEnumerable<Rdr2File> BaseMaps(IEnumerable<Rdr2File> files, IReadOnlySet<string>? enabledArchives = null) =>
+        files.Where(f => IsMap(f) && IsBaseLevel(f) && (enabledArchives is null || Rdr2LevelFiles.LevelArchive(f) is not { } archive || enabledArchives.Contains(archive)))
             .GroupBy(f => f.Entry.Hash)
             .Select(g => g.OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase).First())
             .OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase);
@@ -103,7 +103,7 @@ public sealed class Rdr2World
             foreach (var a in list ?? [])
                 archetypes.TryAdd(a.Name, a);
 
-        var mapFiles = BaseMaps(ordered).ToList();
+        var mapFiles = BaseMaps(ordered, Rdr2LevelFiles.EnabledArchives(all)).ToList();
         var summaries = new MapLodSummary?[mapFiles.Count];
         int unreadableMaps = 0, skipped = 0;
         done = 0;
