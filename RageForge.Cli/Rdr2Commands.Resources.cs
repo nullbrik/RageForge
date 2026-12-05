@@ -108,6 +108,8 @@ static partial class Rdr2Commands
                 var streams = string.Join(" ", Enumerable.Range(0, Rdr2VertexSlot.Count).Where(m.Format.Has).Select(s => $"{Rdr2VertexSlot.Name(s)}:{m.Format.Types[s]}"));
                 Console.WriteLine($"  [{m.Lod} model {m.Model}] {m.Positions.Length,7:N0} v {m.Indices.Length / 3,7:N0} t  shader {material?.Shader ?? "?"} bucket {shader?.Bucket} {material?.Pass} {material?.Layout}{(m.TessellationFlags != 0 ? $" tess {m.TessellationFlags}" : "")}");
                 Console.WriteLine($"      {streams}");
+                static string Range(System.Numerics.Vector2[]? uv) => uv is { Length: > 0 } ? $"{uv.Min(t => t.X):0.###}..{uv.Max(t => t.X):0.###} x {uv.Min(t => t.Y):0.###}..{uv.Max(t => t.Y):0.###}" : "-";
+                Console.WriteLine($"      uv0 {Range(m.Uv0)}  uv1 {Range(m.Uv1)}  uv2 {Range(m.Uv2)}");
             }
             foreach (var (shader, index) in d.Shaders.Select((s, i) => (s, i)))
             {

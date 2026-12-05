@@ -12,6 +12,7 @@ static partial class Rdr2Commands
         ["ymap", var root, var path, ..] => Ymap(root, path, Count(rest, 3, 10)),
         ["ytyp", var root, var path, ..] => Ytyp(root, path, Count(rest, 3, 10)),
         ["world", var root, ..] => World(root, rest.Length >= 3 ? rest[2] : null),
+        ["lods", var root, var x, var y, var z, ..] => Lods(root, x, y, z, rest.Length >= 6 ? rest[5] : ""),
         _ => null,
     };
 
@@ -20,6 +21,7 @@ static partial class Rdr2Commands
         Console.WriteLine("  rageforge rdr2 ymap <gameRoot> <ymap> [n]              Describe a map placement file and its first entities");
         Console.WriteLine("  rageforge rdr2 ytyp <gameRoot> <ytyp> [n]              Describe the archetypes of a map types file");
         Console.WriteLine("  rageforge rdr2 world <gameRoot> [ymap]                 Index the map, link its LODs and resolve archetypes to models");
+        Console.WriteLine("  rageforge rdr2 lods <gameRoot> <x> <y> <z> [filter]     Entities the LOD tree shows from a camera position");
     }
 
     private static int Ymap(string root, string path, int take)
@@ -35,7 +37,7 @@ static partial class Rdr2Commands
         foreach (var g in map.Placements.GroupBy(p => p.Level).OrderBy(g => g.Key))
             Console.WriteLine($"    {g.Key,-9} {g.Count(),6:N0}");
         foreach (var p in map.Placements.Take(take))
-            Console.WriteLine($"  {names.NameOr(p.Archetype),-40} pos {p.Position.X,9:F2} {p.Position.Y,9:F2} {p.Position.Z,8:F2}  scale {p.Scale.X:F2}/{p.Scale.Z:F2}  {p.Level} lod {p.LodDistance:F0} child {p.ChildLodDistance:F0} parent {p.LodParent} children {p.ChildCount}");
+            Console.WriteLine($"  {names.NameOr(p.Archetype),-40} pos {p.Position.X,9:F2} {p.Position.Y,9:F2} {p.Position.Z,8:F2}  scale {p.Scale.X:F2}/{p.Scale.Z:F2}  {p.Level} lod {p.LodDistance:F0} child {p.ChildLodDistance:F0} parent {p.LodParent} children {p.ChildCount} flags 0x{p.Flags:X}");
         return 0;
     }
 
@@ -82,6 +84,36 @@ static partial class Rdr2Commands
         Console.WriteLine($"  {total:N0} entities, {known:N0} with a known archetype, {model:N0} resolved to a model file");
         foreach (var (asset, count) in missing.OrderByDescending(kv => kv.Value))
             Console.WriteLine($"    no model file: {asset} x{count:N0}");
+        return 0;
+    }
+
+    private static int Lods(string root, string x, string y, string z, string filter)
+    {
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        var eye = new System.Numerics.Vector3(float.Parse(x, inv), float.Parse(y, inv), float.Parse(z, inv));
+        using var fs = OpenFs(root);
+        var world = Rdr2World.Build(fs.Files, null);
+        var index = world.Index;
+        var names = fs.Context.Names;
+        var tree = new RageForge.Gta5.Maps.Gta5LodTree(index.EntityCount);
+        var label = new Dictionary<int, string>();
+        foreach (int m in index.MapsAt(new System.Numerics.Vector2(eye.X, eye.Y)))
+        {
+            var placed = world.ReadMap(m).Placements;
+            int first = index.BaseOf(m), count = Math.Min(placed.Count, index.Map(m).Count);
+            var nodes = new List<RageForge.Gta5.Maps.Gta5LodNode>(count);
+            for (int i = 0; i < count; i++)
+            {
+                nodes.Add(RageForge.Gta5.Maps.Gta5LodNode.From(first + i, index.ParentOf(first + i), placed[i], world.Archetype(placed[i].Archetype)?.LodDistance ?? 0f));
+                label[first + i] = $"{names.NameOr(placed[i].Archetype)} [{world.NameOfMap(m)} {placed[i].Level}] id {first + i} parent {index.ParentOf(first + i)} children {placed[i].ChildCount} lod {placed[i].LodDistance:F0}/{placed[i].ChildLodDistance:F0} at {placed[i].Position.X:F0} {placed[i].Position.Y:F0} {placed[i].Position.Z:F0}";
+            }
+            tree.Add(nodes);
+        }
+        tree.Update(eye);
+        var shown = label.Where(kv => tree.Visible[kv.Key] != 0 && kv.Value.Contains(filter, StringComparison.OrdinalIgnoreCase)).Select(kv => kv.Value).OrderBy(s => s, StringComparer.Ordinal).ToList();
+        Console.WriteLine($"{tree.Count:N0} nodes, {tree.Shown:N0} shown, {shown.Count:N0} match \"{filter}\"");
+        foreach (var s in shown)
+            Console.WriteLine($"  {s}");
         return 0;
     }
 }
