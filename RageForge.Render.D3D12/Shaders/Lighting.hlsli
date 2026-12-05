@@ -423,7 +423,7 @@ float PaintWear(float3 n)
     return smoothstep(edge - 0.08, edge + 0.08, m * 0.85 + low);
 }
 
-float3 ClearCoatLayer(float3 color, float3 n, float3 v, float3 l, float sun, float coat, float roughness)
+float3 ClearCoatLayer(float3 color, float3 n, float3 v, float3 l, float sun, float coat, float roughness, float ao)
 {
     float ndv = max(dot(n, v), 0.0001);
     float ndl = max(dot(n, l), 0.0);
@@ -437,10 +437,10 @@ float3 ClearCoatLayer(float3 color, float3 n, float3 v, float3 l, float sun, flo
     float fv = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
     float spec = d * fh / max(4.0 * ndv, 0.001);
     float3 env = EnvironmentAround(reflect(-v, n), cr) * (Studio() ? ModelAmbient : 1.0);
-    return color * (1.0 - fv * coat) + coat * (LightColour.rgb * 3.0 * spec * ndl * sun + env * fv);
+    return color * (1.0 - fv * coat) + coat * (LightColour.rgb * 3.0 * spec * ndl * sun + env * fv) * ao;
 }
 
-float3 PaintCoatColour(float3 color, float3 albedo, float3 n, float3 v, float3 l, float sun, float wear, float clearCoat, float pearl)
+float3 PaintCoatColour(float3 color, float3 albedo, float3 n, float3 v, float3 l, float sun, float wear, float clearCoat, float pearl, float ao)
 {
     float ndv = max(dot(n, v), 0.0001);
     float ndl = max(dot(n, l), 0.0);
@@ -461,10 +461,10 @@ float3 PaintCoatColour(float3 color, float3 albedo, float3 n, float3 v, float3 l
         float3 fn = normalize(n + (r - 0.5) * (0.25 + 4.0 * PaintFilm.w));
         float lit = step(1.0 - 0.6 * PaintCoat.z, r.z);
         float glint = pow(max(dot(fn, h), 0.0), 500.0) * lit;
-        color += (albedo + 0.25) * LightColour.rgb * glint * 4.0 * sun * ndl * (1.0 - wear);
+        color += (albedo + 0.25) * LightColour.rgb * glint * 4.0 * sun * ndl * (1.0 - wear) * ao;
     }
     float coat = clearCoat * (1.0 - wear);
-    if (coat > 0.0) color = ClearCoatLayer(color, n, v, l, sun, coat, PaintCoat.y);
+    if (coat > 0.0) color = ClearCoatLayer(color, n, v, l, sun, coat, PaintCoat.y, ao);
     if (PaintFilm.z > 0.0)
         color += PaintFilm.z * pearl * pow(1.0 - ndv, 4.0) * 0.3 * SkyAround(n) * albedo;
     return color;
@@ -489,6 +489,31 @@ float CharlieL(float x, float r)
 float CharlieLambda(float c, float r)
 {
     return c < 0.5 ? exp(CharlieL(c, r)) : exp(2.0 * CharlieL(0.5, r) - CharlieL(1.0 - c, r));
+}
+
+float3 FilmXyzToRgb(float3 xyz)
+{
+    return max(float3(
+        2.37067 * xyz.x - 0.900041 * xyz.y - 0.470634 * xyz.z,
+        -0.513885 * xyz.x + 1.4253 * xyz.y + 0.0885814 * xyz.z,
+        0.0052982 * xyz.x - 0.0146949 * xyz.y + 1.0094 * xyz.z), 0.0);
+}
+
+float3 FilmInterference(float cosTheta, float microns, float filmIor, float outerIor, float3 f0)
+{
+    float nf = max(filmIor, 1.01);
+    float sin2 = (outerIor / nf) * (outerIor / nf) * max(1.0 - cosTheta * cosTheta, 0.0);
+    float cosT = sqrt(max(1.0 - sin2, 0.001));
+    float opd = 2.0 * nf * microns * cosT;
+    float r12 = (nf - outerIor) / (nf + outerIor);
+    float phi = 6.2831853 * opd;
+    float e1 = exp(-0.18 * opd * opd);
+    float e2 = exp(-0.72 * opd * opd);
+    float3 k = float3(1.75, 1.92, 2.25);
+    float3 xyz = (1.0 + e1 * cos(phi * k) + 0.35 * e2 * cos(2.0 * phi * k)) * 0.5;
+    float3 rgb = FilmXyzToRgb(xyz);
+    float3 tint = rgb / max(dot(rgb, 0.333333), 0.1);
+    return lerp(f0, f0 * tint, saturate(abs(r12) * 2.4));
 }
 
 float CharlieDistribution(float alpha, float ndh)

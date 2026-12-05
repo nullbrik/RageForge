@@ -39,6 +39,14 @@
 #define WP_DUST 66
 #define WP_PART_COAT 82
 #define WP_PART_COAT_ROUGH 83
+#define WP_PART_FLAKES 84
+#define WP_PART_FLAKE_SIZE 85
+#define WP_PART_ANISO 87
+#define WP_PART_SHEEN 88
+#define WP_PART_SHEEN_FADE 89
+#define WP_PART_FILM_IOR 91
+#define WP_PART_FILM 92
+#define WP_PART_SURFACE 93
 
 struct WearLayers
 {
@@ -62,6 +70,17 @@ struct WearLayers
     float DustSign;
     float PartCoat;
     float PartCoatRough;
+    float PartFlakes;
+    float PartFlakeSize;
+    float PartAniso;
+    float PartSheen;
+    float PartSheenFade;
+    float PartFilm;
+    float PartFilmIor;
+    float Occlusion;
+    bool Surface;
+    float SurfaceMetal;
+    float SurfaceRough;
 };
 
 float WearParam(int id, int column)
@@ -159,7 +178,24 @@ WearLayers PartWear(float2 uv, float4 raw, float3 world, inout float3 n)
     int id = int(floor(raw.a * 255.0 + 0.5));
     o.PartCoat = WearParam(id, WP_PART_COAT);
     o.PartCoatRough = WearParam(id, WP_PART_COAT_ROUGH);
-    float2 matBlend = HasFlag(DrawFlags, DRAW_WEAR_MATERIAL) ? Tex2D(WearMaterialTex).SampleGrad(AnisoWrap, uv, uvDx, uvDy).rg : 0.5;
+    o.PartFlakes = WearParam(id, WP_PART_FLAKES) * 0.25;
+    o.PartFlakeSize = WearParam(id, WP_PART_FLAKE_SIZE) * 0.25;
+    o.PartAniso = WearParam(id, WP_PART_ANISO);
+    o.PartSheen = WearParam(id, WP_PART_SHEEN);
+    o.PartSheenFade = WearParam(id, WP_PART_SHEEN_FADE);
+    o.PartFilmIor = WearParam(id, WP_PART_FILM_IOR) * 4.0;
+    o.PartFilm = WearParam(id, WP_PART_FILM);
+    o.Occlusion = 1.0;
+    float2 matBlend = 0.5;
+    if (HasFlag(DrawFlags, DRAW_WEAR_MATERIAL))
+    {
+        float3 mm = Tex2D(WearMaterialTex).SampleGrad(AnisoWrap, uv, uvDx, uvDy).rgb;
+        matBlend = mm.rg;
+        o.Occlusion = mm.b;
+        o.Surface = true;
+        o.SurfaceMetal = saturate(lerp(WearParam(id, WP_PART_SURFACE), WearParam(id, WP_PART_SURFACE + 1), matBlend.x));
+        o.SurfaceRough = clamp(lerp(WearParam(id, WP_PART_SURFACE + 2), WearParam(id, WP_PART_SURFACE + 3), matBlend.y), 0.04, 1.0);
+    }
     float amount = WearSettings.x;
     if (amount < 0.0) amount = WearParam(id, WP_AMOUNT);
     if (amount <= 0.0) return o;

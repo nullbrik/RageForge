@@ -282,6 +282,8 @@ float4 ShadeSurface(MeshOut i, float4 pixel, out float outAlpha)
     float rough = 0.75;
     bool painted = HasFlag(DrawFlags, DRAW_PAINT) && PaintBase.x > 0.5 && i.Tint.a < 0.75;
     float paintWorn = 0.0;
+    bool lookOn = HasFlag(Bindings2.z, FLAG_LOOK) && LookModel >= 0 && !skin && !strandMesh;
+    bool partLit = studioShade && HasFlag(DrawFlags, DRAW_WEAR) && !painted && (LookSurface == 0 || LookSurface == 4) && LookLobes.x <= 0.0 && LookLobes.y <= 0.0 && LookScatter.x <= 0.0;
     if (studioShade)
     {
         float4 sp = (skin || cornea || metalRough) && hasSpec ? SampleTex(SpecularTex, i.Uv) : float4(0.0, 0.75, 1.0, 1.0);
@@ -297,21 +299,68 @@ float4 ShadeSurface(MeshOut i, float4 pixel, out float outAlpha)
             rough = lerp(rough, 0.9, paintWorn);
             metal *= 1.0 - paintWorn;
         }
+        bool partWear = HasFlag(DrawFlags, DRAW_WEAR);
+        float ao = partWear ? wear.Occlusion : 1.0;
+        if (partWear && !painted && i.Tint.a * 255.0 > 191.5)
+        {
+            float code = floor(i.Tint.a * 255.0 + 0.5) - 192.0;
+            metal = floor(code / 16.0) / 3.0;
+            rough = clamp((code - floor(code / 16.0) * 16.0) / 15.0, 0.04, 1.0);
+            if (wear.Surface)
+            {
+                metal = wear.SurfaceMetal;
+                rough = wear.SurfaceRough;
+            }
+        }
+        bool partFinish = partWear && !painted;
+        bool partLook = partFinish && lookOn;
         albedo = WearAlbedo(albedo, wear);
         rough = WearRough(rough, wear);
         metal = WearMetal(metal, wear);
+        float3 nb = n;
+        if (partFinish && wear.PartFlakes > 0.0)
+        {
+            float3 fp = i.World / (0.0006 + 0.02 * wear.PartFlakeSize);
+            float seen = saturate(1.5 - max(length(ddx(fp)), length(ddy(fp))));
+            float3 fc = floor(fp);
+            float3 fq = frac(sin(float3(dot(fc, float3(127.1, 311.7, 74.7)), dot(fc, float3(269.5, 183.3, 246.1)), dot(fc, float3(113.5, 271.9, 124.6)))) * 43758.5453) - 0.5;
+            float spread = wear.PartFlakes * 6.0;
+            float3 bent = n + fq * (2.0 * spread * seen);
+            nb = dot(bent, bent) > 1e-12 ? normalize(bent) : n;
+            rough = clamp(sqrt(rough * rough + spread * spread * (1.0 - seen)), 0.04, 1.0);
+        }
         float3 hv = normalize(key + v);
         float ndl = max(dot(n, key), 0.0);
         float ndv = max(dot(n, v), 0.0001);
-        float ndh = max(dot(n, hv), 0.0);
+        float ndh = max(dot(nb, hv), 0.0);
         float a2 = rough * rough * rough * rough;
         float dd = ndh * ndh * (a2 - 1.0) + 1.0;
         float distribution = a2 / (3.14159 * dd * dd);
+        float3 envNormal = n;
+        float aniso = partFinish ? clamp(max(wear.PartAniso, partLook ? LookScatter.z : 0.0), 0.0, 0.95) : 0.0;
+        if (aniso > 0.0)
+        {
+            float3 at3 = LookTangent(nb);
+            float3 ab3 = cross(nb, at3);
+            float ar = rough * rough;
+            float at = max(ar * (1.0 + aniso), 0.002);
+            float ab = max(ar * (1.0 - aniso), 0.002);
+            float th = dot(at3, hv) / at;
+            float bh = dot(ab3, hv) / ab;
+            float ad = th * th + bh * bh + ndh * ndh;
+            distribution = 1.0 / (3.14159 * at * ab * ad * ad);
+            float3 bentEnv = lerp(n, cross(cross(ab3, v), ab3), aniso);
+            envNormal = dot(bentEnv, bentEnv) > 1e-12 ? normalize(bentEnv) : n;
+        }
         float kk = (rough + 1.0) * (rough + 1.0) / 8.0;
         float geometry = (ndl / (ndl * (1.0 - kk) + kk)) * (ndv / (ndv * (1.0 - kk) + kk));
         float amax = max(albedo.r, max(albedo.g, albedo.b));
-        float f0s = cornea ? 0.02504 : skin ? 0.04 * (hasSpec ? SpecularIntensity : 1.0) * saturate((amax - 0.0015176) / (0.0069954 - 0.0015176)) : 0.04;
+        float f0s = cornea ? 0.02504 : skin ? 0.04 * (hasSpec ? SpecularIntensity : 1.0) * saturate((amax - 0.0015176) / (0.0069954 - 0.0015176)) : partLook && LookLobes.z > 0.0 ? LookLobes.z : 0.04;
         float3 f0 = lerp(f0s, albedo, metal);
+        float film = partFinish ? (wear.PartFilm > 0.0 ? wear.PartFilm : partLook ? LookCoat.z : 0.0) : 0.0;
+        float filmIor = wear.PartFilm > 0.0 ? wear.PartFilmIor : LookCoat.w;
+        if (film > 0.0)
+            f0 = FilmInterference(ndv, film, max(filmIor, 1.05), lerp(1.0, 1.33, saturate(Misc.y)), f0);
         float3 fresnel = f0 + (1.0 - f0) * pow(1.0 - max(dot(hv, v), 0.0), 5.0);
         float3 specular = distribution * geometry * fresnel / max(4.0 * ndl * ndv, 0.001);
         float3 kd = (1.0 - fresnel) * (1.0 - metal);
@@ -319,21 +368,31 @@ float4 ShadeSurface(MeshOut i, float4 pixel, out float outAlpha)
         float2 et = EnvLookup(ndv, rough);
         float eg = max(et.y, 0.001);
         float3 reflectance = (et.x * (1.0 - f0) + et.y * f0) * (1.0 + (1.0 / eg - 1.0) * f0);
-        color = direct + kd * albedo * SkyAround(n) + EnvironmentAround(reflect(-v, n), rough) * (Studio() ? ModelAmbient : 1.0) * reflectance;
-        if (SheenRoughness > 0.0)
+        color = (direct + kd * albedo * SkyAround(n) + EnvironmentAround(reflect(-v, envNormal), rough) * (Studio() ? ModelAmbient : 1.0) * reflectance) * ao;
+        bool partSheen = partFinish && wear.PartSheen > 0.0;
+        bool lookSheen = !partSheen && partLook && LookSheen.w > 0.0;
+        if (partSheen || lookSheen || SheenRoughness > 0.0)
         {
-            float3 sheen = lerp(sqrt(max(albedo, 0.0)), SheenColour.rgb, SheenColour.w);
-            float sr = clamp(SheenRoughness, 0.08, 1.0);
+            float3 sheen = partSheen ? wear.PartSheen : lookSheen ? LookSheen.rgb : lerp(sqrt(max(albedo, 0.0)), SheenColour.rgb, SheenColour.w);
+            float sr = clamp(partSheen ? 1.0 - 0.7 * wear.PartSheenFade : lookSheen ? LookSheen.w : SheenRoughness, 0.08, 1.0);
+            float sndh = max(dot(n, hv), 0.0);
             float visible = 1.0 / (1.0 + CharlieLambda(ndl, sr) + CharlieLambda(ndv, sr));
-            float3 sheenDirect = sheen * (CharlieDistribution(sr * sr, ndh) * visible / max(4.0 * ndl * ndv, 0.02)) * LightColour.rgb * 3.0 * ndl * sun;
+            float3 sheenDirect = sheen * (CharlieDistribution(sr * sr, sndh) * visible / max(4.0 * ndl * ndv, 0.02)) * LightColour.rgb * 3.0 * ndl * sun;
             float3 sheenAmbient = sheen * (0.2 + 0.8 * pow(1.0 - ndv, 3.0)) * SkyAround(n) * 0.5;
-            color = color * (1.0 - 0.25 * saturate(max(sheen.r, max(sheen.g, sheen.b)))) + sheenDirect + sheenAmbient;
+            color = color * (1.0 - 0.25 * saturate(max(sheen.r, max(sheen.g, sheen.b)))) + (sheenDirect + sheenAmbient) * ao;
         }
-        if (painted) color = PaintCoatColour(color, albedo, n, v, key, sun, paintWorn, WearCoat(PaintCoat.x, wear), wear.On ? wear.Base : 1.0);
-        else if (wear.PartCoat > 0.0)
+        if (painted) color = PaintCoatColour(color, albedo, n, v, key, sun, paintWorn, WearCoat(PaintCoat.x, wear), wear.On ? wear.Base : 1.0, ao);
+        else if (partFinish)
         {
             float partCoat = WearCoat(wear.PartCoat, wear);
-            if (partCoat > 0.0) color = ClearCoatLayer(color, n, v, key, sun, partCoat, wear.PartCoatRough);
+            float partCoatRough = wear.PartCoatRough;
+            bool lookClearCoat = LookModel == 1 || LookModel == 13 || LookModel == 14 || LookModel == 16 || LookModel == 17;
+            if (partCoat <= 0.0 && partLook && lookClearCoat && LookCoat.x > 0.0)
+            {
+                partCoat = LookCoat.x;
+                partCoatRough = LookCoat.y;
+            }
+            if (partCoat > 0.0) color = ClearCoatLayer(color, n, v, key, sun, partCoat, partCoatRough, ao);
         }
     }
     if (HasFlag(DrawFlags, DRAW_LAMPS) && PaintLampSettings.x > 0.5 && (AlphaModeId == ALPHA_OPAQUE || AlphaModeId == ALPHA_CUTOUT))
@@ -347,7 +406,7 @@ float4 ShadeSurface(MeshOut i, float4 pixel, out float outAlpha)
             else color += lampRgb;
         }
     }
-    if (HasFlag(Bindings2.z, FLAG_LOOK) && LookModel >= 0 && !skin && !strandMesh && !painted)
+    if (lookOn && !painted && !partLit)
     {
         color = SurfaceColour(albedo, n, v, key, sun);
         base.a = SurfaceAlpha(base.a, n, v);
