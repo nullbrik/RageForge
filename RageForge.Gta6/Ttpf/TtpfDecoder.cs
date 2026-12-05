@@ -140,6 +140,16 @@ public static class TtpfDecoder
         return DecodeSlice(texture, data, mip, slice);
     }
 
+    public static Dictionary<uint, DecodedTexture> DecodeSlices(TtpfStore store, TtpfTexture texture, IEnumerable<uint> slices)
+    {
+        var (data, mip) = Read(store, texture, 0);
+        var result = new Dictionary<uint, DecodedTexture>();
+        foreach (uint slice in slices)
+            if (!result.ContainsKey(slice))
+                result[slice] = DecodeSlice(texture, data, mip, slice);
+        return result;
+    }
+
     public static (float[] Values, int Channels, uint Width, uint Height, uint Depth) DecodeFloats(TtpfStore store, TtpfTexture texture) => DecodeFloats(store, texture, 0);
 
     public static (float[] Values, int Channels, uint Width, uint Height, uint Depth) DecodeFloats(TtpfStore store, TtpfTexture texture, uint wantMip)

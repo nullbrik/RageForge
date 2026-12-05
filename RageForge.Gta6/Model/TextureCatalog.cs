@@ -68,6 +68,13 @@ public sealed class TextureCatalog
         catch (Exception ex) when (ex is NotSupportedException or IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException) { return null; }
     }
 
+    public Dictionary<uint, DecodedTexture>? DecodeSlices(ulong hash, IEnumerable<uint> slices)
+    {
+        if (!_map.TryGetValue(hash, out var e)) return null;
+        try { return TtpfDecoder.DecodeSlices(e.Store, e.Texture, slices); }
+        catch (Exception ex) when (ex is NotSupportedException or IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException) { return null; }
+    }
+
     public TtpfTexture? Find(ulong hash) => _map.TryGetValue(hash, out var e) ? e.Texture : null;
 
     public MipChain? Mips(ulong hash, uint maxDim, Func<TtpfFormat, bool> native)
