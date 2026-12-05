@@ -146,7 +146,7 @@
                             <StackPanel Spacing="6">
                                 <StackPanel Spacing="4" IsVisible="{Binding Garage.IsVehicle, FallbackValue=False}">
                                     <TextBlock Classes="section" Text="Body" />
-                                    <Grid Classes="props" ColumnDefinitions="84,*" RowDefinitions="Auto,Auto,Auto,Auto">
+                                    <Grid Classes="props" ColumnDefinitions="84,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
                                         <TextBlock Grid.Row="0" Text="Configuration" />
                                         <ComboBox Grid.Row="0" Grid.Column="1" ItemsSource="{Binding Garage.Configurations}" SelectedItem="{Binding Garage.SelectedConfiguration}" IsEnabled="{Binding Garage.HasConfigurations, FallbackValue=False}" />
                                         <TextBlock Grid.Row="1" Text="Paint finish" />
@@ -155,6 +155,10 @@
                                         <ComboBox Grid.Row="2" Grid.Column="1" ItemsSource="{Binding Garage.Colours}" SelectedItem="{Binding Garage.SelectedColour}" />
                                         <TextBlock Grid.Row="3" Text="Wear and dirt" />
                                         <Slider Grid.Row="3" Grid.Column="1" Minimum="0" Maximum="1" Value="{Binding Garage.Wear}" />
+                                        <TextBlock Grid.Row="4" Text="Part wear" />
+                                        <CheckBox Grid.Row="4" Grid.Column="1" Content="From the configuration" IsChecked="{Binding Garage.WearFromConfiguration}" />
+                                        <TextBlock Grid.Row="5" Text="Primer" />
+                                        <Slider Grid.Row="5" Grid.Column="1" Minimum="0" Maximum="1" Value="{Binding Garage.PrimerAmount}" IsEnabled="{Binding Garage.WearFromConfiguration}" />
                                     </Grid>
                                     <TextBlock Classes="section" Text="Livery" />
                                     <Grid Classes="props" ColumnDefinitions="84,*" RowDefinitions="Auto">

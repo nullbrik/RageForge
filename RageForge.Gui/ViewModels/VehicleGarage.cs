@@ -106,6 +106,29 @@ public sealed partial class VehicleGarage : ObservableObject
     private double _wear;
 
     [ObservableProperty]
+    private bool _wearFromConfiguration = true;
+
+    [ObservableProperty]
+    private double _primerAmount;
+
+    public static double? StartWear { get; set; }
+
+    public static double? StartPrimer { get; set; }
+
+    public static int? StartConfiguration { get; set; }
+
+    public VehicleGarage()
+    {
+        if (StartWear is { } wear)
+        {
+            _wear = Math.Clamp(wear, 0, 1);
+            _wearFromConfiguration = false;
+        }
+        if (StartPrimer is { } primer) _primerAmount = Math.Clamp(primer, 0, 1);
+        if (StartConfiguration is { } configuration) _configuration = Math.Max(configuration, 0);
+    }
+
+    [ObservableProperty]
     private GarageChoice? _selectedLivery;
 
     [ObservableProperty]
@@ -211,7 +234,8 @@ public sealed partial class VehicleGarage : ObservableObject
     {
         uint? colour = SelectedColour?.Value as uint?;
         var finish = SelectedFinish?.Value as PaintFinish;
-        PaintOverride = colour is null && finish is null && Wear <= 0 && !SirenOn ? null : new PaintOverride(colour, finish, (float)Wear, SirenOn);
+        PaintOverride = colour is null && finish is null && Wear <= 0 && !SirenOn && WearFromConfiguration && PrimerAmount <= 0 ? null
+            : new PaintOverride(colour, finish, (float)Wear, SirenOn) { ConfigWear = WearFromConfiguration, Primer = (float)PrimerAmount };
     }
 
     partial void OnSelectedFinishChanged(GarageChoice? value) => UpdatePaint();
@@ -219,6 +243,10 @@ public sealed partial class VehicleGarage : ObservableObject
     partial void OnSelectedColourChanged(GarageChoice? value) => UpdatePaint();
 
     partial void OnWearChanged(double value) => UpdatePaint();
+
+    partial void OnWearFromConfigurationChanged(bool value) => UpdatePaint();
+
+    partial void OnPrimerAmountChanged(double value) => UpdatePaint();
 
     partial void OnSelectedLiveryChanged(GarageChoice? value)
     {
