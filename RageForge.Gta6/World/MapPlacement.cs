@@ -112,8 +112,9 @@ public sealed class MapPlacement
         return at + (int)offset;
     }
 
-    private static IEnumerable<int> Objects(RageResource r, List<(uint Hash, uint Size, ulong Ptr)> blocks, uint hash, int size)
+    internal static IEnumerable<int> Records(RageResource r, List<(uint Hash, uint Size, ulong Ptr)> blocks, uint hash, int size)
     {
+        if (size <= 0) yield break;
         foreach (var b in blocks)
         {
             if (b.Hash != hash || r.SysOff(b.Ptr) is not { } at || b.Size % size != 0 || at + (long)b.Size > r.Sys.Length) continue;
@@ -126,7 +127,7 @@ public sealed class MapPlacement
     {
         int size = PlacementSchema.Struct(r, InteriorInstanceField)?.Size ?? InteriorInstanceSize;
         var result = new List<InteriorInstance>();
-        foreach (int o in Objects(r, blocks, InteriorInstanceField, size))
+        foreach (int o in Records(r, blocks, InteriorInstanceField, size))
             result.Add(new InteriorInstance(r.U32(o + 0x44), new Vector3(r.F32(o + 0x38), r.F32(o + 0x3c), r.F32(o + 0x40)),
                 new Quaternion(r.F32(o + 0x10), r.F32(o + 0x14), r.F32(o + 0x18), r.F32(o + 0x1c))));
         return result;
@@ -136,7 +137,7 @@ public sealed class MapPlacement
     {
         int size = PlacementSchema.Struct(r, InteriorArchetypeField)?.Size ?? InteriorArchetypeSize;
         var result = new List<InteriorDef>();
-        foreach (int o in Objects(r, blocks, InteriorArchetypeField, size))
+        foreach (int o in Records(r, blocks, InteriorArchetypeField, size))
         {
             var list = new List<int>();
             int count = r.U16(o + 0xc8);
@@ -204,7 +205,7 @@ public sealed class MapPlacement
         int levelAt = schema?.OffsetOf(LodLevelMember) is { } l && l < EntitySize ? l : DefaultLodLevelOffset;
         var entities = new List<MapEntity>(ent.Size / EntitySize);
         var entityAt = new Dictionary<int, int>();
-        foreach (int b in Objects(r, blocks, EntitiesField, EntitySize))
+        foreach (int b in Records(r, blocks, EntitiesField, EntitySize))
         {
             entityAt[b] = entities.Count;
             var rot = new Quaternion(r.F32(b + 0x10), r.F32(b + 0x14), r.F32(b + 0x18), r.F32(b + 0x1c));

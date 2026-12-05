@@ -35,7 +35,7 @@ public static class InteriorLayouts
         var blocks = MapPlacement.Blocks(r);
         if (!blocks.Any(b => b.Hash == ArchetypeStruct)) return result;
         var entityAt = new Dictionary<int, int>();
-        foreach (int o in Objects(r, blocks, MapPlacement.EntitiesField, 0x90))
+        foreach (int o in MapPlacement.Records(r, blocks, MapPlacement.EntitiesField, 0x90))
             entityAt[o] = entityAt.Count;
 
         var arch = PlacementSchema.Struct(r, ArchetypeStruct);
@@ -63,7 +63,7 @@ public static class InteriorLayouts
             return [.. list];
         }
 
-        foreach (int o in Objects(r, blocks, ArchetypeStruct, archSize))
+        foreach (int o in MapPlacement.Records(r, blocks, ArchetypeStruct, archSize))
         {
             var entities = Pointers(o + aEntities);
             int[] Attached(uint[] local) => [.. local.Where(i => i < entities.Length).Select(i => entities[i])];
@@ -112,15 +112,5 @@ public static class InteriorLayouts
         long offset = (long)(v >> 20);
         if (index >= 0 && index < blocks.Count && offset < blocks[index].Size && r.SysOff(blocks[index].Ptr) is { } at) return at + (int)offset;
         return r.SysOff(v);
-    }
-
-    private static IEnumerable<int> Objects(RageResource r, List<(uint Hash, uint Size, ulong Ptr)> blocks, uint hash, int size)
-    {
-        foreach (var b in blocks)
-        {
-            if (b.Hash != hash || r.SysOff(b.Ptr) is not { } at || size <= 0 || b.Size % size != 0 || at + (long)b.Size > r.Sys.Length) continue;
-            for (int o = at; o + size <= at + b.Size; o += size)
-                yield return o;
-        }
     }
 }

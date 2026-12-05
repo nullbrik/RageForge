@@ -142,15 +142,7 @@ public sealed partial class RoadNetwork
         return result;
     }
 
-    private static IEnumerable<int> Objects(RageResource r, uint hash, int size)
-    {
-        foreach (var b in MapPlacement.Blocks(r))
-        {
-            if (b.Hash != hash || r.SysOff(b.Ptr) is not { } at || b.Size % size != 0 || at + (long)b.Size > r.Sys.Length) continue;
-            for (int o = at; o + size <= at + b.Size; o += size)
-                yield return o;
-        }
-    }
+    private static IEnumerable<int> Objects(RageResource r, uint hash, int size) => MapPlacement.Records(r, MapPlacement.Blocks(r), hash, size);
 
     public static RoadNetwork? Load(IReadOnlyList<IndexEntry> index, string gameRoot)
     {
