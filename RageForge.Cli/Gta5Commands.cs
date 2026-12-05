@@ -34,6 +34,8 @@ static class Gta5Commands
                     float.Parse(y, System.Globalization.CultureInfo.InvariantCulture), rest.Length > 5 ? float.Parse(rest[5], System.Globalization.CultureInfo.InvariantCulture) : 60f),
                 ["maps", var root, var path, "--check"] => CheckMaps(root, path),
                 ["maps", var root, var path] => Maps(root, path),
+                ["export-all", var root, var path, var outDir] => ExportAll(root, path, outDir),
+                ["world-export", var root, var x, var y, var r, var output, ..] => WorldExport(root, Number(x), Number(y), Number(r), output, rest.Contains("--dlc")),
                 ["export", var root, var name, var outDir, ..] => ExportModel(root, name, outDir, rest[4..]),
                 ["ped", var root, var name, var outDir, ..] => ExportModel(root, name, outDir, rest[4..]),
                 ["audio", var root, var path] => Audio(root, path, null),
@@ -72,6 +74,42 @@ static class Gta5Commands
         Console.WriteLine("  rageforge gtav maps <gameRoot> <path> --check          Read every .ymap and .ytyp under a path and resolve their models");
         Console.WriteLine("  rageforge gtav export <gameRoot> <name|path> <outDir> [--model] [--parts] [--textures] [--raw]");
         Console.WriteLine("                                                         Export a ped, prop or any model (default: --model)");
+        Console.WriteLine("  rageforge gtav export-all <gameRoot> <path> <outDir>   Export a file or folder converted: models as GLB, textures as PNG, audio as WAV");
+        Console.WriteLine("  rageforge gtav world-export <gameRoot> <x> <y> <radius> <out.glb> [--dlc]  Export the map area around a point as one GLB");
+    }
+
+    private static float Number(string text) => float.Parse(text, System.Globalization.CultureInfo.InvariantCulture);
+
+    private static int ExportAll(string root, string path, string outDir)
+    {
+        var keys = Gta5Game.LoadKeys(root);
+        using var fs = OpenFs(root);
+        List<Gta5File> files = fs.Find(path) is { Entry.IsArchive: false } one ? [one] : fs.Under(path).Where(f => !f.Entry.IsArchive).ToList();
+        if (files.Count == 0) { Console.Error.WriteLine($"Nothing matches '{path}'."); return 1; }
+        var trimmed = path.Replace('/', '\\').Trim('\\');
+        var baseDir = files.Count == 1 && files[0].Path.Equals(trimmed, StringComparison.OrdinalIgnoreCase) ? Path.GetDirectoryName(trimmed) ?? "" : trimmed;
+        var jobs = files.Select(f => (f, f.Path[Math.Min(baseDir.Length, f.Path.Length)..].TrimStart('\\'))).ToList();
+        var resolver = new Gta5ModelResolver(fs, Gta5ModelResolver.IndexDictionaries(fs.Files.Where(f => !f.Entry.IsArchive)));
+        var sw = Stopwatch.StartNew();
+        var result = Gta5BatchExporter.Export(resolver, keys, jobs, outDir, new Progress<string>(Console.Error.WriteLine));
+        Console.WriteLine($"{jobs.Count:N0} files: {result.Files:N0} written to {Path.GetFullPath(outDir)} in {sw.Elapsed.TotalSeconds:F1} s{(result.Failed > 0 ? $", {result.Failed} failed" : "")}");
+        return result.Failed > 0 ? 1 : 0;
+    }
+
+    private static int WorldExport(string root, float x, float y, float radius, string output, bool dlc)
+    {
+        using var fs = OpenFs(root);
+        var sw = Stopwatch.StartNew();
+        var world = Gta5World.Build(fs.Files.ToList(), new Progress<string>(_ => { }), default, dlc);
+        Console.Error.WriteLine($"map index built in {sw.Elapsed.TotalSeconds:F1} s");
+        var loader = new RageForge.Gui.Sources.Gta5WorldLoader(world, RageForge.Gta6.Export.SceneGlbExporter.TextureSize);
+        var (scene, stats) = loader.Export(new System.Numerics.Vector2(x, y), radius, default, d => Console.Error.Write($"\rmodels {d}    "));
+        Console.Error.WriteLine();
+        var glb = RageForge.Gta6.Export.SceneGlbExporter.Write(scene.Models, scene.Instances);
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!);
+        File.WriteAllBytes(output, glb.Glb);
+        Console.WriteLine($"{glb.Instances:N0} objects, {glb.Models:N0} models, {glb.Meshes:N0} meshes ({stats.MissingTextures:N0} textures not found, {stats.Absent:N0} models not found) -> {Path.GetFullPath(output)} in {sw.Elapsed.TotalSeconds:F1} s");
+        return 0;
     }
 
     private static int Usage()

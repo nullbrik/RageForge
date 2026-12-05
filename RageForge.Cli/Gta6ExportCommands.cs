@@ -18,6 +18,7 @@ static class Gta6ExportCommands
             {
                 ["export", var root, var name, var outDir, ..] => Export(root, name, outDir, args[4..]),
                 ["extract", var root, var filter, var outDir] => Extract(root, filter, outDir),
+                ["export-all", var root, var filter, var outDir] => ExportAll(root, filter, outDir),
                 ["textures", var root, var name] => Textures(root, name, null, false),
                 ["textures", var root, var name, var outDir, ..] => Textures(root, name, outDir, args.Contains("--dds")),
                 ["audio", var root, var name] => Audio(root, name, null),
@@ -42,6 +43,7 @@ static class Gta6ExportCommands
         Console.WriteLine("      character: [--body-shape <control=value,...>] [--body-shape-preset <name|list|none>] [--pose <preset|arm_l=raise/swing,...>]");
         Console.WriteLine("                 [--expr <control=weight,...>|list] [--no-morphs] [--head-skin <n>] [--clip <dictionary>/<clip>]... [--anim-only] [--in-place]");
         Console.WriteLine("  rageforge extract <gameRoot> <name|filter|archive> <outDir>  Copy indexed files as they are");
+        Console.WriteLine("  rageforge export-all <gameRoot> <name|filter|archive> <outDir>  Export matching files converted: models as GLB with PNG textures, others as is");
         Console.WriteLine("  rageforge textures <gameRoot> <name> [outDir]    List or export the textures of a texture dictionary or model as PNG");
         Console.WriteLine("  rageforge ttpf export <store.ttpf> <outDir> [hash] [--dds]  Export the textures of a store as PNG (and DDS)");
         Console.WriteLine("  rageforge audio <gameRoot> <name> [outDir]       List or export the tracks of an audio bank as WAV");
@@ -226,18 +228,73 @@ static class Gta6ExportCommands
         };
     }
 
+    private static int ExportAll(string root, string filter, string outDir)
+    {
+        RageForge.Gta6.Rpf9.TocCipher.Use(root);
+        try
+        {
+            var all = Load(root);
+            var files = Select(all, filter);
+            if (files.Count == 0) { Console.Error.WriteLine($"Nothing matches '{filter}'."); return 1; }
+            var models = files.Where(e => Categorizer.IsModel(e.Category) && e.Tag is "dr" or "ft" or null).ToList();
+            var sw = Stopwatch.StartNew();
+            var catalog = TextureCatalog.Build(root);
+            var attachments = VehicleAttachments(root, all);
+            int written = 0, failed = 0, done = 0;
+            foreach (var e in models)
+            {
+                Console.Error.WriteLine($"[{++done}/{models.Count}] {e.Display}");
+                try
+                {
+                    var r = Gta6ModelExporter.Export(e, root, catalog, Gta6ModelExporter.SkeletonReference(root, all, e), outDir, Gta5ModelExport.Model | Gta5ModelExport.Textures,
+                        new Progress<string>(_ => { }), CancellationToken.None, attachments);
+                    written += r.Files;
+                    failed += r.Failed;
+                }
+                catch (Exception ex) when (ex is InvalidDataException or IOException or NotSupportedException or InvalidOperationException or ArgumentException)
+                {
+                    Console.Error.WriteLine($"  ! {e.Display}: {ex.Message}");
+                    failed++;
+                }
+            }
+            var others = files.Except(models).ToList();
+            if (others.Count > 0)
+            {
+                var (ok, bad) = Copy(root, others, outDir);
+                written += ok;
+                failed += bad;
+            }
+            Console.WriteLine($"{models.Count:N0} models and {others.Count:N0} other files: {written:N0} files written to {Path.GetFullPath(outDir)} in {sw.Elapsed.TotalSeconds:F1} s{(failed > 0 ? $", {failed} failed" : "")}");
+            return failed > 0 ? 1 : 0;
+        }
+        finally
+        {
+            RageForge.Gta6.Rpf9.TocCipher.Shutdown();
+        }
+    }
+
+    private static List<IndexEntry> Select(List<IndexEntry> all, string filter)
+    {
+        if (Find(all, filter) is { } one && (one.Display.Equals(filter, StringComparison.OrdinalIgnoreCase) || one.Name.Equals(filter, StringComparison.OrdinalIgnoreCase)))
+            return [one];
+        if (all.Any(e => e.Archive.Equals(filter, StringComparison.OrdinalIgnoreCase)))
+            return [.. all.Where(e => e.Archive.Equals(filter, StringComparison.OrdinalIgnoreCase))];
+        return [.. all.Where(e => e.Name.Contains(filter, StringComparison.OrdinalIgnoreCase))];
+    }
+
     private static int Extract(string root, string filter, string outDir)
     {
         var all = Load(root);
-        List<IndexEntry> files;
-        if (Find(all, filter) is { } one && (one.Display.Equals(filter, StringComparison.OrdinalIgnoreCase) || one.Name.Equals(filter, StringComparison.OrdinalIgnoreCase)))
-            files = [one];
-        else if (all.Any(e => e.Archive.Equals(filter, StringComparison.OrdinalIgnoreCase)))
-            files = [.. all.Where(e => e.Archive.Equals(filter, StringComparison.OrdinalIgnoreCase))];
-        else
-            files = [.. all.Where(e => e.Name.Contains(filter, StringComparison.OrdinalIgnoreCase))];
+        var files = Select(all, filter);
         if (files.Count == 0) { Console.Error.WriteLine($"Nothing matches '{filter}'."); return 1; }
+        var (ok, failed) = Copy(root, files, outDir);
+        Console.WriteLine($"{ok:N0} files extracted to {Path.GetFullPath(outDir)}{(failed > 0 ? $", {failed} failed" : "")}");
+        return failed > 0 ? 1 : 0;
+    }
 
+    private static (int Ok, int Failed) Copy(string root, List<IndexEntry> files, string outDir)
+    {
+        if (files.Count == 0) return (0, 0);
         int ok = 0, failed = 0;
         var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var e in files)
@@ -259,8 +316,7 @@ static class Gta6ExportCommands
                 failed++;
             }
         }
-        Console.WriteLine($"{ok:N0} files extracted to {Path.GetFullPath(outDir)}{(failed > 0 ? $", {failed} failed" : "")}");
-        return failed > 0 ? 1 : 0;
+        return (ok, failed);
     }
 
     private static int Textures(string root, string name, string? outDir, bool dds)
