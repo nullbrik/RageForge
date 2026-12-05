@@ -231,6 +231,7 @@ public sealed class Rpf9Toc
     {
         long first = (long)record.First, on = (long)record.On, off = (long)record.Off, tail = (long)record.Tail;
         if (off == 0 || on == 0) return [(0, size)];
+        if (first < 0 || on < 0 || off < 0 || tail < 0) throw new InvalidDataException("Encryption pattern is out of range.");
         var spans = new List<(long Offset, long Length)> { (0, Math.Min(first + on, size)) };
         for (long p = first + on + off; p < size; p += on + off)
             spans.Add((p, Math.Min(on, size - p)));

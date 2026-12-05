@@ -73,6 +73,11 @@ public sealed class PsoFile
         foreach (var (hash, size) in table)
         {
             t = (t + 15) & ~15;
+            if (size < 0)
+            {
+                blocks.Add((hash, size, -1));
+                break;
+            }
             blocks.Add((hash, size, t + (long)size <= sys.Length ? pi + t : -1));
             t += size;
         }
