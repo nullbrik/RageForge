@@ -45,3 +45,4 @@ CLAUDE.md
 tests/
 tools/
 docs/
+.claude/
