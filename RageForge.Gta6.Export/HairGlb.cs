@@ -17,6 +17,43 @@ public static class HairGlb
 
     public static Vector3 YUp(Vector3 p) => new(p.X, p.Z, -p.Y);
 
+    private static float[] Flatten(Vector3[] points)
+    {
+        var values = new float[points.Length * 3];
+        for (int i = 0; i < points.Length; i++)
+        {
+            var p = YUp(points[i]);
+            values[i * 3] = p.X;
+            values[i * 3 + 1] = p.Y;
+            values[i * 3 + 2] = p.Z;
+        }
+        return values;
+    }
+
+    private static float[] Flatten(Vector2[] uvs)
+    {
+        var values = new float[uvs.Length * 2];
+        for (int i = 0; i < uvs.Length; i++)
+        {
+            values[i * 2] = uvs[i].X;
+            values[i * 2 + 1] = uvs[i].Y;
+        }
+        return values;
+    }
+
+    private static float[] Rgba(Vector3[] colours)
+    {
+        var values = new float[colours.Length * 4];
+        for (int i = 0; i < colours.Length; i++)
+        {
+            values[i * 4] = colours[i].X;
+            values[i * 4 + 1] = colours[i].Y;
+            values[i * 4 + 2] = colours[i].Z;
+            values[i * 4 + 3] = 1f;
+        }
+        return values;
+    }
+
     private static JsonObject Scene(string name, int nodes, JsonObject? extras)
     {
         var scene = new JsonObject { ["name"] = name, ["nodes"] = new JsonArray([.. Enumerable.Range(0, nodes).Select(i => (JsonNode)i)]) };
@@ -75,15 +112,15 @@ public static class HairGlb
             int n = set.Positions.Length, k = set.K;
             var attributes = new JsonObject
             {
-                ["POSITION"] = Floats([.. set.Positions.Select(YUp).SelectMany(v => new[] { v.X, v.Y, v.Z })], 3, "VEC3", bounds: true),
+                ["POSITION"] = Floats(Flatten(set.Positions), 3, "VEC3", bounds: true),
             };
-            if (set.RootUv.Length == n) attributes["TEXCOORD_0"] = Floats([.. set.RootUv.SelectMany(v => new[] { v.X, v.Y })], 2, "VEC2");
             if (set.RootUv.Length == n)
             {
+                attributes["TEXCOORD_0"] = Floats(Flatten(set.RootUv), 2, "VEC2");
                 attributes["_ROOT_U"] = Floats([.. set.RootUv.Select(v => v.X)], 1, "SCALAR");
                 attributes["_ROOT_V"] = Floats([.. set.RootUv.Select(v => v.Y)], 1, "SCALAR");
             }
-            if (set.Colour.Length == n) attributes["COLOR_0"] = Floats([.. set.Colour.SelectMany(c => new[] { c.X, c.Y, c.Z, 1f })], 4, "VEC4");
+            if (set.Colour.Length == n) attributes["COLOR_0"] = Floats(Rgba(set.Colour), 4, "VEC4");
             if (set.Width.Length == n) attributes["_WIDTH"] = Floats(set.Width, 1, "SCALAR");
             if (set.Clump.Length == n) attributes["_CLUMP"] = Floats(set.Clump, 1, "SCALAR");
             if (set.Variant.Length == n) attributes["_VARIANT"] = Floats(set.Variant, 1, "SCALAR");
