@@ -897,7 +897,7 @@ public sealed partial class D3D12Renderer
             foreach (var chunk in _worldChunks.Values)
                 foreach (var b in chunk.Batches)
                 {
-                    if (b.Mesh.Blend || b.Mesh.Material.Billboard || !Caster(b.Center, b.Radius) || Hidden(b, visibility)) continue;
+                    if (b.Mesh.Blend || b.Mesh.Water || b.Mesh.Material.Billboard || !Caster(b.Center, b.Radius) || Hidden(b, visibility)) continue;
                     Bind(b.Mesh);
                     DrawWorld(list, b.Mesh, (uint)c, null, ref draws, ref triangles);
                 }
@@ -907,7 +907,7 @@ public sealed partial class D3D12Renderer
                     if (g.TooFar(eye) || !Caster(g.Center, g.Radius) || Hidden(g, visibility)) continue;
                     foreach (var m in g.Meshes)
                     {
-                        if (m.Blend || m.Material.Billboard) continue;
+                        if (m.Blend || m.Water || m.Material.Billboard) continue;
                         Bind(m);
                         DrawWorld(list, m, (uint)c, g, ref draws, ref triangles);
                     }
@@ -1109,7 +1109,7 @@ public sealed partial class D3D12Renderer
                         DrawWorld(list, m, 0, g, ref d, ref tri);
                     }
         }
-        DrawPass(static (m, p) => m.Blend ? null : m.Coverage ? p.Coverage : p.Opaque, ref draws, ref triangles);
+        DrawPass(static (m, p) => m.Blend || m.Water ? null : m.Coverage ? p.Coverage : p.Opaque, ref draws, ref triangles);
 
         if (skyLight && frame.Sky.Physical is { DrawBackground: true })
         {
@@ -1134,6 +1134,7 @@ public sealed partial class D3D12Renderer
                 list.SetGraphicsRoot32BitConstants(1, mesh);
                 list.DrawInstanced(_waterCount, 1, 0, 0);
             }
+            DrawPass(static (m, p) => m.Water ? p.WaterMesh : null, ref draws, ref triangles);
         }
         var alpha = _alphaDraws;
         alpha.Clear();

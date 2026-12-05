@@ -88,6 +88,7 @@ public static class WorldTextures
                 Cutout = b.Cutout,
                 Blend = b.Blend,
                 Decal = b.Decal,
+                Water = b.Water,
                 Coverage = b.Coverage,
                 Billboard = b.Billboard,
                 Emissive = b.Emissive,

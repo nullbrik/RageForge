@@ -28,6 +28,7 @@ public sealed class WorldPipelines : IDisposable
         var psPhysicalSky = ShaderCompiler.Compile("Sky.hlsl", "PSSky", DxcShaderStage.Pixel);
         var vsWater = ShaderCompiler.Compile("World.hlsl", "VSWater", DxcShaderStage.Vertex);
         var psWater = ShaderCompiler.Compile("World.hlsl", "PSWater", DxcShaderStage.Pixel);
+        var psWaterMesh = ShaderCompiler.Compile("World.hlsl", "PSWorldWater", DxcShaderStage.Pixel);
         var vsSprite = ShaderCompiler.Compile("World.hlsl", "VSLightSprite", DxcShaderStage.Vertex);
         var psSprite = ShaderCompiler.Compile("World.hlsl", "PSLightSprite", DxcShaderStage.Pixel);
         var vsVolume = ShaderCompiler.Compile("World.hlsl", "VSLightVolume", DxcShaderStage.Vertex);
@@ -54,6 +55,7 @@ public sealed class WorldPipelines : IDisposable
         Sky = Track(d, Graphics(root, vsSky, psSky, msRaster, greaterRead, FirstOnly(BlendDescription.Opaque), Targets, s));
         PhysicalSky = Track(d, Graphics(root, vsSky, psPhysicalSky, msRaster, greaterRead, FirstOnly(BlendDescription.Opaque), Targets, s));
         Water = Track(d, Graphics(root, vsWater, psWater, msRaster, greaterWrite, FirstOnly(BlendDescription.NonPremultiplied), Targets, s));
+        WaterMesh = Track(d, Graphics(root, vs, psWaterMesh, msRaster, greaterWrite, FirstOnly(BlendDescription.NonPremultiplied), Targets, s));
         Sprites = Track(d, Graphics(root, vsSprite, psSprite, msRaster, greaterRead, FirstOnly(BlendDescription.Additive), Targets, s));
         Volumes = Track(d, Graphics(root, vsVolume, psVolume, frontRaster, noDepth, BlendDescription.Additive, [Pipelines.SceneFormat], s, Format.Unknown));
     }
@@ -67,6 +69,7 @@ public sealed class WorldPipelines : IDisposable
     public ID3D12PipelineState Sky { get; }
     public ID3D12PipelineState PhysicalSky { get; }
     public ID3D12PipelineState Water { get; }
+    public ID3D12PipelineState WaterMesh { get; }
     public ID3D12PipelineState Sprites { get; }
     public ID3D12PipelineState Volumes { get; }
 

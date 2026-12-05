@@ -161,6 +161,7 @@ public sealed class WorldGpuMesh : IDisposable
     public bool Decal => Blend && Material.Decal;
     public bool Coverage => Material.Coverage && Albedo is not null;
     public bool Cutout => Material.Cutout;
+    public bool Water => Material.Water;
 
     public int TextureVersion()
     {
