@@ -286,6 +286,7 @@ public static class StoryFlow
         int groups = (int)p.U32(ro + nodesMap);
         if (p.Locate(p.U64(ro + nodesMap + 8)) is not var (groupHash, mapBase) || !p.Structs.TryGetValue(groupHash, out var group)) return null;
         if (group.OffsetOf(MapControl) is not { } controlAt || group.Members.FirstOrDefault(m => m.Name == MapSlots) is not { Name: MapSlots } slots) return null;
+        if (group.Size <= 0 || controlAt < 0 || controlAt + 16 > group.Size) return null;
         int elementIndex = (int)(slots.Type >> 16);
         if (elementIndex >= group.Members.Count || !p.Structs.TryGetValue(group.Members[elementIndex].Reference, out var slot)) return null;
         if (slot.OffsetOf(EntryKey) is not { } keyAt || FieldRef(p, slot.Name, EntryValue) is not var (valueAt, nodeStruct)) return null;

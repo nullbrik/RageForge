@@ -15,7 +15,7 @@ public static class SequenceBlock
 
     public static uint Bits(ReadOnlySpan<byte> data, int bit, int count)
     {
-        if (count <= 0) return 0;
+        if (count <= 0 || bit < 0) return 0;
         ulong value = 0;
         int first = bit >> 3;
         for (int i = 0; i < 8 && first + i < data.Length; i++)
@@ -86,7 +86,10 @@ public static class SequenceBlock
         }
         var quantised = new (int Bits, float Scale, float Offset)[slotsOf[4].Length];
         for (int k = 0; k < quantised.Length; k++, pos += 12)
+        {
             quantised[k] = ((int)U(pos), F(pos + 4), F(pos + 8));
+            if (quantised[k].Bits is < 0 or > 32) return null;
+        }
         long quantisedBits = 0;
         foreach (var entry in quantised) quantisedBits += entry.Bits;
         if (quantisedBits != frameBits) return null;
@@ -96,7 +99,7 @@ public static class SequenceBlock
             if (pos + 20L > block.Length) return null;
             int indexBits = (int)U(pos), valueBits = (int)U(pos + 4), words = (int)U(pos + 8);
             float scale = F(pos + 12), offset = F(pos + 16);
-            if (words < 0 || pos + 20 + 4L * words > block.Length) return null;
+            if (indexBits is < 0 or > 32 || words < 0 || pos + 20 + 4L * words > block.Length) return null;
             var raw = block.Slice(pos + 20, 4 * words);
             int count = valueBits == 0 ? 0 : 32 * words / valueBits;
             if (count < 0) return null;

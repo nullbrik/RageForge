@@ -97,13 +97,13 @@ public sealed class FragmentSimulation
     public List<int> Hit(int group, float force, Vector3 direction = default)
     {
         var broken = new List<int>();
-        Spread(group, force, broken, up: true, down: true, direction);
+        Spread(group, force, broken, up: true, down: true, direction, []);
         return broken;
     }
 
-    private void Spread(int g, float force, List<int> broken, bool up, bool down, Vector3 direction)
+    private void Spread(int g, float force, List<int> broken, bool up, bool down, Vector3 direction, HashSet<int> visited)
     {
-        if (force <= 0 || _broken[g] && !broken.Contains(g)) return;
+        if (force <= 0 || _broken[g] && !broken.Contains(g) || !visited.Add(g)) return;
         var group = _physics.Groups[g];
         if (force >= MathF.Max(0, group.MinDamageForce)) _health[g] -= force;
         bool breaks = group.Breakable && (force > group.Strength || _health[g] <= 0);
@@ -112,10 +112,10 @@ public sealed class FragmentSimulation
             Detach(g, direction * (force / MathF.Max(group.Mass, 1e-3f)) * 0.01f, broken);
             return;
         }
-        if (up && group.Parent is { } p) Spread(p, force * group.ForceTransmissionUp, broken, true, false, direction);
+        if (up && group.Parent is { } p) Spread(p, force * group.ForceTransmissionUp, broken, true, false, direction, visited);
         if (down)
             foreach (var child in _physics.ChildGroupsOf(group))
-                Spread(child.Index, force * group.ForceTransmissionDown, broken, false, true, direction);
+                Spread(child.Index, force * group.ForceTransmissionDown, broken, false, true, direction, visited);
     }
 
     private void Detach(int g, Vector3 velocity, List<int> broken)
@@ -161,14 +161,16 @@ public sealed class FragmentSimulation
     private static (Vector3, Vector3) Limit(Vector3 value, Vector3 velocity, JointLimit? limit, float elasticity)
     {
         if (limit is not { } l) return (Vector3.Zero, Vector3.Zero);
-        float[] v = [value.X, value.Y, value.Z], s = [velocity.X, velocity.Y, velocity.Z];
-        float[] lo = [l.Min.X, l.Min.Y, l.Min.Z], hi = [l.Max.X, l.Max.Y, l.Max.Z];
-        for (int k = 0; k < 3; k++)
-        {
-            if (v[k] < lo[k]) { v[k] = lo[k]; s[k] = -s[k] * elasticity; }
-            else if (v[k] > hi[k]) { v[k] = hi[k]; s[k] = -s[k] * elasticity; }
-        }
-        return (new Vector3(v[0], v[1], v[2]), new Vector3(s[0], s[1], s[2]));
+        LimitAxis(ref value.X, ref velocity.X, l.Min.X, l.Max.X, elasticity);
+        LimitAxis(ref value.Y, ref velocity.Y, l.Min.Y, l.Max.Y, elasticity);
+        LimitAxis(ref value.Z, ref velocity.Z, l.Min.Z, l.Max.Z, elasticity);
+        return (value, velocity);
+    }
+
+    private static void LimitAxis(ref float value, ref float velocity, float lo, float hi, float elasticity)
+    {
+        if (value < lo) { value = lo; velocity = -velocity * elasticity; }
+        else if (value > hi) { value = hi; velocity = -velocity * elasticity; }
     }
 
     private static Vector3 Clamp(Vector3 v, JointLimit? limit) =>
@@ -194,8 +196,9 @@ public sealed class FragmentSimulation
             if (done[g]) return deltas[g];
             var group = _physics.Groups[g];
             var bind = _rig is not null && group.Bone < _rig.Bones.Count ? _rig.Bones[group.Bone].Bind : Matrix4x4.Identity;
-            var own = Matrix4x4.Invert(bind, out var inv) ? inv * LocalMotion(g) * bind : LocalMotion(g);
-            if (_pieces.TryGetValue(g, out var piece) && bind != Matrix4x4.Identity)
+            bool invertible = Matrix4x4.Invert(bind, out var inv);
+            var own = invertible ? inv * LocalMotion(g) * bind : LocalMotion(g);
+            if (_pieces.TryGetValue(g, out var piece) && invertible && bind != Matrix4x4.Identity)
                 own = inv * Matrix4x4.CreateFromQuaternion(piece.Orientation) * bind * Matrix4x4.CreateTranslation(piece.Position);
             done[g] = true;
             deltas[g] = group.Parent is { } p && !_pieces.ContainsKey(g) ? own * Of(p) : own;

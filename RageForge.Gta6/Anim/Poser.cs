@@ -82,7 +82,6 @@ public sealed class Poser
         _shape = new BoneLocal?[n];
         for (int i = 0; i < n; i++)
         {
-            var b = _rig.Bones[i];
             if (locals.TryGetValue(i, out var l)) _shape[i] = l;
         }
         Restore();
