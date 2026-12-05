@@ -118,6 +118,8 @@ static partial class Rdr2Commands
                     var found = resolver.Find(t.Name, d, file, [part.Name]);
                     Console.WriteLine($"      {names.NameOr(t.Param),-28} {t.Name,-40} {(found is null ? "not found" : $"{found.Width}x{found.Height} {found.FormatName}")}");
                 }
+                foreach (var (param, values) in shader.Constants)
+                    Console.WriteLine($"      {names.NameOr(param),-28} = {string.Join(", ", values.Select(v => v.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture)))}");
             }
         }
         return 0;

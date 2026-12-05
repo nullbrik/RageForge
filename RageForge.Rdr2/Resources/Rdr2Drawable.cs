@@ -20,6 +20,7 @@ public sealed class Rdr2Mesh
     public Vector4[]? Tangents { get; init; }
     public Vector2[]? Uv0 { get; init; }
     public Vector2[]? Uv1 { get; init; }
+    public Vector2[]? Uv2 { get; init; }
     public byte[]? Colours { get; init; }
     public byte[]? BlendIndices { get; init; }
     public byte[]? BlendWeights { get; init; }
@@ -170,6 +171,7 @@ public sealed class Rdr2Drawable
             Tangents = streams.Vector4(Rdr2VertexSlot.Tangent),
             Uv0 = streams.Vector2(Rdr2VertexSlot.TexCoord),
             Uv1 = streams.Vector2(Rdr2VertexSlot.TexCoord + 1),
+            Uv2 = streams.Vector2(Rdr2VertexSlot.TexCoord + 2),
             Colours = colour >= 0 ? streams.Bytes4(colour) : null,
             BlendIndices = streams.Bytes4(Rdr2VertexSlot.BlendIndices),
             BlendWeights = streams.Bytes4(Rdr2VertexSlot.BlendWeight),
