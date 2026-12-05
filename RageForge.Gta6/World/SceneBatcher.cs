@@ -15,6 +15,8 @@ public sealed class SceneBatch
     public DecodedTexture? Normal { get; set; }
     public DecodedTexture? Mask { get; set; }
     public DecodedTexture?[]? Layers { get; set; }
+    public TerrainBlend? Terrain { get; set; }
+    public float[]? TerrainExtra { get; set; }
     public IReadOnlyList<DecodedTexture>? TextureArray { get; set; }
     public bool Cutout { get; init; }
     public byte Emissive { get; init; }
@@ -41,6 +43,8 @@ public sealed class SceneBatch
         Specular = null;
         Mask = null;
         Layers = null;
+        Terrain = null;
+        TerrainExtra = null;
         TextureArray = null;
     }
 }
@@ -56,12 +60,14 @@ public static class SceneBatcher
     public const int Stride = 10;
     private const int MaxVertices = 1 << 16;
     public const int MaxArrayLayers = 256;
+    public const int TerrainExtraStride = 3;
 
     private readonly record struct Key(int CellX, int CellY, bool Small, byte[]? Texture, byte[]? Normal, bool Cutout, bool Blend, bool Decal,
         byte[]? Mask, byte[]? Layer0, byte[]? Layer1, byte[]? Layer2, byte[]? Layer3, byte Emissive = 0,
         TtpfFormat? ArrayFormat = null, uint ArrayWidth = 0, uint ArrayHeight = 0, int ArrayLevels = 0, float Bumpiness = 0f, bool Coverage = false, bool Billboard = false, byte[]? Specular = null, float SpecularIntensity = 0f)
     {
         public MaterialLook Look { get; init; } = MaterialLook.None;
+        public TerrainBlend? Terrain { get; init; }
     }
 
     private sealed class KeyComparer : IEqualityComparer<Key>
@@ -75,10 +81,11 @@ public static class SceneBatcher
             && ReferenceEquals(a.Layer2, b.Layer2) && ReferenceEquals(a.Layer3, b.Layer3) && a.Emissive == b.Emissive
             && a.ArrayFormat == b.ArrayFormat && a.ArrayWidth == b.ArrayWidth && a.ArrayHeight == b.ArrayHeight && a.ArrayLevels == b.ArrayLevels
             && a.Bumpiness == b.Bumpiness && a.Coverage == b.Coverage && a.Billboard == b.Billboard
-            && ReferenceEquals(a.Specular, b.Specular) && a.SpecularIntensity == b.SpecularIntensity && a.Look == b.Look;
+            && ReferenceEquals(a.Specular, b.Specular) && a.SpecularIntensity == b.SpecularIntensity && a.Look == b.Look
+            && ReferenceEquals(a.Terrain, b.Terrain);
 
         public int GetHashCode(Key k) => HashCode.Combine(HashCode.Combine(k.CellX, k.CellY, k.Small, Id(k.Texture), Id(k.Normal), k.Cutout, k.Blend, k.Decal),
-            Id(k.Mask), Id(k.Layer0), Id(k.Layer1), Id(k.Layer2), HashCode.Combine(Id(k.Layer3), k.Emissive, k.ArrayFormat, k.ArrayWidth, k.ArrayHeight, k.ArrayLevels, k.Bumpiness), HashCode.Combine(k.Coverage, k.Billboard, Id(k.Specular), k.SpecularIntensity, k.Look.Model));
+            Id(k.Mask), Id(k.Layer0), Id(k.Layer1), Id(k.Layer2), HashCode.Combine(Id(k.Layer3), k.Emissive, k.ArrayFormat, k.ArrayWidth, k.ArrayHeight, k.ArrayLevels, k.Bumpiness), HashCode.Combine(k.Coverage, k.Billboard, Id(k.Specular), k.SpecularIntensity, k.Look.Model, k.Terrain is null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(k.Terrain)));
 
         private static int Id(byte[]? a) => a is null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(a);
     }
@@ -143,7 +150,7 @@ public static class SceneBatcher
         var key = new Key(cellX, cellY, small, blocks is null ? tex?.Rgba : null, nrm?.Rgba, cutout, blend, mesh.Pass == MaterialPass.Decal,
             terrain?.Mask.Rgba, Layer(layers, 0), Layer(layers, 1), Layer(layers, 2), Layer(layers, 3), tex is not null ? mesh.Emissive : (byte)0,
             blocks?.Format, blocks?.Width ?? 0, blocks?.Height ?? 0, blocks?.Levels.Length ?? 0, nrm is not null ? mesh.Bumpiness : 0f, tex is not null && mesh.Coverage, billboard is not null, spec?.Rgba, spec is null ? 0f : mesh.SpecularIntensity)
-        { Look = terrain is null ? ShadingModels.Classify(mesh.Shader, mesh.Constants) : MaterialLook.None };
+        { Look = terrain is null ? ShadingModels.Classify(mesh.Shader, mesh.Constants) : MaterialLook.None, Terrain = terrain?.Blend };
         return (key, tex, nrm, terrain, uv, terrain?.LayerUv ?? billboard);
     }
 
@@ -284,8 +291,9 @@ public static class SceneBatcher
         var indices = new uint[triangleCount * 3];
         var min = new Vector3(float.MaxValue);
         var max = new Vector3(float.MinValue);
-        int vo = 0, io = 0;
+        int vo = 0, io = 0, eo = 0;
         uint baseIndex = 0;
+        var extra = g.Terrain?.Blend is not null ? new float[vertexCount * TerrainExtraStride] : null;
         foreach (var part in g.Parts)
         {
             var mesh = part.Mesh;
@@ -309,6 +317,14 @@ public static class SceneBatcher
                 vertices[vo++] = part.Uv1 is not null ? part.Uv1[i].V : part.Artificial is { } art ? art[i] / 255f : 0f;
                 vertices[vo++] = part.Tint(i);
                 vertices[vo++] = part.LodId;
+                if (extra is not null)
+                {
+                    var tu = part.Mesh.Terrain?.ThirdUv is { } list && list.Count == part.Vertices ? list : null;
+                    var tc = part.Mesh.Terrain?.Colours is { } c && c.Length == part.Vertices * 4 ? c : null;
+                    extra[eo++] = tu is null ? 0f : tu[i].U;
+                    extra[eo++] = tu is null ? 0f : tu[i].V;
+                    extra[eo++] = tc is null ? 0f : BitConverter.ToSingle(tc, i * 4);
+                }
                 float reach = g.Key.Billboard && part.Uv1 is { } bb ? MathF.Sqrt(bb[i].U * bb[i].U + bb[i].V * bb[i].V) : 0f;
                 min = Vector3.Min(min, p - new Vector3(reach));
                 max = Vector3.Max(max, p + new Vector3(reach));
@@ -336,6 +352,8 @@ public static class SceneBatcher
             Normal = g.Normal,
             Mask = g.Terrain?.Mask,
             Layers = g.Terrain?.Layers,
+            Terrain = g.Terrain?.Blend,
+            TerrainExtra = extra,
             Cutout = g.Key.Cutout,
             Emissive = g.Key.Emissive,
             Bumpiness = g.Key.Bumpiness,

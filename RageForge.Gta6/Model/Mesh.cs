@@ -7,7 +7,15 @@ namespace RageForge.Gta6.Model;
 public readonly record struct Vec3(float X, float Y, float Z);
 public readonly record struct Vec2(float U, float V);
 
-public sealed record TerrainLayers(RageForge.Gta6.Ttpf.DecodedTexture Mask, RageForge.Gta6.Ttpf.DecodedTexture?[] Layers, List<Vec2>? LayerUv);
+public sealed record TerrainBlend(RageForge.Gta6.Ttpf.DecodedTexture?[] Materials, System.Numerics.Vector4 UvSet, int LookupUvSet, System.Numerics.Vector4 UvScaleBias,
+    System.Numerics.Vector4 HeightScale, System.Numerics.Vector4 HeightBias, System.Numerics.Vector4 Present, int Params);
+
+public sealed record TerrainLayers(RageForge.Gta6.Ttpf.DecodedTexture Mask, RageForge.Gta6.Ttpf.DecodedTexture?[] Layers, List<Vec2>? LayerUv)
+{
+    public TerrainBlend? Blend { get; init; }
+    public List<Vec2>? ThirdUv { get; init; }
+    public byte[]? Colours { get; init; }
+}
 
 public sealed record PartWearMaps(RageForge.Gta6.Ttpf.DecodedTexture Table, RageForge.Gta6.Ttpf.DecodedTexture? Mask, RageForge.Gta6.Ttpf.DecodedTexture? Primer, RageForge.Gta6.Ttpf.DecodedTexture? Detail, bool Levels);
 

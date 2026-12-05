@@ -268,6 +268,15 @@ public sealed partial class D3D12Renderer
         var specular = mat.Specular is { } s ? AcquireWorldTexture(list, owner, s) : null;
         var mask = mat.Mask is { } mk && mat.Layers.Count > 0 ? AcquireWorldTexture(list, owner, mk) : null;
         WorldTextureSlot[] layerSlots = mask is null ? [] : [.. mat.Layers.Take(4).Select(l => AcquireWorldTexture(list, owner, l)).OfType<WorldTextureSlot>()];
+        WorldTextureSlot?[] materialSlots = mask is not null && mat.Terrain is { } terrain ? [.. terrain.Materials.Take(4).Select(t => t is null ? null : AcquireWorldTexture(list, owner, t))] : [];
+        ID3D12Resource? extra = null;
+        int extraView = 0;
+        if (materialSlots.Length > 0 && m.TerrainExtra is { } source && source.Length >= vertexCount * 3)
+        {
+            extra = _uploader.CreateBuffer<float>(list, source.AsSpan(0, vertexCount * 3), ResourceStates.NonPixelShaderResource);
+            extraView = _uploader.StructuredView(extra, vertexCount, 12);
+            bytes += vertexCount * 12L;
+        }
         return new WorldGpuMesh
         {
             Vertices = vertices,
@@ -281,6 +290,9 @@ public sealed partial class D3D12Renderer
             Specular = specular,
             Mask = mask,
             Layers = layerSlots,
+            Materials = materialSlots,
+            TerrainExtra = extra,
+            TerrainExtraView = extraView,
             IsArray = isArray,
             Bytes = bytes,
         };
@@ -400,6 +412,7 @@ public sealed partial class D3D12Renderer
     {
         if (m.Constants.Page >= 0) _device.Retire(new PoolLease(_worldConstants!, m.Constants));
         _device.Retire(new DescriptorLease(_device.Resources, m.VertexView));
+        if (m.TerrainExtra is not null) _device.Retire(new DescriptorLease(_device.Resources, m.TerrainExtraView));
         _device.Retire(m);
     }
 
@@ -459,6 +472,7 @@ public sealed partial class D3D12Renderer
         Want(m.Normal, size);
         Want(m.Mask, size);
         foreach (var l in m.Layers) Want(l, size);
+        foreach (var l in m.Materials) Want(l, size);
     }
 
     private static void Want(WorldTextureSlot? t, uint size)
@@ -712,12 +726,27 @@ public sealed partial class D3D12Renderer
             LayerTex = new UInt4(Layer(m, 0), Layer(m, 1), Layer(m, 2), Layer(m, 3)),
             EmissiveKind = texture ? mat.Emissive : 0u,
         };
+        if (mat.Terrain is { } blend && m.Mask is not null && m.Layers.Length > 0 && m.TerrainExtra is not null)
+        {
+            world.TerrainBlend = 1;
+            world.TerrainExtraBuffer = (uint)m.TerrainExtraView;
+            world.TerrainParams = (uint)blend.Params;
+            world.MaterialTex = new UInt4(Material(m, 0), Material(m, 1), Material(m, 2), Material(m, 3));
+            world.UvSet = blend.UvSet;
+            world.UvScaleBias = blend.UvScaleBias;
+            world.HeightScale = blend.HeightScale;
+            world.HeightBias = blend.HeightBias;
+            world.LayerPresent = blend.Present;
+            world.LookupUvSet = (uint)Math.Max(blend.LookupUvSet, 0);
+        }
         _worldConstants.Write(m.Constants, 0, draw);
         _worldConstants.Write(m.Constants, 256, world);
         return m.ConstantsGpu;
     }
 
     private static uint Layer(WorldGpuMesh m, int i) => i < m.Layers.Length ? (uint)m.Layers[i].Srv : 0u;
+
+    private static uint Material(WorldGpuMesh m, int i) => i < m.Materials.Length && m.Materials[i] is { } t ? (uint)t.Srv : 0u;
 
     private void DrawWorld(ID3D12GraphicsCommandList list, WorldGpuMesh m, uint cascade, WorldGpuGroup? group, ref int draws, ref long triangles)
     {

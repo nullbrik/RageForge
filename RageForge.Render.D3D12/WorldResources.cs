@@ -60,6 +60,16 @@ public struct WorldDrawConstants
     public uint ArrayTex;
     public UInt4 LayerTex;
     public uint EmissiveKind;
+    public uint TerrainBlend;
+    public uint TerrainExtraBuffer;
+    public uint TerrainParams;
+    public UInt4 MaterialTex;
+    public Vector4 UvSet;
+    public Vector4 UvScaleBias;
+    public Vector4 HeightScale;
+    public Vector4 HeightBias;
+    public Vector4 LayerPresent;
+    public uint LookupUvSet;
     public uint Pad0, Pad1, Pad2;
 }
 
@@ -135,6 +145,9 @@ public sealed class WorldGpuMesh : IDisposable
     public WorldTextureSlot? Specular { get; init; }
     public WorldTextureSlot? Mask { get; init; }
     public WorldTextureSlot[] Layers { get; init; } = [];
+    public WorldTextureSlot?[] Materials { get; init; } = [];
+    public ID3D12Resource? TerrainExtra { get; init; }
+    public int TerrainExtraView { get; init; }
     public bool IsArray { get; init; }
     public long Bytes { get; init; }
     public (int Page, int Block) Constants = (-1, -1);
@@ -151,6 +164,7 @@ public sealed class WorldGpuMesh : IDisposable
         v = v * 31 + (Specular?.Version ?? 0);
         v = v * 31 + (Mask?.Version ?? 0);
         foreach (var l in Layers) v = v * 31 + l.Version;
+        foreach (var l in Materials) v = v * 31 + (l?.Version ?? 0);
         return v;
     }
 
@@ -158,6 +172,7 @@ public sealed class WorldGpuMesh : IDisposable
     {
         Vertices.Dispose();
         Indices.Dispose();
+        TerrainExtra?.Dispose();
     }
 }
 

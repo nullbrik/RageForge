@@ -61,6 +61,7 @@ public static class WorldTextures
         {
             Vertices = b.Vertices,
             Indices = b.Indices,
+            TerrainExtra = b.TerrainExtra,
             Material = new WorldMaterial
             {
                 Albedo = World(b.Texture),
@@ -70,6 +71,17 @@ public static class WorldTextures
                 Specular = World(b.Specular),
                 Mask = b.Layers is { Length: > 0 } ? World(b.Mask) : null,
                 Layers = b.Layers is { } ls ? [.. ls.Where(l => l is not null).Take(4).Select(l => World(l)).OfType<WorldTexture>()] : [],
+                Terrain = b.Terrain is { } blend ? new WorldTerrainBlend
+                {
+                    Materials = [.. blend.Materials.Take(4).Select(World)],
+                    UvSet = blend.UvSet,
+                    LookupUvSet = blend.LookupUvSet,
+                    UvScaleBias = blend.UvScaleBias,
+                    HeightScale = blend.HeightScale,
+                    HeightBias = blend.HeightBias,
+                    Present = blend.Present,
+                    Params = blend.Params,
+                } : null,
                 Cutout = b.Cutout,
                 Blend = b.Blend,
                 Decal = b.Decal,

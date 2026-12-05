@@ -3045,7 +3045,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
     }
 
     private GpuMesh UploadBatch(GlInterface gl, Chunk chunk, SceneBatch b) =>
-        UploadGeometry(gl, chunk, b.Vertices, b.Indices, b.Texture, b.Normal, b.Cutout, b.Blend, b.Mask, b.Layers, b.Emissive, b.TextureArray, b.Bumpiness, b.Coverage, b.Billboard, b.Specular, b.SpecularIntensity, b.Decal) with { Look = b.Look };
+        UploadGeometry(gl, chunk, b.Vertices, b.Indices, b.Terrain is null ? b.Texture : b.Layers?.FirstOrDefault(l => l is not null), b.Normal, b.Cutout, b.Blend, b.Terrain is null ? b.Mask : null, b.Terrain is null ? b.Layers : null, b.Emissive, b.TextureArray, b.Bumpiness, b.Coverage, b.Billboard, b.Specular, b.SpecularIntensity, b.Decal) with { Look = b.Look };
 
     private IEnumerable<bool> UploadScene(GlInterface gl, Scene scene, Chunk chunk)
     {

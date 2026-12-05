@@ -149,6 +149,7 @@ public sealed class Rdr2WorldLoader
         if (part is null) return null;
         var drawable = part.Drawable;
         var meshes = new List<DecodedMesh>();
+        var blends = new Dictionary<Rdr2Shader, TerrainSet?>(ReferenceEqualityComparer.Instance);
         foreach (var m in drawable.MeshesAt(drawable.BestLod))
         {
             if (m.IsLodWater) continue;
@@ -166,6 +167,8 @@ public sealed class Rdr2WorldLoader
                 else Interlocked.Increment(ref counters.Textured);
             }
             var mesh = Rdr2ModelLoader.Convert(m, material, albedo, null, null);
+            if (shader is not null && m.Uv0 is not null && Rdr2Terrain.From(shader, material?.Shader) is { } terrain)
+                Terrain(mesh, m, shader, terrain, blends, drawable, archetype, source, counters);
             if (mesh.Pass == MaterialPass.Decal && mesh.Texture is null) continue;
             mesh.Positions.TrimExcess();
             mesh.Indices.TrimExcess();
@@ -175,6 +178,54 @@ public sealed class Rdr2WorldLoader
         if (meshes.Count == 0) return null;
         var (center, radius) = Gta5WorldLoader.Bounds(meshes);
         return new SceneModel(archetype.Name, part.Name, meshes, center, radius);
+    }
+
+    private sealed record TerrainSet(TerrainBlend Blend, DecodedTexture?[] Layers, DecodedTexture Lookup);
+
+    private static readonly DecodedTexture EmptyLookup = new() { Rgba = [0, 0, 0, 0], Width = 1, Height = 1, Mip = 0 };
+
+    private void Terrain(DecodedMesh mesh, Rdr2Mesh m, Rdr2Shader shader, Rdr2Terrain terrain, Dictionary<Rdr2Shader, TerrainSet?> blends,
+        Rdr2Drawable drawable, Archetype archetype, Rdr2ModelSource source, Counters counters)
+    {
+        DecodedTexture? Load(string? name)
+        {
+            if (name is null) return null;
+            var texture = Texture(name, drawable, archetype, source);
+            if (texture is null) counters.MissingTextures.TryAdd(name, 0);
+            return texture;
+        }
+        if (!blends.TryGetValue(shader, out var set))
+        {
+            var layers = terrain.Albedo.Select(Load).ToArray();
+            set = layers.Any(l => l is not null) ? new TerrainSet(new TerrainBlend(
+                [.. terrain.MaterialA.Select(Load)],
+                terrain.UvSet, terrain.LookupUvSet, terrain.UvScaleBias, terrain.HeightScale, terrain.HeightBias,
+                new Vector4(layers[0] is null ? 0f : 1f, layers[1] is null ? 0f : 1f, layers[2] is null ? 0f : 1f, layers[3] is null ? 0f : 1f),
+                (int)terrain.Params), Filled(layers), Load(terrain.Lookup) ?? EmptyLookup) : null;
+            blends[shader] = set;
+        }
+        if (set is null) return;
+        int count = m.Positions.Length;
+        var colours = new byte[count * 4];
+        if (m.Colours is { } raw && raw.Length == count * 4)
+            Array.Copy(raw, colours, colours.Length);
+        static List<Vec2> Uv(Vector2[] uv) => [.. uv.Select(t => new Vec2(t.X, t.Y))];
+        var uv0 = m.Uv0!;
+        mesh.Terrain = new TerrainLayers(set.Lookup, set.Layers, Uv(m.Uv1 is { } uv1 && uv1.Length == count ? uv1 : uv0))
+        {
+            Blend = set.Blend,
+            ThirdUv = terrain.UsesThirdUv ? Uv(m.Uv2 is { } uv2 && uv2.Length == count ? uv2 : uv0) : null,
+            Colours = colours,
+        };
+    }
+
+    private static DecodedTexture?[] Filled(DecodedTexture?[] layers)
+    {
+        var filled = (DecodedTexture?[])layers.Clone();
+        var first = filled.First(l => l is not null);
+        for (int i = 0; i < filled.Length; i++)
+            filled[i] ??= i > 0 ? filled[i - 1] : first;
+        return filled;
     }
 
     private (List<Rdr2Part>? Parts, long Bytes) ReadParts(Rdr2File file)

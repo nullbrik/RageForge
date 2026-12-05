@@ -11,6 +11,18 @@ public sealed class WorldTexture
     public ulong StreamHash { get; init; }
 }
 
+public sealed class WorldTerrainBlend
+{
+    public IReadOnlyList<WorldTexture?> Materials { get; init; } = [];
+    public Vector4 UvSet { get; init; } = Vector4.One;
+    public int LookupUvSet { get; init; } = 1;
+    public Vector4 UvScaleBias { get; init; } = new(1f, 1f, 0f, 0f);
+    public Vector4 HeightScale { get; init; } = Vector4.One;
+    public Vector4 HeightBias { get; init; }
+    public Vector4 Present { get; init; } = Vector4.One;
+    public int Params { get; init; }
+}
+
 public sealed class WorldMaterial
 {
     public WorldTexture? Albedo { get; init; }
@@ -20,6 +32,7 @@ public sealed class WorldMaterial
     public WorldTexture? Specular { get; init; }
     public WorldTexture? Mask { get; init; }
     public IReadOnlyList<WorldTexture> Layers { get; init; } = [];
+    public WorldTerrainBlend? Terrain { get; init; }
     public bool Cutout { get; init; }
     public bool Blend { get; init; }
     public bool Decal { get; init; }
@@ -37,6 +50,7 @@ public sealed class WorldMesh
 
     public required float[] Vertices { get; init; }
     public required uint[] Indices { get; init; }
+    public float[]? TerrainExtra { get; init; }
     public required WorldMaterial Material { get; init; }
 }
 

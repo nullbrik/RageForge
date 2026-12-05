@@ -45,6 +45,16 @@ cbuffer WorldDraw : register(b4)
     uint ArrayTex;
     uint4 LayerTex;
     uint EmissiveKind;
+    uint TerrainBlend;
+    uint TerrainExtraBuffer;
+    uint TerrainParams;
+    uint4 MaterialTex;
+    float4 UvSet;
+    float4 UvScaleBias;
+    float4 HeightScale;
+    float4 HeightBias;
+    float4 LayerPresent;
+    uint LookupUvSet;
     uint WorldDrawPad0;
     uint WorldDrawPad1;
     uint WorldDrawPad2;
@@ -67,7 +77,9 @@ struct WorldOut
     float3 Normal : NORMAL;
     float2 Uv : TEXCOORD0;
     float2 Uv1 : TEXCOORD1;
+    float2 Uv2 : TEXCOORD2;
     float4 Tint : COLOR0;
+    float4 Colour : COLOR1;
     float Alpha : ALPHA;
 };
 
@@ -161,6 +173,15 @@ WorldOut VSWorld(uint id : SV_VertexID, uint instance : SV_InstanceID)
     o.Normal = Mul3(ModelMatrix, n);
     o.Uv = v.Uv;
     o.Uv1 = v.Uv1;
+    o.Uv2 = v.Uv;
+    o.Colour = 0.0;
+    if (TerrainExtraBuffer != 0)
+    {
+        StructuredBuffer<float3> extra = ResourceDescriptorHeap[TerrainExtraBuffer];
+        float3 e = extra[id];
+        o.Uv2 = e.xy;
+        o.Colour = UnpackUnorm4(asuint(e.z));
+    }
     o.Tint = v.Tint;
     o.Alpha = v.Alpha;
     o.Position = v.Culled ? float4(2.0, 2.0, 2.0, 1.0) : mul(ViewProj, float4(o.World, 1.0));
@@ -238,7 +259,67 @@ float WorldShadow(float3 world)
     return 1.0;
 }
 
-float3 WorldViewMode(float3 colour, float4 base, float3 n, float2 uv)
+float2 TerrainLayerUv(float set, float2 uv0, float2 uv1, float2 uv2)
+{
+    if (set == 2.0) return uv1;
+    if (set == 3.0) return uv2;
+    return uv0 * UvScaleBias.xy + UvScaleBias.zw;
+}
+
+float2 TerrainLookupUv(float2 uv0, float2 uv1, float2 uv2)
+{
+    return LookupUvSet == 2 ? uv1 : LookupUvSet == 3 ? uv2 : uv0;
+}
+
+float4 TerrainWeights(float4 masks, float4 heights)
+{
+    masks.a = saturate(1.0 - (masks.r + masks.g + masks.b));
+    float4 f = masks * (heights + HeightBias) * HeightScale * LayerPresent;
+    float top = max(max(f.r, f.g), max(f.b, f.a)) - 0.1;
+    f = max(f - top, 0.0) * LayerPresent;
+    float sum = dot(f, 1.0);
+    return sum > 0.0 ? f / sum : 0.0;
+}
+
+float4 TerrainMaterial(uint index, float2 uv)
+{
+    return index != 0 ? SampleTex(index, uv) : float4(1.0, 0.75, 1.0, 0.0);
+}
+
+struct TerrainSurface
+{
+    float4 Albedo;
+    float Occlusion;
+    float Roughness;
+};
+
+TerrainSurface BlendTerrain(float2 uv0, float2 uv1, float2 uv2, float4 vertex)
+{
+    float2 u0 = TerrainLayerUv(UvSet.x, uv0, uv1, uv2);
+    float2 u1 = TerrainLayerUv(UvSet.y, uv0, uv1, uv2);
+    float2 u2 = TerrainLayerUv(UvSet.z, uv0, uv1, uv2);
+    float2 u3 = TerrainLayerUv(UvSet.w, uv0, uv1, uv2);
+    float4 p0 = TerrainMaterial(MaterialTex.x, u0);
+    float4 p1 = TerrainMaterial(MaterialTex.y, u1);
+    float4 p2 = TerrainMaterial(MaterialTex.z, u2);
+    float4 p3 = TerrainMaterial(MaterialTex.w, u3);
+    float3 lookup = SampleTex(MaskTex, TerrainLookupUv(uv0, uv1, uv2)).rgb;
+    float4 masks = float4(lerp(lookup, vertex.rgb, vertex.a), 0.0);
+    float4 w = TerrainWeights(masks, float4(p0.z, p1.z, p2.z, p3.z));
+    float4 a0 = SampleTex(LayerTex.x, u0);
+    float4 a1 = SampleTex(LayerTex.y, u1);
+    float4 a2 = SampleTex(LayerTex.z, u2);
+    float4 a3 = SampleTex(LayerTex.w, u3);
+    float4 a = a0 * w.x + a1 * w.y + a2 * w.z + a3 * w.w;
+    float4 p = p0 * w.x + p1 * w.y + p2 * w.z + p3 * w.w;
+    TerrainSurface o;
+    o.Albedo = float4(a.rgb, 1.0);
+    o.Occlusion = TerrainParams != 0 ? saturate(p.r) : 1.0;
+    o.Roughness = TerrainParams == 2 ? saturate(a.a) : saturate(p.g);
+    return o;
+}
+
+float3 WorldViewMode(float3 colour, float4 base, float3 n, float2 uv, float rough)
 {
     uint mode = Bindings2.y;
     if (mode == 1) return DisplayValue(base.rgb);
@@ -250,6 +331,7 @@ float3 WorldViewMode(float3 colour, float4 base, float3 n, float2 uv)
         return DisplayValue(lerp(k, float3(frac(uv), 1.0), 0.3));
     }
     if (mode == 4) return DisplayValue(lerp(base.rgb, float3(0.15, 0.75, 0.25), 0.6));
+    if (mode == 6) return DisplayValue(rough);
     return colour;
 }
 
@@ -353,7 +435,16 @@ WorldTargets PSWorld(WorldOut i)
     gDetailNormal = 0.0;
     float4 base = WorldBase(i.Uv, i.Uv1);
     bool layered = LayerCount > 0;
-    if (layered)
+    float occlusion = 1.0;
+    float rough = 0.75;
+    if (layered && TerrainBlend != 0)
+    {
+        TerrainSurface ts = BlendTerrain(i.Uv, i.Uv1, i.Uv2, i.Colour);
+        base = ts.Albedo;
+        occlusion = ts.Occlusion;
+        rough = ts.Roughness;
+    }
+    else if (layered)
     {
         float4 w = lerp(i.Tint, SampleTex(MaskTex, i.Uv), i.Tint.a);
         float3 l0 = SampleTex(LayerTex.x, i.Uv1).rgb;
@@ -399,6 +490,7 @@ WorldTargets PSWorld(WorldOut i)
         float artificial = layered ? 0.0 : saturate(i.Uv1.y);
         ambient = ambient * natural + DirAmbient.rgb + lerp(ArtificialDown.rgb, ArtificialUp.rgb, up) * artificial;
     }
+    ambient *= occlusion;
     float3 h = normalize(key + v);
     float spec = pow(max(dot(n, h), 0.0), 48.0) * 0.22 * step(0.0, dKey);
     float specMask = 0.0;
@@ -418,7 +510,7 @@ WorldTargets PSWorld(WorldOut i)
     }
     colour += albedo * WorldEmissive();
     colour = SceneFog(colour, length(EyePos.xyz - i.World));
-    colour = WorldViewMode(colour, base, n, i.Uv);
+    colour = WorldViewMode(colour, base, n, i.Uv, rough);
     float outAlpha = blend || coverage ? base.a : 1.0;
     WorldTargets o;
     o.Colour = float4(colour, outAlpha);
