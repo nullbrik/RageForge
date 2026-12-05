@@ -31,7 +31,11 @@ public static class Gta6PedLook
             int eq = part.IndexOf('=');
             if (eq < 0 && PedPose.Preset(part) is { } basePose) { pose = basePose; continue; }
             if (eq <= 0) return null;
-            var v = part[(eq + 1)..].Split('/').Select(x => float.Parse(x, NumberStyles.Float, CultureInfo.InvariantCulture)).ToArray();
+            var fields = part[(eq + 1)..].Split('/');
+            var v = new float[fields.Length];
+            for (int i = 0; i < fields.Length; i++)
+                if (!float.TryParse(fields[i], NumberStyles.Float, CultureInfo.InvariantCulture, out v[i]))
+                    return null;
             float A(int i) => i < v.Length ? v[i] : 0f;
             pose = part[..eq].Trim().ToLowerInvariant() switch
             {

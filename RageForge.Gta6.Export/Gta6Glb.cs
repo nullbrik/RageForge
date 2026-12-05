@@ -22,6 +22,7 @@ public sealed class Gta6Scene(TextureCatalog? catalog = null, int tintRow = 0, b
         int n = m.Positions.Count;
         var uv = Gta6Layers.UvSet(m, 0);
         var positions = m.Positions.Select(p => new Vector3(p.X, p.Y, p.Z)).ToArray();
+        uint[] indices = [.. m.Indices];
         var normals = m.Normals is { } nr && nr.Count == n ? nr.Select(p => new Vector3(p.X, p.Y, p.Z)).ToArray() : null;
         var tint = Tint(m, tintRow);
         var plan = layers && uv is not null ? Gta6Layers.Plan(m, Materials) : null;
@@ -42,7 +43,7 @@ public sealed class Gta6Scene(TextureCatalog? catalog = null, int tintRow = 0, b
         {
             material = Materials.Of(m, name, uv is not null);
         }
-        Meshes.Add(new GltfMesh($"mesh_{Meshes.Count}", positions, normals, baseUv, [.. m.Indices], material, skin?.Joints, skin?.Weights, morphs, Colors: tint));
+        Meshes.Add(new GltfMesh($"mesh_{Meshes.Count}", positions, normals, baseUv, indices, material, skin?.Joints, skin?.Weights, morphs, Colors: tint));
         if (plan is null) return;
         foreach (var o in plan.Overlays)
         {
@@ -60,7 +61,7 @@ public sealed class Gta6Scene(TextureCatalog? catalog = null, int tintRow = 0, b
                 var t = tint is null ? Vector4.One : tint[v];
                 colours[v] = new Vector4(t.X, t.Y, t.Z, o.Alpha[v]);
             }
-            Meshes.Add(new GltfMesh($"mesh_{Meshes.Count}_layer", positions, normals, o.Uv, [.. m.Indices], overlay, skin?.Joints, skin?.Weights, morphs, Colors: colours));
+            Meshes.Add(new GltfMesh($"mesh_{Meshes.Count}_layer", positions, normals, o.Uv, indices, overlay, skin?.Joints, skin?.Weights, morphs, Colors: colours));
             Overlays++;
         }
     }
@@ -68,7 +69,9 @@ public sealed class Gta6Scene(TextureCatalog? catalog = null, int tintRow = 0, b
     private static string Merge(string? a, string b)
     {
         if (string.IsNullOrEmpty(a)) return $"{{\"layers\":{b}}}";
-        return a.TrimEnd().TrimEnd('}') + $",\"layers\":{b}}}";
+        string head = a.TrimEnd();
+        int end = head.LastIndexOf('}');
+        return (end < 0 ? head : head[..end]) + $",\"layers\":{b}}}";
     }
 
     public static Vector4[]? Tint(DecodedMesh m, int row)

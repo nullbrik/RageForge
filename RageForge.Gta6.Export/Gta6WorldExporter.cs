@@ -38,9 +38,12 @@ public static class Gta6WorldExporter
         {
             var along = to.Position - from.Position;
             if (along.LengthSquared() < 1e-4f) continue;
-            var side = Vector3.Normalize(Vector3.Cross(along, Vector3.UnitZ)) * MathF.Max(1.5f, 1.75f * (link.LanesTo + link.LanesFrom));
+            var across = Vector3.Cross(along, Vector3.UnitZ);
+            if (across.LengthSquared() < 1e-8f) continue;
+            var side = Vector3.Normalize(across) * MathF.Max(1.5f, 1.75f * (link.LanesTo + link.LanesFrom));
             float speed = MathF.Max(from.SpeedLimit, to.SpeedLimit);
             int k = Array.FindIndex(SpeedClasses, c => speed <= c.Speed);
+            if (k < 0) k = SpeedClasses.Length - 1;
             var (positions, indices) = parts[k];
             uint start = (uint)positions.Count;
             positions.AddRange([from.Position - side, from.Position + side, to.Position + side, to.Position - side]);
