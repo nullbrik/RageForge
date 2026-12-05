@@ -311,7 +311,7 @@ public static class VehicleBuild
             int painted = Paint(result.All.ToList(), result.Look, set, paint, (options.BodyColour ?? configuration.BodyColour) | 0xff00_0000, options.Coat, catalog, options.SurfaceBlend);
             result.Report.Add($"{painted} meshes take the configuration's part colours{(result.Look is null ? " (part set colours only)" : "")}");
             var worn = result.All.Where(m => m.Wear is not null).ToList();
-            if (worn.Count > 0) result.Report.Add($"{worn.Count} meshes take the wear layers ({worn.Count(m => m.Wear!.Mask is not null)} with the wear mask, {worn.Count(m => m.Wear!.Detail is not null)} with the layer detail){(worn[0].Wear!.Levels && result.Look is { } levels ? ", part wear levels " + string.Join(' ', levels.Where(p => p.WearLevel is >= 0 and not 255).GroupBy(p => p.WearLevel).OrderBy(g => g.Key).Select(g => $"{g.Key}x{g.Count()}")) : "")}");
+            if (worn.Count > 0) result.Report.Add($"{worn.Count} meshes take the wear layers ({worn.Count(m => m.Wear!.Mask is not null)} with the wear mask, {worn.Count(m => m.Wear!.Detail is not null)} with the layer detail, {worn.Count(m => m.Wear!.Dust is not null)} with the dust mask, {worn.Count(m => m.Wear!.Material is not null)} with the material map){(worn[0].Wear!.Levels && result.Look is { } levels ? ", part wear levels " + string.Join(' ', levels.Where(p => p.WearLevel is >= 0 and not 255).GroupBy(p => p.WearLevel).OrderBy(g => g.Key).Select(g => $"{g.Key}x{g.Count()}")) : "")}");
         }
         return result;
     }
@@ -525,7 +525,7 @@ public static class VehicleBuild
                     if (!slices.TryGetValue((palette.Hash, mode), out var found)) slices[(palette.Hash, mode)] = found = catalog.DecodeSlice(palette.Hash, (uint)mode);
                     return found;
                 }
-                if (!tables.TryGetValue(palette.Hash, out var table)) tables[palette.Hash] = table = VehicleWearMaps.Table(look, library, Slice, bodyColour);
+                if (!tables.TryGetValue(palette.Hash, out var table)) tables[palette.Hash] = table = VehicleWearMaps.Table(look, library, Slice, bodyColour, coats: paint.Coats);
                 m.Wear = VehicleWearMaps.Maps(m, table, VehicleWearMaps.HasLevels(look), catalog);
             }
             painted++;

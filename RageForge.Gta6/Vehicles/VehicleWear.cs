@@ -32,6 +32,7 @@ public sealed record PartWearBytes
     public byte EdgeStart { get; set; }
     public byte EdgeEnd { get; set; }
     public byte CoatLoss { get; set; }
+    public byte[] Dust { get; } = new byte[16];
 }
 
 public static class VehicleWear
@@ -55,11 +56,28 @@ public static class VehicleWear
     public static readonly uint[][] RangeScale = [[0x0904e7f5, 0xa3f655bd, 0x17fe6786], [0x30a62d96, 0x7cdc2a90, 0x0d166a4e]];
     public static readonly uint[][] RangeBias = [[0x9d9ec6c9, 0xfb2b7f54, 0xf0fb4e0e], [0x19006c48, 0xc5801a83, 0x77d2db40]];
     public static readonly uint[][] RangeGamma = [[0x954382a0, 0x7e3dffd5, 0xaa03fd91], [0x87f89264, 0xc82d2173, 0x483f35b8]];
+    public static readonly string[][] AgeCurves =
+    [
+        ["c8482ad4", "e50025b1", "sunBleachStart", "sunBleachEnd", "3ef91ac2"],
+        ["baseBleachMin", "baseBleachMax", "baseBleachStart", "baseBleachEnd", "63ab1a06"],
+        ["db62bdc3", "a53b57b9", "6a4efd46", "ded82b1b", "a1a33c04"],
+        ["90294599", "38c12016", "cec65eaa", "16356415", "e921e50c"],
+        ["1da6a331", "5b934fe3", "redScratchStart", "redScratchEnd", "d1f62b9a"],
+        ["a1e80b6a", "46123d7b", "blueScratchStart", "blueScratchEnd", "79d86748"],
+        ["0c9cba21", "8c08b137", "1978a268", "1dce80e3", "aac54cc0"],
+        ["5ccb8f95", "7a78f02e", "8ed733ec", "90baf5cf", "8243d8af"],
+    ];
+    public static readonly string[] AgeDustBits = ["6d9d81b3", "f4c2b82b", "32e128c3", "0e6ac3da", "6a2b9ab4", "11379ec6", "3ca53c6d", "2d6ae1aa", "a06d3fe0"];
+    public static readonly string[] DustGains = ["91b26647", "cf9f9929", "inclineComponentsScale"];
+    public static readonly string[] ScratchSigns = ["193c7eb1", "2c04933e"];
     private static readonly float ByteUnit = BitConverter.UInt32BitsToSingle(0x3b808081);
 
     private static JsonNode? Field(JsonObject o, uint hash) => o[FieldNames.Of(hash)];
 
     private static JsonNode? Named(JsonObject o, string name) => o[FieldNames.Of(FieldNames.Hash(name))] ?? o[name];
+
+    private static JsonNode? Key(JsonObject o, string key) =>
+        key.Length == 8 && uint.TryParse(key, System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var h) ? Field(o, h) ?? o[key] : Named(o, key);
 
     private static float? F(JsonNode? n) => MetaJson.F(n);
 
@@ -145,7 +163,45 @@ public static class VehicleWear
         }
         float loss = ageRecord is not null ? F(Field(ageRecord, AgeCoatLoss)) ?? 0 : 0;
         o.CoatLoss = unchecked((byte)(int)(loss * 25.5f));
+        if (ageRecord is not null) Dust(o.Dust, ageRecord, v0);
         return o;
+    }
+
+    public static void Dust(byte[] dust, JsonObject age, float v0)
+    {
+        float A(string key) => F(Key(age, key)) ?? 0;
+        float Curve(int k)
+        {
+            var c = AgeCurves[k];
+            float lo = A(c[0]), hi = A(c[1]), s = A(c[2]), e = A(c[3]), x = A(c[4]);
+            return lo + (hi - lo) * Math.Clamp((MathF.Pow(v0, x) - s) / Math.Max(e - s, 1e-5f), 0, 1);
+        }
+        byte Tenth(float x) => unchecked((byte)(int)(x * 25.5f));
+        byte Signed(float x) => unchecked((byte)(int)(127.5f + 127.5f * x));
+        int Bit(string key, int b) => Key(age, key) is JsonValue v && v.TryGetValue<bool>(out var on) && on ? 1 << b : 0;
+        int lo = 0, hi = 0;
+        for (int i = 0; i < 6; i++) lo |= Bit(AgeDustBits[i], i);
+        for (int i = 0; i < 3; i++) hi |= Bit(AgeDustBits[6 + i], i);
+        byte[] values =
+        [
+            unchecked((byte)(int)((A("minTiling") + A("maxTiling")) * 0.5f * 5.1f)),
+            Wrap(Curve(4)),
+            Wrap(Curve(5)),
+            Wrap(Curve(0)),
+            Wrap(Curve(1)),
+            Wrap(Curve(2)),
+            Wrap(Curve(3)),
+            Wrap(A(DustGains[0])),
+            Wrap(A(DustGains[1])),
+            Wrap(A(DustGains[2])),
+            Tenth(Curve(6)),
+            Signed(Curve(4) * A(ScratchSigns[0])),
+            Tenth(Curve(7)),
+            Signed(Curve(5) * A(ScratchSigns[1])),
+            (byte)lo,
+            (byte)hi,
+        ];
+        values.CopyTo(dust, 0);
     }
 
     public static byte[] PrimerSurface(VehicleLookLibrary library)

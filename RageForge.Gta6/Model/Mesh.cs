@@ -17,7 +17,11 @@ public sealed record TerrainLayers(RageForge.Gta6.Ttpf.DecodedTexture Mask, Rage
     public byte[]? Colours { get; init; }
 }
 
-public sealed record PartWearMaps(RageForge.Gta6.Ttpf.DecodedTexture Table, RageForge.Gta6.Ttpf.DecodedTexture? Mask, RageForge.Gta6.Ttpf.DecodedTexture? Primer, RageForge.Gta6.Ttpf.DecodedTexture? Detail, bool Levels);
+public sealed record PartWearMaps(RageForge.Gta6.Ttpf.DecodedTexture Table, RageForge.Gta6.Ttpf.DecodedTexture? Mask, RageForge.Gta6.Ttpf.DecodedTexture? Primer, RageForge.Gta6.Ttpf.DecodedTexture? Detail, bool Levels)
+{
+    public RageForge.Gta6.Ttpf.DecodedTexture? Dust { get; init; }
+    public RageForge.Gta6.Ttpf.DecodedTexture? Material { get; init; }
+}
 
 public sealed class DecodedMesh
 {

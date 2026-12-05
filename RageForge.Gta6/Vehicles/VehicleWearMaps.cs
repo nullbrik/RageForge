@@ -10,6 +10,8 @@ public static class VehicleWearMaps
     public const uint MaskParam = 0xb9f4bdac;
     public const uint PrimerParam = 0x640111c6;
     public const uint DetailParam = 0x346394ea;
+    public const uint DustParam = 0xfb03ae36;
+    public const uint MaterialParam = 0x2bb2ede8;
     public const int Width = 128;
     public const int PrimerRows = 256;
     public const int ParamRows = 512;
@@ -47,13 +49,16 @@ public static class VehicleWearMaps
     public const int PrimerSurface = 55;
     public const int Tone = 59;
     public const int OwnRow = 65;
+    public const int Dust = 66;
+    public const int PartCoat = 82;
+    public const int PartCoatRough = 83;
 
     public static bool HasLevels(PartLook[] look) => look.Any(p => p.WearLevel >= 0 && p.WearLevel != 255);
 
     public static int PrimerSet(int mask, int first) =>
         Enumerable.Range(0, 3).Select(k => (first + k) % 3).Where(s => (mask & (1 << s)) != 0).DefaultIfEmpty(0).First();
 
-    public static DecodedTexture Table(PartLook[] look, VehicleLookLibrary library, Func<int, DecodedTexture?> slice, uint bodyColour, int primerSet = 0)
+    public static DecodedTexture Table(PartLook[] look, VehicleLookLibrary library, Func<int, DecodedTexture?> slice, uint bodyColour, int primerSet = 0, IReadOnlyDictionary<uint, VehicleCoat>? coats = null)
     {
         var rgba = new byte[Width * Height * 4];
         var primerSurface = VehicleWear.PrimerSurface(library);
@@ -108,9 +113,17 @@ public static class VehicleWearMaps
             PutAll(PrimerSurface, primerSurface);
             PutAll(Tone, p.Tone);
             Put(OwnRow, p.FromPalette ? (byte)255 : (byte)0);
+            PutAll(Dust, bytes.Dust);
+            if (!p.IsPrimary && p.Coat != 0 && coats is not null && coats.TryGetValue(p.Coat, out var coat))
+            {
+                Put(PartCoat, coat.UseClearCoat ? Unit(coat.ClearCoatIntensity) : (byte)0);
+                Put(PartCoatRough, Unit(coat.ClearCoatRoughness));
+            }
         }
         return new DecodedTexture { Rgba = rgba, Width = Width, Height = Height, Mip = 0 };
     }
+
+    private static byte Unit(float x) => (byte)(Math.Clamp(x, 0, 1) * 255 + 0.5f);
 
     private static bool Row(byte[] rgba, int target, int packed, Func<int, DecodedTexture?> slice)
     {
@@ -149,6 +162,6 @@ public static class VehicleWearMaps
         var mask = Load(MaskParam);
         var detail = Load(DetailParam);
         if (mask is null && detail is null) return null;
-        return new PartWearMaps(table, mask, Load(PrimerParam) ?? mask, detail, levels);
+        return new PartWearMaps(table, mask, Load(PrimerParam) ?? mask, detail, levels) { Dust = Load(DustParam), Material = Load(MaterialParam) };
     }
 }
