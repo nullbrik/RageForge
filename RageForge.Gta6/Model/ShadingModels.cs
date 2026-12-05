@@ -118,6 +118,8 @@ public static partial class ShadingModels
         return model == Emissive ? SurfaceKind.Emissive : SurfaceKind.Standard;
     }
 
+    public static MaterialLook WaterLook => Build(Standard, SurfaceKind.Water, string.Empty, new Dictionary<uint, uint[]>());
+
     public static MaterialLook Classify(uint shader, IReadOnlyDictionary<uint, uint[]> constants)
     {
         if (shader == 0) return MaterialLook.None;

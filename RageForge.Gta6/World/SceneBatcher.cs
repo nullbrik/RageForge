@@ -150,7 +150,7 @@ public static class SceneBatcher
         var key = new Key(cellX, cellY, small, blocks is null ? tex?.Rgba : null, nrm?.Rgba, cutout, blend, mesh.Pass == MaterialPass.Decal,
             terrain?.Mask.Rgba, Layer(layers, 0), Layer(layers, 1), Layer(layers, 2), Layer(layers, 3), tex is not null ? mesh.Emissive : (byte)0,
             blocks?.Format, blocks?.Width ?? 0, blocks?.Height ?? 0, blocks?.Levels.Length ?? 0, nrm is not null ? mesh.Bumpiness : 0f, tex is not null && mesh.Coverage, billboard is not null, spec?.Rgba, spec is null ? 0f : mesh.SpecularIntensity)
-        { Look = terrain is null ? ShadingModels.Classify(mesh.Shader, mesh.Constants) : MaterialLook.None, Terrain = terrain?.Blend };
+        { Look = terrain is null ? mesh.Look ?? ShadingModels.Classify(mesh.Shader, mesh.Constants) : MaterialLook.None, Terrain = terrain?.Blend };
         return (key, tex, nrm, terrain, uv, terrain?.LayerUv ?? billboard);
     }
 

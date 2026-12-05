@@ -71,7 +71,7 @@ public static class RenderMeshAdapter
         var alpha = m.TextureCutout ? AlphaMode.Cutout : m.Coverage && tex is not null ? AlphaMode.Coverage : blend ? AlphaMode.Blend : AlphaMode.Opaque;
         bool detail = m.Skin && uv is not null && m.SkinDetail is not null && m.SkinDetailNormal is not null && m.SkinDetailControl is not null;
         bool weave = !m.Skin && tex is not null && m.Weave is not null && m.Uvs.Count > 1 && m.Uvs[1].Uv.Count == vc;
-        var look = ShadingModels.Classify(m.Shader, m.Constants);
+        var look = m.Look ?? ShadingModels.Classify(m.Shader, m.Constants);
         var material = new RenderMaterial
         {
             Albedo = Texture(tex, textures),

@@ -30,6 +30,7 @@ public sealed class DecodedMesh
     public PartWearMaps? Wear { get; set; }
     public byte[]? VertexAlpha { get; set; }
     public byte[]? Regions { get; set; }
+    public MaterialLook? Look { get; set; }
 
     public bool IsTranslucent => Pass is MaterialPass.Alpha or MaterialPass.Decal;
 

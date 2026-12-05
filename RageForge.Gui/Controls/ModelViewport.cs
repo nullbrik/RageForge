@@ -3209,7 +3209,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
             if (m.Cornea) mesh = mesh with { Cornea = true };
             if (m.Paint is { } paint) mesh = mesh with { Paint = paint };
             if (!m.Skin && !m.Cornea && spec is not null) mesh = mesh with { MetalRough = true };
-            mesh = mesh with { Look = ShadingModels.Classify(m.Shader, m.Constants), Gap = TextureGap(m) };
+            mesh = mesh with { Look = m.Look ?? ShadingModels.Classify(m.Shader, m.Constants), Gap = TextureGap(m) };
             if (m.Skin && uv is not null && m.SkinDetail is { } region && m.SkinDetailNormal is { } detailNormal && m.SkinDetailControl is { } detailControl)
                 mesh = mesh with { DetailRegion = AcquireTexture(gl, chunk, region), DetailNormal = AcquireTexture(gl, chunk, detailNormal), DetailControl = AcquireTexture(gl, chunk, detailControl), DetailSettings = m.SkinDetailSettings };
             if (!m.Skin && tex is not null && m.Weave is { } weave && m.Uvs.Count > 1 && m.Uvs[1].Uv.Count == vc)

@@ -35,6 +35,9 @@ public sealed record Rdr2Material(
     float Emissive,
     bool DoubleSided)
 {
+    public string? WaterFog { get; init; }
+
+    public static readonly uint[] WaterFogParams = Hashes("fogtexture", "fogsampler");
     public static readonly uint[] AlbedoParams = Hashes("diffusetex", "lyr0diffusetex", "diffusetexture_layer0", "dirtdiffusetex", "diffusetex2", "diffusetexture");
     public static readonly uint[] NormalParams = Hashes("bumptex", "bumptexture", "lyr0normaltex", "bumptexture_layer0", "normaltex");
     public static readonly uint[] MaterialAParams = Hashes("speculartex", "speculartexture", "lyr0materialatex", "materialmapatexture_layer0", "materialatex");
@@ -111,7 +114,10 @@ public sealed record Rdr2Material(
             First(TintParams),
             bump,
             emissive,
-            pass == Rdr2Pass.Cutout && !grass);
+            pass == Rdr2Pass.Cutout && !grass)
+        {
+            WaterFog = pass == Rdr2Pass.Water ? First(WaterFogParams) : null,
+        };
     }
 
     public static byte[] MaterialAToMetalRoughness(ReadOnlySpan<byte> rgba, Rdr2MaterialLayout layout)

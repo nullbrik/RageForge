@@ -156,7 +156,7 @@ public sealed class Rdr2WorldLoader
             var shader = drawable.ShaderOf(m);
             var material = shader is null ? null : Rdr2Material.From(shader, _names);
             DecodedTexture? albedo = null;
-            if (m.Uv0 is not null && material?.Albedo is { } wanted)
+            if (m.Uv0 is not null && (material?.Albedo ?? material?.WaterFog) is { } wanted)
             {
                 albedo = Texture(wanted, drawable, archetype, source);
                 if (albedo is null)
