@@ -18,6 +18,10 @@ public partial class MainWindow : Window
         InitializeComponent();
 
         _pedPair = new RageForge.Gui.Controls.ViewportPair(PedViewport, PedD3D12Viewport, PedLookMenu);
+        _worldPair = new RageForge.Gui.Controls.ViewportPair(WorldViewport, WorldD3D12Viewport, null);
+        _gameWorldPair = new RageForge.Gui.Controls.ViewportPair(GameWorldViewport, GameWorldD3D12Viewport, null);
+        _worldPair.Switched += () => Vm?.World.Reload();
+        _gameWorldPair.Switched += () => Vm?.GameWorld.Reload();
         MenuLegacyViewport.IsChecked = RageForge.Gui.Controls.ViewportPreference.LegacyOpenGl;
         MenuLegacyViewport.Click += (_, _) => RageForge.Gui.Controls.ViewportPreference.LegacyOpenGl = MenuLegacyViewport.IsChecked;
         RageForge.Gui.Controls.ViewportPreference.Changed += () => MenuLegacyViewport.IsChecked = RageForge.Gui.Controls.ViewportPreference.LegacyOpenGl;
@@ -84,7 +88,19 @@ public partial class MainWindow : Window
         CtxProperties.Click += (_, _) => Properties();
         CtxOpenWorld.Click += (_, _) => Vm?.OpenInWorld(List.SelectedItem as RowItem);
         PlaceList.DoubleTapped += (_, _) => Vm?.World.LoadSelectedCommand.Execute(null);
-        WorldViewport.CameraMoved += (eye, height) => Avalonia.Threading.Dispatcher.UIThread.Post(() => Vm?.World.UpdateCamera(eye, height));
+        foreach (RageForge.Gui.Controls.IWorldView view in new RageForge.Gui.Controls.IWorldView[] { WorldViewport, WorldD3D12Viewport })
+        {
+            view.CameraMoved += (eye, height) => Avalonia.Threading.Dispatcher.UIThread.Post(() => Vm?.World.UpdateCamera(eye, height));
+            view.SceneLost += () => Avalonia.Threading.Dispatcher.UIThread.Post(() => Vm?.World.Reload());
+            view.StatsUpdated += text => Avalonia.Threading.Dispatcher.UIThread.Post(() => WorldStats.Text = text);
+        }
+        foreach (RageForge.Gui.Controls.IWorldView view in new RageForge.Gui.Controls.IWorldView[] { GameWorldViewport, GameWorldD3D12Viewport })
+        {
+            view.SceneLost += () => Avalonia.Threading.Dispatcher.UIThread.Post(() => Vm?.GameWorld.Reload());
+            view.StatsUpdated += text => Avalonia.Threading.Dispatcher.UIThread.Post(() => GameWorldStats.Text = text);
+            view.CameraMoved += (eye, height) => Avalonia.Threading.Dispatcher.UIThread.Post(() => Vm?.GameWorld.UpdateCamera(eye, height));
+            view.UploadsDrained += () => Avalonia.Threading.Dispatcher.UIThread.Post(() => Vm?.GameWorld.ResumeStreaming());
+        }
         DataContextChanged += (_, _) =>
         {
             if (Vm is { } model) model.Peds.PoseChanged += PedViewport.RefreshPose;
@@ -104,13 +120,7 @@ public partial class MainWindow : Window
                 if (e.Property == RageForge.Gui.Controls.D3D12Viewport.LightingPresetProperty) _ = lookVm.World.LoadWeatherAsync();
             };
         };
-        WorldViewport.SceneLost += () => Avalonia.Threading.Dispatcher.UIThread.Post(() => Vm?.World.Reload());
-        WorldViewport.StatsUpdated += text => Avalonia.Threading.Dispatcher.UIThread.Post(() => WorldStats.Text = text);
-        GameWorldViewport.SceneLost += () => Avalonia.Threading.Dispatcher.UIThread.Post(() => Vm?.GameWorld.Reload());
-        GameWorldViewport.StatsUpdated += text => Avalonia.Threading.Dispatcher.UIThread.Post(() => GameWorldStats.Text = text);
         GameWorldList.DoubleTapped += (_, _) => Vm?.GameWorld.LoadSelectedCommand.Execute(null);
-        GameWorldViewport.CameraMoved += (eye, height) => Avalonia.Threading.Dispatcher.UIThread.Post(() => Vm?.GameWorld.UpdateCamera(eye, height));
-        GameWorldViewport.UploadsDrained += () => Avalonia.Threading.Dispatcher.UIThread.Post(() => Vm?.GameWorld.ResumeStreaming());
 
         List.DoubleTapped += (_, _) => Vm?.Open(List.SelectedItem as RowItem);
         List.KeyDown += OnListKeyDown;
@@ -132,39 +142,48 @@ public partial class MainWindow : Window
                 if (await ExportModelWindow.AskAsync(this, row.Name, vm.Source.ExportHasParts(row)) is { } choice)
                     await vm.ExportModelAsync(row, choice.Folder, choice.What);
             };
-            vm.World.ChunkReady += (chunk, scene) => WorldViewport.AddChunk(chunk, scene, chunk.Level);
-            vm.World.ChunkDropped += cell => WorldViewport.RemoveChunk(cell);
-            vm.World.IsResident = WorldViewport.IsResident;
-            vm.World.WaterReady += (triangles, holes) => WorldViewport.SetWater(triangles, holes);
-            vm.World.LightsChanged += lights => Avalonia.Threading.Dispatcher.UIThread.Post(() => WorldViewport.SetLodLights(lights));
-            vm.World.WeatherChanged += (cycle, reference) => WorldViewport.AtmosphereSource = cycle is null || reference is null
-                ? null
-                : hours => RageForge.Gui.Sources.Gta6Atmosphere.From(cycle, reference, hours);
-            WorldViewport.ChunkIncomplete += key => Avalonia.Threading.Dispatcher.UIThread.Post(() => vm.World.Rebuild(key));
-            vm.World.UploadBacklog = () => WorldViewport.UploadBacklog;
-            vm.World.NativeFormats = WorldViewport.IsNative;
+            vm.World.ChunkReady += (chunk, scene) => WorldView.AddChunk(chunk, scene, chunk.Level);
+            vm.World.ChunkDropped += cell => WorldView.RemoveChunk(cell);
+            vm.World.IsResident = (archetype, tint) => WorldView.IsResident(archetype, tint);
+            vm.World.WaterReady += (triangles, holes) => WorldView.SetWater(triangles, holes);
+            vm.World.LightsChanged += lights => Avalonia.Threading.Dispatcher.UIThread.Post(() => WorldView.SetLodLights(lights));
+            vm.World.WeatherChanged += (cycle, reference) =>
+            {
+                Func<double, RageForge.Gui.Controls.Atmosphere>? source = cycle is null || reference is null ? null : hours => RageForge.Gui.Sources.Gta6Atmosphere.From(cycle, reference, hours);
+                WorldViewport.AtmosphereSource = source;
+                WorldD3D12Viewport.AtmosphereSource = source;
+            };
+            foreach (RageForge.Gui.Controls.IWorldView view in new RageForge.Gui.Controls.IWorldView[] { WorldViewport, WorldD3D12Viewport }) view.ChunkIncomplete += key => Avalonia.Threading.Dispatcher.UIThread.Post(() => vm.World.Rebuild(key));
+            vm.World.UploadBacklog = () => WorldView.UploadBacklog;
+            vm.World.NativeFormats = format => WorldView.IsNative(format);
             WorldViewport.TextureSource = vm.World.TextureMips;
-            WorldViewport.UploadsDrained += () => Avalonia.Threading.Dispatcher.UIThread.Post(vm.World.ResumeStreaming);
-            vm.World.StreamStarted += (target, radius, camera) => WorldViewport.BeginStreaming(target, radius, camera);
-            vm.GameWorld.ChunkReady += (chunk, scene) => GameWorldViewport.AddChunk(chunk, scene, chunk.Level);
-            vm.GameWorld.ChunkDropped += chunk => GameWorldViewport.RemoveChunk(chunk);
-            vm.GameWorld.UploadBacklog = () => GameWorldViewport.UploadBacklog;
-            vm.GameWorld.NativeFormats = GameWorldViewport.IsNative;
+            WorldD3D12Viewport.TextureSource = vm.World.TextureMips;
+            foreach (RageForge.Gui.Controls.IWorldView view in new RageForge.Gui.Controls.IWorldView[] { WorldViewport, WorldD3D12Viewport }) view.UploadsDrained += () => Avalonia.Threading.Dispatcher.UIThread.Post(vm.World.ResumeStreaming);
+            vm.World.StreamStarted += (target, radius, camera) => WorldView.BeginStreaming(target, radius, camera);
+            vm.GameWorld.ChunkReady += (chunk, scene) => GameWorldView.AddChunk(chunk, scene, chunk.Level);
+            vm.GameWorld.ChunkDropped += chunk => GameWorldView.RemoveChunk(chunk);
+            vm.GameWorld.UploadBacklog = () => GameWorldView.UploadBacklog;
+            vm.GameWorld.NativeFormats = format => GameWorldView.IsNative(format);
             vm.GameWorld.StreamStarted += (target, radius, camera) =>
             {
-                GameWorldViewport.LodTree = vm.GameWorld.LodTree;
-                GameWorldViewport.SetLodLights(null);
-                GameWorldViewport.BeginStreaming(target, radius, camera);
+                GameWorldView.LodTree = vm.GameWorld.LodTree;
+                GameWorldView.SetLodLights(null);
+                GameWorldView.BeginStreaming(target, radius, camera);
             };
             vm.GameWorld.StreamSwapped += () =>
             {
-                GameWorldViewport.LodTree = vm.GameWorld.LodTree;
-                GameWorldViewport.SetLodLights(null);
+                GameWorldView.LodTree = vm.GameWorld.LodTree;
+                GameWorldView.SetLodLights(null);
             };
-            vm.GameWorld.LodLightsChanged += lights => Avalonia.Threading.Dispatcher.UIThread.Post(() => GameWorldViewport.SetLodLights(lights));
-            vm.GameWorld.WaterReady += (triangles, holes) => GameWorldViewport.SetWater(triangles, holes);
-            vm.GameWorld.LightsReady += lights => GameWorldViewport.SetLights(lights);
-            vm.GameWorld.WeatherChanged += cycle => GameWorldViewport.AtmosphereSource = cycle is null ? null : hours => RageForge.Gui.Sources.Gta5Atmosphere.From(cycle, hours);
+            vm.GameWorld.LodLightsChanged += lights => Avalonia.Threading.Dispatcher.UIThread.Post(() => GameWorldView.SetLodLights(lights));
+            vm.GameWorld.WaterReady += (triangles, holes) => GameWorldView.SetWater(triangles, holes);
+            vm.GameWorld.LightsReady += lights => GameWorldView.SetLights(lights);
+            vm.GameWorld.WeatherChanged += cycle =>
+            {
+                Func<double, RageForge.Gui.Controls.Atmosphere>? source = cycle is null ? null : hours => RageForge.Gui.Sources.Gta5Atmosphere.From(cycle, hours);
+                GameWorldViewport.AtmosphereSource = source;
+                GameWorldD3D12Viewport.AtmosphereSource = source;
+            };
         };
         Closed += (_, _) => Vm?.Dispose();
     }
@@ -174,7 +193,9 @@ public partial class MainWindow : Window
         set
         {
             GameWorldViewport.StartView = value;
+            GameWorldD3D12Viewport.StartView = value;
             WorldViewport.StartView = value;
+            WorldD3D12Viewport.StartView = value;
             PedViewport.StartView = value;
             PedD3D12Viewport.StartView = value;
         }
@@ -186,12 +207,22 @@ public partial class MainWindow : Window
 
     public RageForge.Gui.Controls.ViewportPair PedViewports => _pedPair;
 
+    private readonly RageForge.Gui.Controls.ViewportPair _worldPair;
+    private readonly RageForge.Gui.Controls.ViewportPair _gameWorldPair;
+
+    private RageForge.Gui.Controls.IWorldView WorldView => _worldPair.UsesLegacy ? _worldPair.Legacy : _worldPair.Modern;
+
+    private RageForge.Gui.Controls.IWorldView GameWorldView => _gameWorldPair.UsesLegacy ? _gameWorldPair.Legacy : _gameWorldPair.Modern;
+
     public string WorldExposureMode
     {
         set
         {
-            WorldViewport.AutoExposure = value is not "off";
-            WorldViewport.LinearAlbedo = value is not "auto-gamma";
+            foreach (RageForge.Gui.Controls.IWorldView view in new RageForge.Gui.Controls.IWorldView[] { WorldViewport, WorldD3D12Viewport })
+            {
+                view.AutoExposure = value is not "off";
+                view.LinearAlbedo = value is not "auto-gamma";
+            }
         }
     }
 

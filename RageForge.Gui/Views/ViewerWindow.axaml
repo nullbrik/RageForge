@@ -97,7 +97,7 @@
             <Panel IsVisible="{Binding IsModel}" Background="{DynamicResource RfViewport}">
                 <Panel IsVisible="{Binding !UseSoftware}">
                     <c:ModelViewport Name="Gpu" Meshes="{Binding Meshes}" Scene="{Binding Scene}" IsVisible="False" PaintOverride="{Binding Garage.PaintOverride}" />
-                    <c:D3D12Viewport Name="GpuD3D12" Meshes="{Binding Meshes}" PaintOverride="{Binding Garage.PaintOverride}" />
+                    <c:D3D12Viewport Name="GpuD3D12" Meshes="{Binding Meshes}" Scene="{Binding Scene}" PaintOverride="{Binding Garage.PaintOverride}" />
                 </Panel>
                 <c:ViewportLookMenu Name="ViewerLookMenu" IsVisible="{Binding !UseSoftware}" />
                 <Border Name="Viewport" IsVisible="{Binding UseSoftware}" Background="Transparent" ClipToBounds="True">

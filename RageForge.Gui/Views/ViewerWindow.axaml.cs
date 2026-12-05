@@ -34,6 +34,7 @@ public partial class ViewerWindow : Window
             Vm?.ResetView();
         };
         Gpu.SceneLost += () => Avalonia.Threading.Dispatcher.UIThread.Post(() => Vm?.ReloadScene());
+        GpuD3D12.SceneLost += () => Avalonia.Threading.Dispatcher.UIThread.Post(() => Vm?.ReloadScene());
         Gpu.InitFailed += () => { if (Vm is { } vm) vm.UseSoftware = true; };
         DataContextChanged += (_, _) =>
         {

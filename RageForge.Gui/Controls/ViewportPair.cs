@@ -31,6 +31,10 @@ public sealed class ViewportPair
 
     public bool UsesLegacy => _shown ?? true;
 
+    public ModelViewport Legacy => _legacy;
+
+    public D3D12Viewport Modern => _modern;
+
     public IViewportLook Active => UsesLegacy ? _legacy : _modern;
 
     public event Action? Switched;

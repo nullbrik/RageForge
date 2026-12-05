@@ -134,7 +134,7 @@ public sealed partial class D3D12Viewport : NativeControlHost, IViewportLook
         set => SetValue(PaintOverrideProperty, value);
     }
 
-    public bool SupportsScenes => false;
+    public bool SupportsScenes => true;
 
     public int Slot
     {
