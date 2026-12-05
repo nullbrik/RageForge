@@ -38,6 +38,8 @@ public sealed class Rdr2WorldLoader
     private readonly LruCache<string, (List<Rdr2Part>? Parts, long Bytes)> _models;
     private readonly LruCache<string, (List<Rdr2Texture>? List, long Bytes)> _dictionaries;
     private readonly LruCache<(string Owner, string Name), DecodedTexture?> _textures;
+    private readonly ConcurrentDictionary<(uint Dictionary, string Model), IReadOnlyList<Rdr2File>> _candidates = new();
+    private static readonly Rdr2TextureResolver Siblings = new(null);
 
     public Rdr2WorldLoader(Rdr2World world, Rdr2Names names, uint maxTexture = 512)
     {
@@ -181,7 +183,7 @@ public sealed class Rdr2WorldLoader
         {
             var r = file.ReadResource();
             var parts = Rdr2Models.Load(r, file.Entry.Extension, file.Entry.Name, _names);
-            long parsed = parts.Sum(p => p.Drawable.Meshes.Sum(m => m.Positions.Length * 12L + (m.Normals?.Length ?? 0) * 12L + (m.Uv0?.Length ?? 0) * 8L + m.Indices.Length * 4L));
+            long parsed = parts.Sum(p => p.Drawable.Meshes.Sum(m => m.Positions.Length * 12L + (m.Normals?.Length ?? 0) * 12L + ((m.Uv0?.Length ?? 0) + (m.Uv1?.Length ?? 0) + (m.Uv2?.Length ?? 0)) * 8L + (m.Colours?.Length ?? 0) + m.Indices.Length * 4L));
             return (parts, r.Data.LongLength + parsed);
         }
         catch (Exception ex) when (ex is NotSupportedException or InvalidDataException or IOException or ArgumentException or IndexOutOfRangeException or InvalidOperationException)
@@ -195,10 +197,30 @@ public sealed class Rdr2WorldLoader
         string key = name.ToLowerInvariant();
         if (drawable.EmbeddedTextures.FirstOrDefault(t => t.HasData && t.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } embedded)
             return Cached(($"{source.File.Path}#{drawable.Name}", key), () => Decode(embedded));
-        if (_world.TextureDictionary(archetype) is not { } ytd) return null;
-        return Cached((ytd.Path, key), () =>
-            Dictionary(ytd)?.FirstOrDefault(t => t.HasData && t.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } t ? Decode(t) : null);
+        foreach (var ytd in Dictionaries(archetype, source.File))
+            if (Cached((ytd.Path, key), () =>
+                    Dictionary(ytd)?.FirstOrDefault(t => t.HasData && t.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } t ? Decode(t) : null) is { } found)
+                return found;
+        return null;
     }
+
+    private IReadOnlyList<Rdr2File> Dictionaries(Archetype archetype, Rdr2File model) => _candidates.GetOrAdd((archetype.TextureDictionary, model.Path), _ =>
+    {
+        var list = new List<Rdr2File>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Add(IEnumerable<Rdr2File> files)
+        {
+            foreach (var f in files)
+                if (seen.Add(f.Path))
+                    list.Add(f);
+        }
+        Add(_world.TextureDictionaries(archetype));
+        var siblings = Siblings.Candidates(model, []);
+        Add(siblings);
+        foreach (var sibling in siblings)
+            Add(_world.TextureDictionaries(sibling.Entry.Hash));
+        return list;
+    });
 
     private DecodedTexture? Cached((string Owner, string Name) id, Func<DecodedTexture?> decode) =>
         _textures.GetOrAdd(id, k => decode() is { } d ? d with { Key = Gta5WorldLoader.StableKey((k.Owner, k.Name, 0)) } : null);

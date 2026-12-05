@@ -1,5 +1,6 @@
 /* RAGEFORGE - RDR2 World */
 
+using RageForge.Core.Hashing;
 using RageForge.Rage.World;
 
 namespace RageForge.Rdr2.Maps;
@@ -13,11 +14,13 @@ public sealed class Rdr2World
     private readonly Dictionary<(uint Hash, string Extension), Rdr2File> _files;
     private readonly Dictionary<uint, Archetype> _archetypes;
     private readonly Rdr2File[] _maps;
+    private readonly Dictionary<uint, uint> _textureParents;
 
     private Rdr2World(Dictionary<(uint, string), Rdr2File> files, Dictionary<uint, Archetype> archetypes, Rdr2File[] maps, MapLodIndex index,
-        int unreadableTypes, int unreadableMaps, int skippedEntities)
+        int unreadableTypes, int unreadableMaps, int skippedEntities, Dictionary<uint, uint> textureParents)
     {
         _files = files;
+        _textureParents = textureParents;
         _archetypes = archetypes;
         _maps = maps;
         Index = index;
@@ -31,6 +34,27 @@ public sealed class Rdr2World
     public int UnreadableTypes { get; }
     public int UnreadableMaps { get; }
     public int SkippedEntities { get; }
+    public int TextureParentCount => _textureParents.Count;
+
+    public static readonly uint ParentListHash = Joaat.Hash("gtxd");
+
+    public static bool IsParentList(Rdr2File f) => !f.Entry.IsDirectory && !f.Entry.IsArchive && f.Entry.Hash == ParentListHash;
+
+    public static Dictionary<uint, uint> ReadTextureParents(IEnumerable<Rdr2File> files)
+    {
+        var parents = new Dictionary<uint, uint>();
+        foreach (var f in files.Where(IsParentList).OrderBy(f => IsBaseLevel(f) ? 0 : 1).ThenBy(f => f.Path, StringComparer.OrdinalIgnoreCase))
+        {
+            try
+            {
+                TextureParents.AddTo(parents, TextureParents.Read(f.Read()));
+            }
+            catch (Exception ex) when (ex is NotSupportedException or InvalidDataException or IOException or ArgumentException or IndexOutOfRangeException or InvalidOperationException or System.Xml.XmlException)
+            {
+            }
+        }
+        return parents;
+    }
 
     public static bool IsBaseLevel(Rdr2File f) =>
         f.Path.StartsWith("levels_", StringComparison.OrdinalIgnoreCase) && f.Path.Contains(@"\levels\", StringComparison.OrdinalIgnoreCase);
@@ -45,7 +69,9 @@ public sealed class Rdr2World
 
     public static Rdr2World Build(IEnumerable<Rdr2File> files, IProgress<string>? progress = null, CancellationToken ct = default)
     {
-        var ordered = files.Where(f => !f.Entry.IsArchive && f.Entry.IsResource)
+        var all = files as IReadOnlyCollection<Rdr2File> ?? [.. files];
+        var textureParents = ReadTextureParents(all);
+        var ordered = all.Where(f => !f.Entry.IsArchive && f.Entry.IsResource)
             .OrderBy(f => IsBaseLevel(f) ? 0 : 1)
             .ThenBy(f => f.Path, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -106,7 +132,7 @@ public sealed class Rdr2World
                 keptSummaries.Add(s);
             }
         progress?.Report("Linking map levels of detail...");
-        return new Rdr2World(index, archetypes, [.. kept], MapLodIndex.Build(keptSummaries), unreadableTypes, unreadableMaps, skipped);
+        return new Rdr2World(index, archetypes, [.. kept], MapLodIndex.Build(keptSummaries), unreadableTypes, unreadableMaps, skipped, textureParents);
     }
 
     public Rdr2File MapFile(int map) => _maps[map];
@@ -137,4 +163,13 @@ public sealed class Rdr2World
 
     public Rdr2File? TextureDictionary(Archetype archetype) =>
         archetype.TextureDictionary != 0 ? File(archetype.TextureDictionary, ".ytd") : null;
+
+    public IEnumerable<Rdr2File> TextureDictionaries(Archetype archetype) => TextureDictionaries(archetype.TextureDictionary);
+
+    public IEnumerable<Rdr2File> TextureDictionaries(uint dictionary)
+    {
+        foreach (var hash in TextureParents.Chain(_textureParents, dictionary))
+            if (File(hash, ".ytd") is { } ytd)
+                yield return ytd;
+    }
 }

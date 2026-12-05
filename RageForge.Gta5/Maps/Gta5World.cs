@@ -2,6 +2,7 @@
 
 using RageForge.Core.Hashing;
 using RageForge.Gta5.Resources;
+using RageForge.Rage.World;
 
 namespace RageForge.Gta5.Maps;
 
@@ -66,11 +67,11 @@ public sealed class Gta5World
             if (++done % 200 == 0)
                 progress?.Report($"Reading map types {done:N0}/{types.Count:N0}...");
         }
-        foreach (var f in ordered.Where(f => Gta5TextureParents.IsParentList(f.Entry.Name) && Mapped(f)).Reverse())
+        foreach (var f in ordered.Where(f => TextureParents.IsParentList(f.Entry.Name) && Mapped(f)).Reverse())
         {
             try
             {
-                Gta5TextureParents.AddTo(parents, Gta5TextureParents.Read(f.Read()));
+                TextureParents.AddTo(parents, TextureParents.Read(f.Read()));
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException or System.Xml.XmlException or ArgumentException or IndexOutOfRangeException)
             {
@@ -152,7 +153,7 @@ public sealed class Gta5World
 
     public IEnumerable<Gta5File> TextureDictionaries(uint dictionary)
     {
-        foreach (var hash in Gta5TextureParents.Chain(_textureParents, dictionary))
+        foreach (var hash in TextureParents.Chain(_textureParents, dictionary))
             if (File(hash, ".ytd") is { } ytd)
                 yield return ytd;
     }

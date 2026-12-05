@@ -1,13 +1,13 @@
-/* RAGEFORGE - GTA V Texture Parents */
+/* RAGEFORGE - Texture Parents */
 
 using System.Buffers.Binary;
 using System.Text;
 using System.Xml.Linq;
 using RageForge.Core.Hashing;
 
-namespace RageForge.Gta5.Maps;
+namespace RageForge.Rage.World;
 
-public static class Gta5TextureParents
+public static class TextureParents
 {
     public const uint RbfMagic = 0x30464252;
     private const int MaxDepth = 64;
