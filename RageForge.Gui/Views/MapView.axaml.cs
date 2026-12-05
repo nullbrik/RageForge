@@ -5,7 +5,7 @@ using RageForge.Gui.ViewModels;
 
 namespace RageForge.Gui.Views;
 
-public partial class MapView : UserControl
+public sealed partial class MapView : UserControl
 {
     public MapView()
     {

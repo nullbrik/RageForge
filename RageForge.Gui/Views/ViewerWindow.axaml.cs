@@ -13,7 +13,7 @@ using RageForge.Gui.ViewModels;
 
 namespace RageForge.Gui.Views;
 
-public partial class ViewerWindow : Window
+public sealed partial class ViewerWindow : Window
 {
     private const double ZoomStep = 1.2;
     private const double MinZoom = 0.1;

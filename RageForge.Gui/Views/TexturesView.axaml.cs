@@ -6,7 +6,7 @@ using RageForge.Gui.ViewModels;
 
 namespace RageForge.Gui.Views;
 
-public partial class TexturesView : UserControl
+public sealed partial class TexturesView : UserControl
 {
     public TexturesView()
     {

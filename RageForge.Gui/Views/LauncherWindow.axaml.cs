@@ -12,7 +12,7 @@ using RageForge.Rdr2;
 
 namespace RageForge.Gui.Views;
 
-public partial class LauncherWindow : Window
+public sealed partial class LauncherWindow : Window
 {
     private bool _busy;
 

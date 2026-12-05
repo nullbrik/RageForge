@@ -4,7 +4,7 @@ using Avalonia.Controls;
 
 namespace RageForge.Gui.Views;
 
-public partial class JobsView : UserControl
+public sealed partial class JobsView : UserControl
 {
     public JobsView()
     {

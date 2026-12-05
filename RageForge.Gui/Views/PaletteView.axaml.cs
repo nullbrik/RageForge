@@ -7,7 +7,7 @@ using RageForge.Gui.ViewModels;
 
 namespace RageForge.Gui.Views;
 
-public partial class PaletteView : UserControl
+public sealed partial class PaletteView : UserControl
 {
     private PaletteViewModel? _watched;
 

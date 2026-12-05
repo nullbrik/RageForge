@@ -7,7 +7,7 @@ using RageForge.Gta5.Models;
 
 namespace RageForge.Gui.Views;
 
-public partial class ExportModelWindow : Window
+public sealed partial class ExportModelWindow : Window
 {
     public ExportModelWindow() : this(string.Empty, false)
     {

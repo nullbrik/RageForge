@@ -12,7 +12,7 @@ using RageForge.Gui.Views;
 
 namespace RageForge.Gui;
 
-public partial class App : Application
+public sealed partial class App : Application
 {
     public override void Initialize()
     {
