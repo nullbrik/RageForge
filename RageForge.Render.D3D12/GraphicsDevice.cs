@@ -45,8 +45,11 @@ public sealed class GraphicsDevice : IDisposable
         Targets = new DescriptorHeap(Device, DescriptorHeapType.RenderTargetView, 256, false);
         Depths = new DescriptorHeap(Device, DescriptorHeapType.DepthStencilView, 64, false);
         RootSignature = CreateRootSignature(Device);
+        TextureHeap = new TextureHeap(Device);
         if (DebugLayer) InfoQueue = Device.QueryInterfaceOrNull<Vortice.Direct3D12.Debug.ID3D12InfoQueue>();
     }
+
+    public TextureHeap TextureHeap { get; }
 
     public Vortice.Direct3D12.Debug.ID3D12InfoQueue? InfoQueue { get; }
 
@@ -205,6 +208,7 @@ public sealed class GraphicsDevice : IDisposable
             foreach (var (_, item) in _retired) item.Dispose();
             _retired.Clear();
         }
+        TextureHeap.Dispose();
         InfoQueue?.Dispose();
         RootSignature.Dispose();
         Resources.Dispose();

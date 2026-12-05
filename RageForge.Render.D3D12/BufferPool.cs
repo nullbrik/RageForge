@@ -46,9 +46,7 @@ public sealed unsafe class BufferPool : IDisposable
     private sealed class Page(ID3D12Resource resource, ulong size)
     {
         public ID3D12Resource Resource { get; } = resource;
-        public ulong Size { get; } = size;
-        public List<(ulong Offset, ulong Size)> Free { get; } = [(0, size)];
-        public ulong Used;
+        public FreeList Space { get; } = new(size);
     }
 
     public BufferPool(GraphicsDevice device, Uploader uploader)
@@ -64,7 +62,7 @@ public sealed unsafe class BufferPool : IDisposable
             lock (_gate)
             {
                 long total = 0;
-                foreach (var p in _pages) if (p is not null) total += (long)p.Size;
+                foreach (var p in _pages) if (p is not null) total += (long)p.Space.Size;
                 return total;
             }
         }
@@ -89,7 +87,7 @@ public sealed unsafe class BufferPool : IDisposable
         lock (_gate)
         {
             for (int i = 0; i < _pages.Count; i++)
-                if (_pages[i] is { } page && TryPlace(page, size, alignment, out ulong offset))
+                if (_pages[i] is { } page && page.Space.TryPlace(size, alignment, out ulong offset))
                     return new BufferRange(this, i, page.Resource, offset, size);
             ulong pageSize = Math.Max(PageSize, (size + alignment + 0xffff) & ~0xffffUL);
             var resource = _device.CreateBuffer(pageSize, HeapType.Default, ResourceStates.Common);
@@ -103,7 +101,7 @@ public sealed unsafe class BufferPool : IDisposable
             }
             else _pages[index] = created;
             _fresh.Add(resource);
-            TryPlace(created, size, alignment, out ulong first);
+            created.Space.TryPlace(size, alignment, out ulong first);
             return new BufferRange(this, index, resource, first, size);
         }
     }
@@ -115,48 +113,13 @@ public sealed unsafe class BufferPool : IDisposable
         lock (_gate) return _fresh.Remove(resource);
     }
 
-    private static bool TryPlace(Page page, ulong size, ulong alignment, out ulong offset)
-    {
-        var free = page.Free;
-        for (int i = 0; i < free.Count; i++)
-        {
-            var (start, length) = free[i];
-            ulong aligned = (start + alignment - 1) / alignment * alignment;
-            ulong pad = aligned - start;
-            if (length < pad + size) continue;
-            free.RemoveAt(i);
-            if (pad > 0) free.Insert(i++, (start, pad));
-            ulong tail = length - pad - size;
-            if (tail > 0) free.Insert(i, (aligned + size, tail));
-            page.Used += size;
-            offset = aligned;
-            return true;
-        }
-        offset = 0;
-        return false;
-    }
-
     internal void Free(BufferRange range)
     {
         lock (_gate)
         {
             if (range.Page >= _pages.Count || _pages[range.Page] is not { } page || !ReferenceEquals(page.Resource, range.Resource)) return;
-            var free = page.Free;
-            int at = 0;
-            while (at < free.Count && free[at].Offset < range.Offset) at++;
-            free.Insert(at, (range.Offset, range.Size));
-            if (at + 1 < free.Count && free[at].Offset + free[at].Size == free[at + 1].Offset)
-            {
-                free[at] = (free[at].Offset, free[at].Size + free[at + 1].Size);
-                free.RemoveAt(at + 1);
-            }
-            if (at > 0 && free[at - 1].Offset + free[at - 1].Size == free[at].Offset)
-            {
-                free[at - 1] = (free[at - 1].Offset, free[at - 1].Size + free[at].Size);
-                free.RemoveAt(at);
-            }
-            page.Used -= range.Size;
-            if (page.Used == 0 && page.Size > PageSize)
+            page.Space.Release(range.Offset, range.Size);
+            if (page.Space.Used == 0 && page.Space.Size > PageSize)
             {
                 _pages[range.Page] = null;
                 _fresh.Remove(page.Resource);

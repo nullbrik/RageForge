@@ -353,7 +353,8 @@ public sealed partial class D3D12Renderer
         var format = first.Format.ToDxgi();
         int levels = first.Levels.Length;
         var desc = ResourceDescription.Texture2D(format, first.Width, first.Height, (ushort)layers.Count, (ushort)levels);
-        var resource = _device.Device.CreateCommittedResource(new HeapProperties(HeapType.Default), HeapFlags.None, desc, ResourceStates.CopyDest);
+        var resource = _device.TextureHeap.TryCreate(desc, RenderTexture.BlockBytes(first.Format), true, ResourceStates.CopyDest, out var placement)
+            ?? _device.Device.CreateCommittedResource(new HeapProperties(HeapType.Default), HeapFlags.None, desc, ResourceStates.CopyDest);
         resource.Name = "RageForge world texture array";
         int subresources = levels * layers.Count;
         var layouts = new PlacedSubresourceFootPrint[subresources];
@@ -395,7 +396,7 @@ public sealed partial class D3D12Renderer
             Shader4ComponentMapping = GraphicsDevice.DefaultMapping,
             Texture2DArray = new Texture2DArrayShaderResourceView { MipLevels = (uint)levels, ArraySize = (uint)layers.Count },
         }, _device.Resources.Cpu(srv));
-        var slot = new WorldTextureSlot(key) { Refs = 1, Texture = new GpuTexture(_device, resource, srv, bytes), Base = Math.Max(first.Width, first.Height) };
+        var slot = new WorldTextureSlot(key) { Refs = 1, Texture = new GpuTexture(_device, resource, srv, bytes, placement), Base = Math.Max(first.Width, first.Height) };
         slot.Size = slot.Base;
         _worldTextures[key] = slot;
         owner.Textures.Add(key);

@@ -5,7 +5,7 @@ using Vortice.DXGI;
 
 namespace RageForge.Render.D3D12;
 
-public sealed class GpuTexture(GraphicsDevice device, ID3D12Resource resource, int srv, long bytes) : IDisposable
+public sealed class GpuTexture(GraphicsDevice device, ID3D12Resource resource, int srv, long bytes, IDisposable? placement = null) : IDisposable
 {
     public ID3D12Resource Resource { get; } = resource;
     public int Srv { get; } = srv;
@@ -15,6 +15,7 @@ public sealed class GpuTexture(GraphicsDevice device, ID3D12Resource resource, i
     {
         device.Resources.Free(Srv);
         Resource.Dispose();
+        placement?.Dispose();
     }
 }
 

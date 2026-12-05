@@ -33,7 +33,8 @@ public sealed unsafe class Uploader(GraphicsDevice device, UploadRing ring, ID3D
         bool generate = t.NeedsMips && t.Format is TextureFormat.Rgba8;
         int levels = generate ? TextureFormats.MipCount(t.Width, t.Height) : t.Levels.Length;
         var desc = ResourceDescription.Texture2D(format, t.Width, t.Height, 1, (ushort)levels, 1, 0, generate ? ResourceFlags.AllowUnorderedAccess : ResourceFlags.None);
-        var resource = device.Device.CreateCommittedResource(new HeapProperties(HeapType.Default), HeapFlags.None, desc, ResourceStates.CopyDest);
+        var resource = device.TextureHeap.TryCreate(desc, RenderTexture.BlockBytes(t.Format), t.IsBlockCompressed, ResourceStates.CopyDest, out var placement)
+            ?? device.Device.CreateCommittedResource(new HeapProperties(HeapType.Default), HeapFlags.None, desc, ResourceStates.CopyDest);
         long bytes = CopyLevels(list, resource, desc, t.Levels, RenderTexture.BlockBytes(t.Format), t.IsBlockCompressed);
         if (generate)
         {
@@ -52,7 +53,7 @@ public sealed unsafe class Uploader(GraphicsDevice device, UploadRing ring, ID3D
         };
         device.Device.CreateShaderResourceView(resource, view, device.Resources.Cpu(srv));
         UploadedBytes += bytes;
-        return new GpuTexture(device, resource, srv, bytes);
+        return new GpuTexture(device, resource, srv, bytes, placement);
     }
 
     private long CopyLevels(ID3D12GraphicsCommandList list, ID3D12Resource resource, ResourceDescription desc, byte[][] levels, int unit, bool blocks)
