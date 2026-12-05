@@ -1,7 +1,9 @@
 /* RAGEFORGE - glTF Writer */
 
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 
@@ -148,21 +150,20 @@ public static class GltfWriter
             int? Uv1, int? Color, float[] TargetWeights)>();
         foreach (var mesh in meshes)
         {
-            var positions = mesh.Positions.Select(ToYUp).ToArray();
-            var min = positions.Aggregate(new Vector3(float.MaxValue), Vector3.Min);
-            var max = positions.Aggregate(new Vector3(float.MinValue), Vector3.Max);
-            int pos = Accessor(View(Floats(positions.SelectMany(p => new[] { p.X, p.Y, p.Z })), ArrayBuffer), FloatType, positions.Length, "VEC3", min, max);
+            var positions = YUp(mesh.Positions);
+            var (min, max) = Bounds(positions);
+            int pos = Accessor(View(Floats(positions), ArrayBuffer), FloatType, positions.Length, "VEC3", min, max);
             int? nrm = mesh.Normals is { } normals && normals.Length == positions.Length
-                ? Accessor(View(Floats(normals.Select(n => Vector3.Normalize(ToYUp(n))).Select(n => float.IsFinite(n.X) ? n : Vector3.UnitY).SelectMany(n => new[] { n.X, n.Y, n.Z })), ArrayBuffer), FloatType, normals.Length, "VEC3")
+                ? Accessor(View(Floats(UnitNormals(normals)), ArrayBuffer), FloatType, normals.Length, "VEC3")
                 : null;
             int? uv = mesh.Uv is { } uvs && uvs.Length == positions.Length
-                ? Accessor(View(Floats(uvs.SelectMany(t => new[] { t.X, t.Y })), ArrayBuffer), FloatType, uvs.Length, "VEC2")
+                ? Accessor(View(Floats(uvs), ArrayBuffer), FloatType, uvs.Length, "VEC2")
                 : null;
             int? uv1 = mesh.Uv1 is { } uvs1 && uvs1.Length == positions.Length
-                ? Accessor(View(Floats(uvs1.SelectMany(t => new[] { t.X, t.Y })), ArrayBuffer), FloatType, uvs1.Length, "VEC2")
+                ? Accessor(View(Floats(uvs1), ArrayBuffer), FloatType, uvs1.Length, "VEC2")
                 : null;
             int? color = mesh.Colors is { } colors && colors.Length == positions.Length
-                ? Accessor(View(Floats(colors.SelectMany(c => new[] { c.X, c.Y, c.Z, c.W })), ArrayBuffer), FloatType, colors.Length, "VEC4")
+                ? Accessor(View(Floats(colors), ArrayBuffer), FloatType, colors.Length, "VEC4")
                 : null;
             var indexBytes = new byte[mesh.Indices.Length * 4];
             for (int i = 0; i < mesh.Indices.Length; i++)
@@ -182,12 +183,11 @@ public static class GltfWriter
             foreach (var morph in mesh.Morphs ?? [])
             {
                 if (morph.Positions.Length != positions.Length) continue;
-                var deltas = morph.Positions.Select(ToYUp).ToArray();
-                var dMin = deltas.Aggregate(new Vector3(float.MaxValue), Vector3.Min);
-                var dMax = deltas.Aggregate(new Vector3(float.MinValue), Vector3.Max);
-                int tp = Accessor(View(Floats(deltas.SelectMany(p => new[] { p.X, p.Y, p.Z })), ArrayBuffer), FloatType, deltas.Length, "VEC3", dMin, dMax);
+                var deltas = YUp(morph.Positions);
+                var (dMin, dMax) = Bounds(deltas);
+                int tp = Accessor(View(Floats(deltas), ArrayBuffer), FloatType, deltas.Length, "VEC3", dMin, dMax);
                 int? tn = nrm is not null && morph.Normals is { } mn && mn.Length == positions.Length
-                    ? Accessor(View(Floats(mn.Select(ToYUp).SelectMany(n => new[] { n.X, n.Y, n.Z })), ArrayBuffer), FloatType, mn.Length, "VEC3")
+                    ? Accessor(View(Floats(YUp(mn)), ArrayBuffer), FloatType, mn.Length, "VEC3")
                     : null;
                 targets.Add((morph.Name, tp, tn));
                 targetWeights.Add(morph.Weight);
@@ -199,7 +199,7 @@ public static class GltfWriter
         var posed = bones.Select(b => ToYUp(b.Pose ?? b.Bind)).ToArray();
         int? inverseBinds = null;
         if (bones.Count > 0)
-            inverseBinds = Accessor(View(Floats(yUp.SelectMany(m => Matrix4x4.Invert(m, out var inv) ? Elements(inv) : Elements(Matrix4x4.Identity))), null), FloatType, bones.Count, "MAT4");
+            inverseBinds = Accessor(View(Floats(Array.ConvertAll(yUp, m => Matrix4x4.Invert(m, out var inv) ? inv : Matrix4x4.Identity)), null), FloatType, bones.Count, "MAT4");
         bool skinned = primitives.Any(p => p.Joints is not null);
         int boneBase = primitives.Count;
         var animationAccessors = new List<(string Name, List<(int Input, int Output, int Node, string Path)> Channels)>();
@@ -224,14 +224,19 @@ public static class GltfWriter
                 });
                 int inputAccessor = accessors.Count - 1;
                 int output = c.Path == GltfPath.Rotation
-                    ? Accessor(View(Floats(c.Values.SelectMany(q => { var y = Quaternion.Normalize(new Quaternion(q.X, q.Z, -q.Y, q.W)); return new[] { y.X, y.Y, y.Z, y.W }; })), null), FloatType, c.Values.Length, "VEC4")
-                    : Accessor(View(Floats(c.Values.SelectMany(t => new[] { t.X, t.Z, -t.Y })), null), FloatType, c.Values.Length, "VEC3");
+                    ? Accessor(View(Floats(Array.ConvertAll(c.Values, q => Quaternion.Normalize(new Quaternion(q.X, q.Z, -q.Y, q.W)))), null), FloatType, c.Values.Length, "VEC4")
+                    : Accessor(View(Floats(Array.ConvertAll(c.Values, t => new Vector3(t.X, t.Z, -t.Y))), null), FloatType, c.Values.Length, "VEC3");
                 channels.Add((inputAccessor, output, boneBase + c.Bone, c.Path == GltfPath.Rotation ? "rotation" : "translation"));
             }
             if (channels.Count > 0) animationAccessors.Add((animation.Name, channels));
         }
 
         while (bin.Length % 4 != 0) bin.WriteByte(0);
+
+        var children = new List<int>?[bones.Count];
+        for (int c = 0; c < bones.Count; c++)
+            if (bones[c].Parent >= 0 && bones[c].Parent < bones.Count)
+                (children[bones[c].Parent] ??= []).Add(c);
 
         var json = new MemoryStream();
         using (var w = new Utf8JsonWriter(json))
@@ -285,11 +290,10 @@ public static class GltfWriter
                     foreach (float f in Elements(local)) w.WriteNumberValue(f);
                     w.WriteEndArray();
                 }
-                var children = Enumerable.Range(0, bones.Count).Where(c => bones[c].Parent == i).ToArray();
-                if (children.Length > 0)
+                if (children[i] is { } kids)
                 {
                     w.WriteStartArray("children");
-                    foreach (int c in children) w.WriteNumberValue(boneBase + c);
+                    foreach (int c in kids) w.WriteNumberValue(boneBase + c);
                     w.WriteEndArray();
                 }
                 w.WriteEndObject();
@@ -452,22 +456,23 @@ public static class GltfWriter
             w.WriteEndObject();
         }
 
-        var jsonBytes = json.ToArray().ToList();
-        while (jsonBytes.Count % 4 != 0) jsonBytes.Add((byte)' ');
-        var binBytes = bin.ToArray();
+        var jsonBytes = json.GetBuffer().AsSpan(0, (int)json.Length);
+        int jsonLength = (jsonBytes.Length + 3) & ~3;
+        var binBytes = bin.GetBuffer().AsSpan(0, (int)bin.Length);
 
-        var glb = new byte[12 + 8 + jsonBytes.Count + 8 + binBytes.Length];
+        var glb = new byte[12 + 8 + jsonLength + 8 + binBytes.Length];
         var s = glb.AsSpan();
         BinaryPrimitives.WriteUInt32LittleEndian(s, GlbMagic);
         BinaryPrimitives.WriteUInt32LittleEndian(s[4..], 2);
         BinaryPrimitives.WriteUInt32LittleEndian(s[8..], (uint)glb.Length);
-        BinaryPrimitives.WriteUInt32LittleEndian(s[12..], (uint)jsonBytes.Count);
+        BinaryPrimitives.WriteUInt32LittleEndian(s[12..], (uint)jsonLength);
         BinaryPrimitives.WriteUInt32LittleEndian(s[16..], JsonChunk);
-        jsonBytes.ToArray().CopyTo(glb, 20);
-        int binStart = 20 + jsonBytes.Count;
+        jsonBytes.CopyTo(s[20..]);
+        s.Slice(20 + jsonBytes.Length, jsonLength - jsonBytes.Length).Fill((byte)' ');
+        int binStart = 20 + jsonLength;
         BinaryPrimitives.WriteUInt32LittleEndian(s[binStart..], (uint)binBytes.Length);
         BinaryPrimitives.WriteUInt32LittleEndian(s[(binStart + 4)..], BinChunk);
-        binBytes.CopyTo(glb, binStart + 8);
+        binBytes.CopyTo(s[(binStart + 8)..]);
         return glb;
     }
 
@@ -617,20 +622,53 @@ public static class GltfWriter
     private static float[] Elements(Matrix4x4 m) =>
         [m.M11, m.M12, m.M13, m.M14, m.M21, m.M22, m.M23, m.M24, m.M31, m.M32, m.M33, m.M34, m.M41, m.M42, m.M43, m.M44];
 
-    private static byte[] Floats(IEnumerable<float> values)
+    private static Vector3[] YUp(Vector3[] values)
     {
-        var list = values.ToArray();
-        var bytes = new byte[list.Length * 4];
-        for (int i = 0; i < list.Length; i++)
-            BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(i * 4), list[i]);
+        var result = new Vector3[values.Length];
+        for (int i = 0; i < values.Length; i++)
+            result[i] = ToYUp(values[i]);
+        return result;
+    }
+
+    private static Vector3[] UnitNormals(Vector3[] normals)
+    {
+        var result = new Vector3[normals.Length];
+        for (int i = 0; i < normals.Length; i++)
+        {
+            var n = Vector3.Normalize(ToYUp(normals[i]));
+            result[i] = float.IsFinite(n.X) ? n : Vector3.UnitY;
+        }
+        return result;
+    }
+
+    private static (Vector3 Min, Vector3 Max) Bounds(Vector3[] values)
+    {
+        Vector3 min = new(float.MaxValue), max = new(float.MinValue);
+        foreach (var v in values)
+        {
+            min = Vector3.Min(min, v);
+            max = Vector3.Max(max, v);
+        }
+        return (min, max);
+    }
+
+    private static byte[] Floats<T>(T[] values) where T : unmanaged => Floats(MemoryMarshal.Cast<T, float>(values));
+
+    private static byte[] Floats(ReadOnlySpan<float> values)
+    {
+        var bytes = new byte[values.Length * 4];
+        for (int i = 0; i < values.Length; i++)
+            BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(i * 4), values[i]);
         return bytes;
     }
+
+    private static readonly SearchValues<char> InvalidNameChars = SearchValues.Create(Path.GetInvalidFileNameChars());
 
     public static string SafeName(string name)
     {
         var sb = new StringBuilder(name.Length);
         foreach (char c in name)
-            sb.Append(Path.GetInvalidFileNameChars().Contains(c) ? '_' : c);
+            sb.Append(InvalidNameChars.Contains(c) ? '_' : c);
         return sb.ToString();
     }
 }
