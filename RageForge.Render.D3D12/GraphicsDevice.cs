@@ -165,6 +165,14 @@ public sealed class GraphicsDevice : IDisposable
         CollectRetired();
     }
 
+    public int RetiredCount
+    {
+        get
+        {
+            lock (_retireLock) return _retired.Count;
+        }
+    }
+
     public void Retire(IDisposable? item)
     {
         if (item is null) return;

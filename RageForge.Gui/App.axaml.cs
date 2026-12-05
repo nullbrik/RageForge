@@ -30,6 +30,7 @@ public partial class App : Application
             if (HasDirectOpen(args))
             {
                 CrashLog.Install();
+                MemoryLog.Start();
                 LegacyFiles.Clean();
                 string? game = Option(args, "--game");
                 IGameSource source = game == "rdr2"

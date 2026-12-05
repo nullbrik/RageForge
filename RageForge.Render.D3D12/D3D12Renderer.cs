@@ -167,8 +167,8 @@ public sealed partial class D3D12Renderer : IRenderer
         _profiler.Push(_list, "Frame");
         _profiler.Push(_list, "Uploads");
 
-        ApplyScene();
-        ApplyPose();
+        ApplyScene(slot);
+        ApplyPose(slot);
         ApplyHair(frame.Hair);
         _drawn = frame.View.Slot >= 0 && _meshes.Count > 0 ? [_meshes[frame.View.Slot % _meshes.Count]] : _meshes;
         bool lutsChanged = ApplySkyTables(frame.Sky.Physical);
@@ -246,6 +246,14 @@ public sealed partial class D3D12Renderer : IRenderer
         return frame.View.Accumulate && !frame.View.AutoExposure && _accumCount < AccumulateCap || adapting;
     }
 
+    public string MemoryText()
+    {
+        long textures = 0, buffers = 0;
+        foreach (var t in _textures.Values) textures += t.Bytes;
+        foreach (var m in _meshes) buffers += (long)m.Vertices.Description.Width + (long)m.Indices.Description.Width;
+        return $"d3d12 textures {textures >> 20} MB, mesh buffers {buffers >> 20} MB, rewrite staging {GpuMesh.StagingBytes >> 20} MB, upload ring {_ring.Size >> 20} MB, retired {_device.RetiredCount}";
+    }
+
     private void BeginList(int slot)
     {
         _allocators[slot].Reset();
@@ -263,7 +271,9 @@ public sealed partial class D3D12Renderer : IRenderer
         BeginList(slot);
     }
 
-    private void ApplyScene()
+    private const long UploadBatchBytes = 256L << 20;
+
+    private void ApplyScene(int slot)
     {
         RenderScene? scene;
         lock (_pending)
@@ -281,7 +291,13 @@ public sealed partial class D3D12Renderer : IRenderer
         _sceneVersion++;
         if (scene is not null)
             foreach (var mesh in scene.Meshes)
+            {
                 if (Upload(mesh, used) is { } gpu) _meshes.Add(gpu);
+                if (_uploader.DedicatedBytes < UploadBatchBytes) continue;
+                Flush(slot);
+                _device.CollectRetired();
+                _uploader.DedicatedBytes = 0;
+            }
         foreach (var key in _textures.Keys.Where(k => !used.Contains(k)).ToList())
         {
             _textures[key].Dispose();
@@ -290,7 +306,7 @@ public sealed partial class D3D12Renderer : IRenderer
         BuildGrid(scene);
     }
 
-    private void ApplyPose()
+    private void ApplyPose(int slot)
     {
         RenderMesh[] posed;
         lock (_pending)
@@ -305,7 +321,7 @@ public sealed partial class D3D12Renderer : IRenderer
             if (!set.Contains(mesh.Source)) continue;
             var vertices = mesh.Source.Vertices;
             if ((ulong)vertices.Length * RenderVertex.Size > mesh.Vertices.Description.Width) continue;
-            _uploader.UpdateBuffer<RenderVertex>(_list, mesh.Vertices, vertices, ResourceStates.NonPixelShaderResource);
+            mesh.Rewrite(_list, slot, vertices, ResourceStates.NonPixelShaderResource);
         }
         _sceneVersion++;
     }

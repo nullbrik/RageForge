@@ -25,7 +25,7 @@ public static class RenderMeshAdapter
         return new RenderScene { Meshes = list, ModelToWorld = ZUpToYUp, Center = center, Radius = radius };
     }
 
-    public static RenderVertex[] Vertices(DecodedMesh m)
+    public static RenderVertex[] Vertices(DecodedMesh m, RenderVertex[]? into = null)
     {
         int vc = m.Positions.Count;
         var uv = UvOf(m);
@@ -36,7 +36,7 @@ public static class RenderMeshAdapter
         var alpha = m.VertexAlpha is { } va && va.Length == vc ? va : null;
         var tints = m.VertexTint is { } vt && vt.Length == 4 * vc ? vt : null;
         var normals = MeshNormals.Compute(m);
-        var vertices = new RenderVertex[vc];
+        var vertices = into is not null && into.Length == vc ? into : new RenderVertex[vc];
         for (int i = 0; i < vc; i++)
         {
             var p = m.Positions[i];

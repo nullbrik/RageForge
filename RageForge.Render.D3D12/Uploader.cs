@@ -12,6 +12,8 @@ public sealed unsafe class Uploader(GraphicsDevice device, UploadRing ring, ID3D
 
     public long UploadedBytes { get; private set; }
 
+    public long DedicatedBytes { get; set; }
+
     private UploadAllocation Stage(ulong size, ulong alignment)
     {
         if (size <= ring.Size / 8 && ring.TryAllocate(size, alignment, out var allocation)) return allocation;
@@ -19,6 +21,7 @@ public sealed unsafe class Uploader(GraphicsDevice device, UploadRing ring, ID3D
         void* mapped;
         buffer.Map(0, null, &mapped).CheckError();
         device.Retire(buffer);
+        DedicatedBytes += (long)size;
         return new UploadAllocation(buffer, 0, (byte*)mapped, buffer.GPUVirtualAddress);
     }
 

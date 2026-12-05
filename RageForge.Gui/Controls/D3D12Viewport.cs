@@ -286,7 +286,7 @@ public sealed partial class D3D12Viewport : NativeControlHost, IViewportLook
         foreach (var mesh in scene.Meshes)
         {
             if (mesh.Source is not DecodedMesh source || source.Positions.Count != mesh.Vertices.Length) continue;
-            mesh.Vertices = RenderMeshAdapter.Vertices(source);
+            mesh.Vertices = RenderMeshAdapter.Vertices(source, mesh.Vertices);
             renderer.UpdateVertices(mesh);
         }
         RequestFrame();
@@ -398,6 +398,7 @@ public sealed partial class D3D12Viewport : NativeControlHost, IViewportLook
         {
             _statsAt = now;
             var s = renderer.Stats;
+            MemoryLog.Renderer = renderer.MemoryText;
             StatsUpdated?.Invoke($"D3D12  {s.CpuMs:F1} ms CPU    {s.GpuMs:F2} ms GPU    {s.Draws:N0} draws    {s.Triangles / 1_000_000.0:F2} M triangles    {s.TextureBytes >> 20} MB textures    {s.AccumulatedFrames} frames");
         }
         if (more || moving) RequestFrame();
