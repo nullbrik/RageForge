@@ -138,8 +138,8 @@ public sealed partial class D3D12Renderer
 
     private void SetPass(ID3D12GraphicsCommandList list, uint x, uint y = 0, uint z = 0, uint w = 0)
     {
-        uint[] pass = [x, y, z, w];
-        list.SetGraphicsRoot32BitConstants(1, pass.AsSpan());
+        Span<uint> pass = [x, y, z, w];
+        list.SetGraphicsRoot32BitConstants(1, pass);
     }
 
     private enum StrandCut
@@ -241,8 +241,8 @@ public sealed partial class D3D12Renderer
         var rtv = _device.Targets.Cpu(t.Scene.Rtv);
         var mask = _device.Targets.Cpu(t.StrandMask.Rtv);
         var dsv = _device.Depths.Cpu(t.SceneDepth.Dsv);
-        CpuDescriptorHandle[] targets = [rtv, mask];
-        list.OMSetRenderTargets(2, targets.AsSpan(), false, dsv);
+        Span<CpuDescriptorHandle> targets = [rtv, mask];
+        list.OMSetRenderTargets(2, targets, false, dsv);
         var bg = frame.Sky.Background;
         list.ClearRenderTargetView(rtv, new Color4(Untonemapped(bg.X), Untonemapped(bg.Y), Untonemapped(bg.Z), 1f));
         list.ClearRenderTargetView(mask, new Color4(0f, 0f, 0f, 0f));
@@ -304,11 +304,15 @@ public sealed partial class D3D12Renderer
         foreach (var mesh in _drawn)
             if (mesh.Pass == MeshPass.Decal) Draw(list, mesh, alphaRef, ref draws, ref triangles);
         var eye = frame.Camera.Eye;
-        var blended = _drawn.Where(m => m.Pass == MeshPass.Blend).OrderByDescending(m => Vector3.DistanceSquared(m.Center, eye)).ToList();
+        var blended = _blended;
+        blended.Clear();
+        for (int i = 0; i < _drawn.Count; i++)
+            if (_drawn[i].Pass == MeshPass.Blend) blended.Add((_drawn[i], Vector3.DistanceSquared(_drawn[i].Center, eye), i));
         if (blended.Count > 0)
         {
+            blended.Sort(static (a, b) => b.Distance.CompareTo(a.Distance) is var order and not 0 ? order : a.Order.CompareTo(b.Order));
             list.SetPipelineState(_pipelines.Blend);
-            foreach (var mesh in blended) Draw(list, mesh, alphaRef, ref draws, ref triangles);
+            foreach (var (mesh, _, _) in blended) Draw(list, mesh, alphaRef, ref draws, ref triangles);
         }
 
         if (frame.View.View == DebugView.Wireframe)
@@ -336,8 +340,8 @@ public sealed partial class D3D12Renderer
         t.SceneDepth.Transition(list, ResourceStates.NonPixelShaderResource);
         t.Blurred.Transition(list, ResourceStates.UnorderedAccess);
         list.SetPipelineState(_pipelines.HairBlur);
-        uint[] pass = [(uint)t.Resolved.Srv, (uint)t.StrandResolved.Srv, (uint)t.SceneDepth.Srv, (uint)t.Blurred.Uav];
-        list.SetComputeRoot32BitConstants(1, pass.AsSpan());
+        Span<uint> pass = [(uint)t.Resolved.Srv, (uint)t.StrandResolved.Srv, (uint)t.SceneDepth.Srv, (uint)t.Blurred.Uav];
+        list.SetComputeRoot32BitConstants(1, pass);
         list.Dispatch((uint)(t.Width + 7) / 8, (uint)(t.Height + 7) / 8, 1);
         t.SceneDepth.Transition(list, ResourceStates.DepthWrite);
         _profiler.Pop(list);
@@ -361,8 +365,8 @@ public sealed partial class D3D12Renderer
         t.History.Transition(list, ResourceStates.UnorderedAccess);
         float weight = 1f / Math.Min(_accumCount + 1, AccumulateCap);
         list.SetPipelineState(_pipelines.Accumulate);
-        uint[] pass = [(uint)resolved.Srv, (uint)t.History.Uav, BitConverter.SingleToUInt32Bits(weight), 0];
-        list.SetComputeRoot32BitConstants(1, pass.AsSpan());
+        Span<uint> pass = [(uint)resolved.Srv, (uint)t.History.Uav, BitConverter.SingleToUInt32Bits(weight), 0];
+        list.SetComputeRoot32BitConstants(1, pass);
         list.Dispatch((uint)(t.Width + 7) / 8, (uint)(t.Height + 7) / 8, 1);
         t.History.Transition(list, ShaderRead);
         _accumCount++;
@@ -407,6 +411,7 @@ public sealed partial class D3D12Renderer
         list.ResourceBarrierTransition(back, ResourceStates.RenderTarget, ResourceStates.Present);
     }
 
+    private readonly List<(GpuMesh Mesh, float Distance, int Order)> _blended = [];
     private bool _captureRequested;
     private ID3D12Resource? _captureBuffer;
     private PlacedSubresourceFootPrint _captureLayout;

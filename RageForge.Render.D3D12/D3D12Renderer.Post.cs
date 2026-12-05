@@ -95,12 +95,12 @@ public sealed partial class D3D12Renderer
         _lumBins.Transition(list, ResourceStates.UnorderedAccess);
         adapted.Transition(list, ResourceStates.UnorderedAccess);
         list.SetPipelineState(_pipelines.LumHistogram);
-        uint[] pass = [(uint)sceneSrv, (uint)_lumBins.Uav, (uint)adapted.Uav, 0];
-        list.SetComputeRoot32BitConstants(1, pass.AsSpan());
+        Span<uint> pass = [(uint)sceneSrv, (uint)_lumBins.Uav, (uint)adapted.Uav, 0];
+        list.SetComputeRoot32BitConstants(1, pass);
         list.Dispatch((uint)(t.Width + 31) / 32, (uint)(t.Height + 31) / 32, 1);
         list.ResourceBarrierUnorderedAccessView(_lumBins.Resource);
         list.SetPipelineState(_pipelines.LumAdapt);
-        list.SetComputeRoot32BitConstants(1, pass.AsSpan());
+        list.SetComputeRoot32BitConstants(1, pass);
         list.Dispatch(1, 1, 1);
         list.ResourceBarrierUnorderedAccessView(adapted.Resource);
         _adaptValid = true;
@@ -109,16 +109,16 @@ public sealed partial class D3D12Renderer
         var bloom = t.Bloom;
         bloom[0].Transition(list, ResourceStates.UnorderedAccess);
         list.SetPipelineState(_pipelines.BloomPrefilter);
-        uint[] prefilter = [(uint)sceneSrv, (uint)bloom[0].Uav, (uint)adapted.Srv, 0];
-        list.SetComputeRoot32BitConstants(1, prefilter.AsSpan());
+        Span<uint> prefilter = [(uint)sceneSrv, (uint)bloom[0].Uav, (uint)adapted.Srv, 0];
+        list.SetComputeRoot32BitConstants(1, prefilter);
         Dispatch(list, bloom[0]);
         list.SetPipelineState(_pipelines.BloomDown);
         for (int i = 1; i < bloom.Count; i++)
         {
             bloom[i - 1].Transition(list, ResourceStates.NonPixelShaderResource);
             bloom[i].Transition(list, ResourceStates.UnorderedAccess);
-            uint[] down = [(uint)bloom[i - 1].Srv, (uint)bloom[i].Uav, 0, 0];
-            list.SetComputeRoot32BitConstants(1, down.AsSpan());
+            Span<uint> down = [(uint)bloom[i - 1].Srv, (uint)bloom[i].Uav, 0, 0];
+            list.SetComputeRoot32BitConstants(1, down);
             Dispatch(list, bloom[i]);
         }
         list.SetPipelineState(_pipelines.BloomUp);
@@ -126,8 +126,8 @@ public sealed partial class D3D12Renderer
         {
             bloom[i].Transition(list, ResourceStates.NonPixelShaderResource);
             bloom[i - 1].Transition(list, ResourceStates.UnorderedAccess);
-            uint[] up = [(uint)bloom[i].Srv, (uint)bloom[i - 1].Uav, BitConverter.SingleToUInt32Bits(1f), 0];
-            list.SetComputeRoot32BitConstants(1, up.AsSpan());
+            Span<uint> up = [(uint)bloom[i].Srv, (uint)bloom[i - 1].Uav, BitConverter.SingleToUInt32Bits(1f), 0];
+            list.SetComputeRoot32BitConstants(1, up);
             Dispatch(list, bloom[i - 1]);
         }
         bloom[0].Transition(list, ShaderRead);

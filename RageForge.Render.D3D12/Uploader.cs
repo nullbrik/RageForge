@@ -110,8 +110,8 @@ public sealed unsafe class Uploader(GraphicsDevice device, UploadRing ring, ID3D
             }, device.Resources.Cpu(uav));
             device.Retire(new DescriptorLease(device.Resources, uav));
             list.ResourceBarrierTransition(resource, ResourceStates.CopyDest, ResourceStates.UnorderedAccess, (uint)level);
-            uint[] constants = [(uint)srv, (uint)uav, w | h << 16, (uint)(level - 1)];
-            list.SetComputeRoot32BitConstants(1, constants.AsSpan());
+            Span<uint> constants = [(uint)srv, (uint)uav, w | h << 16, (uint)(level - 1)];
+            list.SetComputeRoot32BitConstants(1, constants);
             list.Dispatch((w + 7) / 8, (h + 7) / 8, 1);
             list.ResourceBarrierTransition(resource, ResourceStates.UnorderedAccess, ResourceStates.NonPixelShaderResource, (uint)level);
         }

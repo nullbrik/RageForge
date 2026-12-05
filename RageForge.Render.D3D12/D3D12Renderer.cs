@@ -33,6 +33,7 @@ public sealed partial class D3D12Renderer : IRenderer
     private readonly Dictionary<object, GpuTexture> _textures = [];
     private readonly List<GpuMesh> _meshes = [];
     private IReadOnlyList<GpuMesh> _drawn = [];
+    private readonly GpuMesh[] _solo = new GpuMesh[1];
     private readonly HashSet<RenderMesh> _posed = new(ReferenceEqualityComparer.Instance);
     private readonly Lock _pending = new();
     private readonly GpuTexture?[] _hair = new GpuTexture?[4];
@@ -170,7 +171,13 @@ public sealed partial class D3D12Renderer : IRenderer
         ApplyScene(slot);
         ApplyPose(slot);
         ApplyHair(frame.Hair);
-        _drawn = frame.View.Slot >= 0 && _meshes.Count > 0 ? [_meshes[frame.View.Slot % _meshes.Count]] : _meshes;
+        if (frame.View.Slot >= 0 && _meshes.Count > 0)
+        {
+            _solo[0] = _meshes[frame.View.Slot % _meshes.Count];
+            _drawn = _solo;
+        }
+        else
+            _drawn = _meshes;
         bool lutsChanged = ApplySkyTables(frame.Sky.Physical);
         _profiler.Pop(_list);
         if (lutsChanged) Flush(slot);
@@ -472,8 +479,8 @@ public sealed partial class D3D12Renderer : IRenderer
         list.SetComputeRootSignature(_device.RootSignature);
         list.SetComputeRootConstantBufferView(0, frameCb);
         Marker.Begin(list, "Sky view");
-        uint[] pass = [(uint)_skyView.Uav, SkyViewWidth, SkyViewHeight, 0];
-        list.SetComputeRoot32BitConstants(1, pass.AsSpan());
+        Span<uint> pass = [(uint)_skyView.Uav, SkyViewWidth, SkyViewHeight, 0];
+        list.SetComputeRoot32BitConstants(1, pass);
         list.Dispatch((SkyViewWidth + 7) / 8, (SkyViewHeight + 7) / 8, 1);
         Marker.End(list);
         list.Close();

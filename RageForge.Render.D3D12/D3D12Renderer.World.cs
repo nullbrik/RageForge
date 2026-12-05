@@ -81,6 +81,9 @@ public sealed partial class D3D12Renderer
     private int _shadowTurn;
     private (int Version, Vector3 Min, Vector3 Max)? _worldBounds;
     private double _lastCpuMs = 8;
+    private readonly List<WorldGpuBatch> _visibleBatches = [];
+    private readonly List<WorldGpuGroup> _visibleGroups = [];
+    private readonly List<(WorldGpuMesh Mesh, WorldGpuGroup? Group)> _alphaDraws = [];
 
     public event Action<object>? WorldChunkIncomplete;
 
@@ -420,7 +423,9 @@ public sealed partial class D3D12Renderer
 
     private void TrimShared(bool all)
     {
-        long spare = _worldShared.Values.Where(m => m.Refs == 0).Sum(m => m.Bytes);
+        long spare = 0;
+        foreach (var m in _worldShared.Values)
+            if (m.Refs == 0) spare += m.Bytes;
         if (!all && spare <= SpareSharedBytes) return;
         foreach (var (key, model) in _worldShared.Where(kv => kv.Value.Refs == 0).OrderBy(kv => kv.Value.ReleasedAt).ToList())
         {
@@ -717,8 +722,8 @@ public sealed partial class D3D12Renderer
     private void DrawWorld(ID3D12GraphicsCommandList list, WorldGpuMesh m, uint cascade, WorldGpuGroup? group, ref int draws, ref long triangles)
     {
         ulong cb = MeshConstants(m);
-        uint[] pass = [cascade, 0, (uint)(group?.InstanceView ?? 0), group is null ? 0u : 1u];
-        list.SetGraphicsRoot32BitConstants(1, pass.AsSpan());
+        Span<uint> pass = [cascade, 0, (uint)(group?.InstanceView ?? 0), group is null ? 0u : 1u];
+        list.SetGraphicsRoot32BitConstants(1, pass);
         list.SetGraphicsRootConstantBufferView(2, cb);
         list.SetGraphicsRootConstantBufferView(4, cb + 256);
         uint indexBytes = m.IndexCount * (m.ShortIndices ? 2u : 4u);
@@ -1014,12 +1019,13 @@ public sealed partial class D3D12Renderer
         ulong worldCb = _ring.Constants(wc);
         list.SetGraphicsRootConstantBufferView(3, worldCb);
 
-        TargetTexture[] targets = [t.Scene, _gAlbedo!, _gNormal!, _gSpecular!];
+        Span<TargetTexture> targets = [t.Scene, _gAlbedo!, _gNormal!, _gSpecular!];
         foreach (var target in targets) target.Transition(list, ResourceStates.RenderTarget);
         t.SceneDepth.Transition(list, ResourceStates.DepthWrite);
-        var rtvs = targets.Select(x => _device.Targets.Cpu(x.Rtv)).ToArray();
+        Span<CpuDescriptorHandle> rtvs = stackalloc CpuDescriptorHandle[4];
+        for (int i = 0; i < rtvs.Length; i++) rtvs[i] = _device.Targets.Cpu(targets[i].Rtv);
         var dsv = _device.Depths.Cpu(t.SceneDepth.Dsv);
-        list.OMSetRenderTargets((uint)rtvs.Length, rtvs.AsSpan(), false, dsv);
+        list.OMSetRenderTargets((uint)rtvs.Length, rtvs, false, dsv);
         var bg = frame.Sky.Background;
         list.ClearRenderTargetView(rtvs[0], new Color4(bg.X, bg.Y, bg.Z, 1f));
         for (int i = 1; i < rtvs.Length; i++) list.ClearRenderTargetView(rtvs[i], new Color4(0f, 0f, 0f, 0f));
@@ -1031,8 +1037,10 @@ public sealed partial class D3D12Renderer
         var planes = CullingMath.FrustumPlanes(camera.View * camera.Projection(aspect));
         var visibility = world.Visibility;
         float small = world.SmallDistance;
-        var visibleBatches = new List<WorldGpuBatch>();
-        var visibleGroups = new List<WorldGpuGroup>();
+        var visibleBatches = _visibleBatches;
+        var visibleGroups = _visibleGroups;
+        visibleBatches.Clear();
+        visibleGroups.Clear();
         foreach (var chunk in _worldChunks.Values)
         {
             foreach (var b in chunk.Batches)
@@ -1079,17 +1087,18 @@ public sealed partial class D3D12Renderer
         if (world.Water)
         {
             Use(pipelines.Water);
-            uint[] plane = [0, 0, 0, 0];
-            list.SetGraphicsRoot32BitConstants(1, plane.AsSpan());
+            Span<uint> plane = [0, 0, 0, 0];
+            list.SetGraphicsRoot32BitConstants(1, plane);
             list.DrawInstanced(6, 1, 0, 0);
             if (_waterView >= 0 && _waterCount > 0)
             {
-                uint[] mesh = [(uint)_waterView, 1, 0, 0];
-                list.SetGraphicsRoot32BitConstants(1, mesh.AsSpan());
+                Span<uint> mesh = [(uint)_waterView, 1, 0, 0];
+                list.SetGraphicsRoot32BitConstants(1, mesh);
                 list.DrawInstanced(_waterCount, 1, 0, 0);
             }
         }
-        var alpha = new List<(WorldGpuMesh Mesh, WorldGpuGroup? Group)>();
+        var alpha = _alphaDraws;
+        alpha.Clear();
         foreach (var b in visibleBatches)
             if (b.Mesh.Blend && !b.Mesh.Decal) alpha.Add((b.Mesh, null));
         foreach (var g in visibleGroups)
@@ -1103,8 +1112,8 @@ public sealed partial class D3D12Renderer
         if (night > 0.01f && _spriteView >= 0 && _spriteCount > 0)
         {
             Use(pipelines.Sprites);
-            uint[] pass = [(uint)_spriteView, 0, 0, 0];
-            list.SetGraphicsRoot32BitConstants(1, pass.AsSpan());
+            Span<uint> pass = [(uint)_spriteView, 0, 0, 0];
+            list.SetGraphicsRoot32BitConstants(1, pass);
             list.DrawInstanced(6, _spriteCount, 0, 0);
         }
         if (world.LightScale > 0f && _volumeCount[0] + _volumeCount[1] > 0)
@@ -1118,8 +1127,8 @@ public sealed partial class D3D12Renderer
             for (int slot = 0; slot < 2; slot++)
             {
                 if (_volumeCount[slot] == 0) continue;
-                uint[] pass = [(uint)_volumeShapeView[slot], (uint)slot, (uint)_volumeLightView[slot], 0];
-                list.SetGraphicsRoot32BitConstants(1, pass.AsSpan());
+                Span<uint> pass = [(uint)_volumeShapeView[slot], (uint)slot, (uint)_volumeLightView[slot], 0];
+                list.SetGraphicsRoot32BitConstants(1, pass);
                 list.IASetIndexBuffer(new IndexBufferView(_volumeIndices[slot]!.GPUVirtualAddress, _volumeIndexCount[slot] * 2, Format.R16_UInt));
                 list.DrawIndexedInstanced(_volumeIndexCount[slot], _volumeCount[slot], 0, 0, 0);
                 draws++;
