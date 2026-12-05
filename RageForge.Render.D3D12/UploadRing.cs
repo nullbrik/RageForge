@@ -66,9 +66,12 @@ public sealed unsafe class UploadRing : IDisposable
 
     public UploadAllocation Allocate(ulong size, ulong alignment = 256)
     {
-        if (!TryAllocate(size, alignment, out var allocation))
-            throw new InvalidOperationException("Upload ring allocation failed.");
-        return allocation;
+        if (TryAllocate(size, alignment, out var allocation)) return allocation;
+        var buffer = _device.CreateBuffer(Math.Max(size, 256), HeapType.Upload, ResourceStates.GenericRead);
+        void* mapped;
+        buffer.Map(0, null, &mapped).CheckError();
+        _device.Retire(buffer);
+        return new UploadAllocation(buffer, 0, (byte*)mapped, buffer.GPUVirtualAddress);
     }
 
     public ulong Constants<T>(in T value) where T : unmanaged
