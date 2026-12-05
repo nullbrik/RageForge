@@ -98,7 +98,7 @@ public static class RenderMeshAdapter
             Paint = m.Paint is { } p ? new PaintLook(p.Metal, p.Roughness, p.ClearCoat, p.ClearCoatRoughness, p.FlakeCoverage, p.FlakeSize, p.FlakeOrientation, p.FilmThickness, p.FilmIor, p.Sheen, p.Wear) { Painted = p.Painted, Lamps = p.Lamps } : null,
             Strand = m.Strands ? Strand(m) : null,
             Wear = uv is not null && m.Wear is { } wear && Texture(wear.Table, textures) is { } table && m.Colors is { } colors && colors.Length == 4 * vc
-                ? new PartWearLook(table, Texture(wear.Mask, textures), Texture(wear.Primer, textures), Texture(wear.Detail, textures), wear.Levels)
+                ? new PartWearLook(table, Texture(wear.Mask, textures), Texture(wear.Primer, textures), Texture(wear.Detail, textures), wear.Levels) { Dust = Texture(wear.Dust, textures), Material = Texture(wear.Material, textures) }
                 : null,
         };
         return new RenderMesh { Vertices = Vertices(m), Indices = [.. m.Indices], Material = material, Source = m };

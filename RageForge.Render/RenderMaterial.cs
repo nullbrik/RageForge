@@ -44,6 +44,9 @@ public sealed record PaintOverrideLook(Vector3? Colour, PaintLook? Finish, float
 
 public sealed record PartWearLook(RenderTexture Table, RenderTexture? Mask, RenderTexture? Primer, RenderTexture? Detail, bool Levels)
 {
+    public RenderTexture? Dust { get; init; }
+    public RenderTexture? Material { get; init; }
+
     public static float Code(PartWearLook wear, PaintOverrideLook? over) =>
         (over?.ConfigWear ?? true) && wear.Levels ? -1f - Math.Clamp(over?.Primer ?? 0f, 0f, 1f) : Math.Clamp(over?.Wear ?? 0f, 0f, 1f);
 }

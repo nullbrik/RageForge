@@ -26,6 +26,9 @@
 #define WP_W2_START 34
 #define WP_W2_WIDTH 38
 #define WP_W2_DIVISOR 42
+#define WP_EDGE_INTENSITY 46
+#define WP_EDGE_START 47
+#define WP_EDGE_END 48
 #define WP_COAT_LOSS 49
 #define WP_TINT 50
 #define WP_TINT_ROW 53
@@ -33,6 +36,9 @@
 #define WP_PRIMER_SURFACE 55
 #define WP_TONE 59
 #define WP_OWN_ROW 65
+#define WP_DUST 66
+#define WP_PART_COAT 82
+#define WP_PART_COAT_ROUGH 83
 
 struct WearLayers
 {
@@ -51,6 +57,11 @@ struct WearLayers
     bool Tone;
     float ToneGreen;
     float3 ToneAmount;
+    float DustRough;
+    float DustCoat;
+    float DustSign;
+    float PartCoat;
+    float PartCoatRough;
 };
 
 float WearParam(int id, int column)
@@ -75,6 +86,27 @@ float WearW2Term(float x, float st, float wd, float dv)
     if (y <= 0.0) return 0.0;
     if (wd <= 0.0 || dv <= 0.0) return 1.0;
     return saturate(y / (wd * dv));
+}
+
+float WearLevelSum(float3 m, float3 col, int id)
+{
+    float s = 0.0;
+    [unroll] for (int c = 0; c < 3; c++)
+        s += WearGamma(saturate(col[c] * (m[c] * WearParam(id, WP_SCALE + c) + WearParam(id, WP_BIAS + c))), WearParam(id, WP_GAMMA + c));
+    return s;
+}
+
+float WearEdge(float x, int id)
+{
+    float es = WearParam(id, WP_EDGE_START);
+    float d = WearParam(id, WP_EDGE_END) - es;
+    if (d <= 0.0) return x > es ? 1.0 : 0.0;
+    return saturate((x - es) / d);
+}
+
+uint WearByte(int id, int column)
+{
+    return uint(WearParam(id, column) * 255.0 + 0.5);
 }
 
 float WearThreshold(float a)
@@ -110,7 +142,7 @@ float3 WearHsvToRgb(float3 c)
     return c.z * lerp(1.0, k, c.y);
 }
 
-WearLayers PartWear(float2 uv, float4 raw)
+WearLayers PartWear(float2 uv, float4 raw, float3 world, inout float3 n)
 {
     WearLayers o = (WearLayers)0;
     o.Base = 1.0;
@@ -119,10 +151,15 @@ WearLayers PartWear(float2 uv, float4 raw)
     float2 wearDy = ddy(wearUv);
     float2 uvDx = ddx(uv);
     float2 uvDy = ddy(uv);
+    float3 dp1 = ddx(world);
+    float3 dp2 = ddy(world);
     bool hasMask = HasFlag(DrawFlags, DRAW_WEAR_MASK);
     bool hasDetail = HasFlag(DrawFlags, DRAW_WEAR_DETAIL);
     bool fromParts = WearSettings.x < 0.0;
     int id = int(floor(raw.a * 255.0 + 0.5));
+    o.PartCoat = WearParam(id, WP_PART_COAT);
+    o.PartCoatRough = WearParam(id, WP_PART_COAT_ROUGH);
+    float2 matBlend = HasFlag(DrawFlags, DRAW_WEAR_MATERIAL) ? Tex2D(WearMaterialTex).SampleGrad(AnisoWrap, uv, uvDx, uvDy).rg : 0.5;
     float amount = WearSettings.x;
     if (amount < 0.0) amount = WearParam(id, WP_AMOUNT);
     if (amount <= 0.0) return o;
@@ -142,6 +179,7 @@ WearLayers PartWear(float2 uv, float4 raw)
     float3 primerColour = 0.2;
     float primerRough = 0.6;
     float primerMetal = 0.0;
+    float3 dustGain = 0.0;
     if (hasMask)
     {
         float3 m = Tex2D(WearMaskTex).SampleGrad(AnisoWrap, wearUv, wearDx, wearDy).rgb;
@@ -169,6 +207,24 @@ WearLayers PartWear(float2 uv, float4 raw)
                 w2s += WearW2Term(ml[c2], WearParam(id, WP_W2_START + c2), WearParam(id, WP_W2_WIDTH + c2), WearParam(id, WP_W2_DIVISOR + c2));
             float w2d = WearW2Term(d4, WearParam(id, WP_W2_START + 3), WearParam(id, WP_W2_WIDTH + 3), WearParam(id, WP_W2_DIVISOR + 3));
             w2 = WearParam(id, WP_TINT_ROW) > 0.5 ? max(saturate(w2s), w2d) : 0.0;
+            float ei = WearParam(id, WP_EDGE_INTENSITY);
+            float3 st0 = cross(dp2, n) * uvDx.x + cross(n, dp1) * uvDy.x;
+            float3 sb0 = cross(dp2, n) * uvDx.y + cross(n, dp1) * uvDy.y;
+            float3 sto = st0 - n * dot(n, st0);
+            if (ei > 0.0 && ml.x + ml.y + ml.z > 0.0 && dot(sto, sto) > 1e-20)
+            {
+                float fl = max(length(wearDx), length(wearDy));
+                float3 mx = Tex2D(WearMaskTex).SampleGrad(AnisoWrap, wearUv + float2(fl, 0.0), wearDx, wearDy).rgb;
+                float3 my = Tex2D(WearMaskTex).SampleGrad(AnisoWrap, wearUv + float2(0.0, fl), wearDx, wearDy).rgb;
+                float e0 = WearEdge(saturate(ml.x + ml.y + ml.z), id);
+                float ex = WearEdge(saturate(WearLevelSum(mx, raw.rgb, id)), id);
+                float ey = WearEdge(saturate(WearLevelSum(my, raw.rgb, id)), id);
+                float2 g = 0.01 * float2(ex - e0, ey - e0) / (fl + 1.0e-4) * ei;
+                float3 et = normalize(sto);
+                float3 eb = cross(n, et);
+                if (dot(eb, sb0) < 0.0) eb = -eb;
+                n = normalize(n + et * g.x + eb * g.y);
+            }
             tint = pow(float3(WearParam(id, WP_TINT), WearParam(id, WP_TINT + 1), WearParam(id, WP_TINT + 2)), 2.2);
             float3 t = WearParam(id, WP_PRIMER_ON_MASK) > 0.5 ? m : pm;
             float cross = WearParam(id, WP_PRIMER_CROSS);
@@ -186,9 +242,25 @@ WearLayers PartWear(float2 uv, float4 raw)
             float gw = max(WearParam(id, WP_PRIMER_GRADIENT_WIDTH), 1.0 / 255.0);
             float pu = clamp((saturate(levels) - gs) / gw, 0.004, 0.996);
             primerColour = WearRow(pu, WEAR_PRIMER_ROWS + id).rgb;
-            primerMetal = lerp(WearParam(id, WP_PRIMER_SURFACE), WearParam(id, WP_PRIMER_SURFACE + 1), 0.5);
-            primerRough = lerp(WearParam(id, WP_PRIMER_SURFACE + 2), WearParam(id, WP_PRIMER_SURFACE + 3), 0.5);
+            primerMetal = lerp(WearParam(id, WP_PRIMER_SURFACE), WearParam(id, WP_PRIMER_SURFACE + 1), matBlend.x);
+            primerRough = lerp(WearParam(id, WP_PRIMER_SURFACE + 2), WearParam(id, WP_PRIMER_SURFACE + 3), matBlend.y);
             o.CoatLoss = (k + w3) * 10.0 * WearParam(id, WP_COAT_LOSS);
+            if (HasFlag(DrawFlags, DRAW_WEAR_DUST))
+            {
+                float til = WearParam(id, WP_DUST) * 50.0;
+                float dk = til / WEAR_TILING;
+                float3 dm = Tex2D(WearDustTex).SampleGrad(AnisoWrap, uv * til, wearDx * dk, wearDy * dk).rgb;
+                float dr = dm.r * WearParam(id, WP_DUST + 1);
+                float db = dm.b * WearParam(id, WP_DUST + 2);
+                float dg = saturate((WearParam(id, WP_DUST + 5) * raw.g + WearParam(id, WP_DUST + 6)) * dm.g);
+                uint lo = WearByte(id, WP_DUST + 14);
+                uint hi = WearByte(id, WP_DUST + 15);
+                o.DustCoat = saturate(float(lo & 1u) * dr + float((lo >> 3u) & 1u) * db + dg) * 10.0 * WearParam(id, WP_DUST + 10);
+                o.DustRough = saturate(float((lo >> 2u) & 1u) * dr + float((lo >> 5u) & 1u) * db + float((hi >> 2u) & 1u) * dg);
+                dustGain = float3(WearParam(id, WP_DUST + 7), WearParam(id, WP_DUST + 8), WearParam(id, WP_DUST + 9));
+                float ga = (WearParam(id, WP_DUST + 3) * raw.g + WearParam(id, WP_DUST + 4)) * dm.g;
+                o.DustSign = clamp((2.0 * WearParam(id, WP_DUST + 11) - 1.0) * dr + ga + (2.0 * WearParam(id, WP_DUST + 13) - 1.0) * db, -1.0, 1.0);
+            }
             o.Tone = hasDetail;
         }
         else
@@ -207,6 +279,10 @@ WearLayers PartWear(float2 uv, float4 raw)
     o.PrimerColour = primerColour;
     o.PrimerRough = primerRough;
     o.PrimerMetal = primerMetal;
+    float layered = dot(dustGain, float3(o.Base, w3, k));
+    o.DustRough *= layered;
+    o.DustCoat *= o.Base * dustGain.x;
+    o.DustSign *= layered;
     if (o.Tone)
     {
         float3 a0 = float3(WearParam(id, WP_TONE), WearParam(id, WP_TONE + 1), WearParam(id, WP_TONE + 2));
@@ -238,6 +314,12 @@ float3 WearAlbedo(float3 albedo, WearLayers w)
             hsv.z = 1.0 - (1.0 - hsv.z) * f;
             hsv.y *= f;
         }
+        if (w.DustSign != 0.0)
+        {
+            float q = w.DustSign * w.ToneAmount.x;
+            hsv.z = 1.0 - (1.0 - q) * (1.0 - hsv.z);
+            hsv.y *= 1.0 - q;
+        }
         a = WearHsvToRgb(saturate(hsv));
     }
     return a;
@@ -245,7 +327,15 @@ float3 WearAlbedo(float3 albedo, WearLayers w)
 
 float WearRough(float rough, WearLayers w)
 {
-    return w.On ? clamp(rough * w.Base + w.FirstRough * w.First + w.PrimerRough * w.Primer, 0.04, 1.0) : rough;
+    if (!w.On) return rough;
+    rough = clamp(rough * w.Base + w.FirstRough * w.First + w.PrimerRough * w.Primer, 0.04, 1.0);
+    return clamp(rough + w.DustRough, 0.04, 1.0);
+}
+
+float WearCoat(float coat, WearLayers w)
+{
+    if (!w.On) return coat;
+    return saturate(max(coat - w.CoatLoss, 0.0) - w.DustCoat);
 }
 
 float WearMetal(float metal, WearLayers w)

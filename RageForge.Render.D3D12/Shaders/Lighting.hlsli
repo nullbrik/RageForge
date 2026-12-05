@@ -423,6 +423,23 @@ float PaintWear(float3 n)
     return smoothstep(edge - 0.08, edge + 0.08, m * 0.85 + low);
 }
 
+float3 ClearCoatLayer(float3 color, float3 n, float3 v, float3 l, float sun, float coat, float roughness)
+{
+    float ndv = max(dot(n, v), 0.0001);
+    float ndl = max(dot(n, l), 0.0);
+    float3 h = normalize(l + v);
+    float cr = clamp(roughness, 0.03, 1.0);
+    float a2 = cr * cr * cr * cr;
+    float ndh = max(dot(n, h), 0.0);
+    float dd = ndh * ndh * (a2 - 1.0) + 1.0;
+    float d = a2 / (3.14159 * dd * dd);
+    float fh = 0.04 + 0.96 * pow(1.0 - max(dot(h, v), 0.0), 5.0);
+    float fv = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
+    float spec = d * fh / max(4.0 * ndv, 0.001);
+    float3 env = EnvironmentAround(reflect(-v, n), cr) * (Studio() ? ModelAmbient : 1.0);
+    return color * (1.0 - fv * coat) + coat * (LightColour.rgb * 3.0 * spec * ndl * sun + env * fv);
+}
+
 float3 PaintCoatColour(float3 color, float3 albedo, float3 n, float3 v, float3 l, float sun, float wear, float clearCoat, float pearl)
 {
     float ndv = max(dot(n, v), 0.0001);
@@ -447,19 +464,7 @@ float3 PaintCoatColour(float3 color, float3 albedo, float3 n, float3 v, float3 l
         color += (albedo + 0.25) * LightColour.rgb * glint * 4.0 * sun * ndl * (1.0 - wear);
     }
     float coat = clearCoat * (1.0 - wear);
-    if (coat > 0.0)
-    {
-        float cr = clamp(PaintCoat.y, 0.03, 1.0);
-        float a2 = cr * cr * cr * cr;
-        float ndh = max(dot(n, h), 0.0);
-        float dd = ndh * ndh * (a2 - 1.0) + 1.0;
-        float d = a2 / (3.14159 * dd * dd);
-        float fh = 0.04 + 0.96 * pow(1.0 - max(dot(h, v), 0.0), 5.0);
-        float fv = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
-        float spec = d * fh / max(4.0 * ndv, 0.001);
-        float3 env = EnvironmentAround(reflect(-v, n), cr) * (Studio() ? ModelAmbient : 1.0);
-        color = color * (1.0 - fv * coat) + coat * (LightColour.rgb * 3.0 * spec * ndl * sun + env * fv);
-    }
+    if (coat > 0.0) color = ClearCoatLayer(color, n, v, l, sun, coat, PaintCoat.y);
     if (PaintFilm.z > 0.0)
         color += PaintFilm.z * pearl * pow(1.0 - ndv, 4.0) * 0.3 * SkyAround(n) * albedo;
     return color;

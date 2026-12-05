@@ -47,6 +47,8 @@ public enum DrawFlags : uint
     Wear = 512,
     WearMask = 1024,
     WearDetail = 2048,
+    WearDust = 4096,
+    WearMaterial = 8192,
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -147,7 +149,7 @@ public struct DrawConstants
     public uint WearMaskTex;
     public uint WearPrimerTex;
     public uint WearDetailTex;
-    public uint WearPad1;
-    public uint WearPad2;
+    public uint WearDustTex;
+    public uint WearMaterialTex;
     public Vector4 WearSettings;
 }

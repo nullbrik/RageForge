@@ -263,7 +263,7 @@ float4 ShadeSurface(MeshOut i, float4 pixel, out float outAlpha)
     if (HasFlag(DrawFlags, DRAW_NORMAL)) n = Perturb(n, i.World - EyePos.xyz, i.Uv);
 
     WearLayers wear = (WearLayers)0;
-    if (HasFlag(DrawFlags, DRAW_WEAR)) wear = PartWear(i.Uv, i.Raw);
+    if (HasFlag(DrawFlags, DRAW_WEAR)) wear = PartWear(i.Uv, i.Raw, i.World, n);
     bool studioShade = skin || Studio() && !strandMesh;
     if (!studioShade) albedo = WearAlbedo(albedo, wear);
 
@@ -329,7 +329,12 @@ float4 ShadeSurface(MeshOut i, float4 pixel, out float outAlpha)
             float3 sheenAmbient = sheen * (0.2 + 0.8 * pow(1.0 - ndv, 3.0)) * SkyAround(n) * 0.5;
             color = color * (1.0 - 0.25 * saturate(max(sheen.r, max(sheen.g, sheen.b)))) + sheenDirect + sheenAmbient;
         }
-        if (painted) color = PaintCoatColour(color, albedo, n, v, key, sun, paintWorn, max(PaintCoat.x - wear.CoatLoss, 0.0), wear.On ? wear.Base : 1.0);
+        if (painted) color = PaintCoatColour(color, albedo, n, v, key, sun, paintWorn, WearCoat(PaintCoat.x, wear), wear.On ? wear.Base : 1.0);
+        else if (wear.PartCoat > 0.0)
+        {
+            float partCoat = WearCoat(wear.PartCoat, wear);
+            if (partCoat > 0.0) color = ClearCoatLayer(color, n, v, key, sun, partCoat, wear.PartCoatRough);
+        }
     }
     if (HasFlag(DrawFlags, DRAW_LAMPS) && PaintLampSettings.x > 0.5 && (AlphaModeId == ALPHA_OPAQUE || AlphaModeId == ALPHA_CUTOUT))
     {

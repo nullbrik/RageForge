@@ -366,6 +366,8 @@ public sealed partial class D3D12Renderer : IRenderer
         var wearMask = m.Wear is { } wm ? Texture(wm.Mask, used) : null;
         var wearPrimer = m.Wear is { } wp ? Texture(wp.Primer, used) : null;
         var wearDetail = m.Wear is { } wd ? Texture(wd.Detail, used) : null;
+        var wearDust = m.Wear is { } wu ? Texture(wu.Dust, used) : null;
+        var wearMaterial = m.Wear is { } wa ? Texture(wa.Material, used) : null;
         var layers = new GpuTexture?[4];
         int layerCount = 0;
         for (int k = 0; k < Math.Min(4, m.TerrainLayers.Length); k++)
@@ -387,6 +389,8 @@ public sealed partial class D3D12Renderer : IRenderer
             flags |= DrawFlags.Wear;
             if (wearMask is not null) flags |= DrawFlags.WearMask;
             if (wearDetail is not null) flags |= DrawFlags.WearDetail;
+            if (wearDust is not null && wearMask is not null) flags |= DrawFlags.WearDust;
+            if (wearMaterial is not null) flags |= DrawFlags.WearMaterial;
         }
         if (m.Decal) flags |= DrawFlags.Decal;
         var alpha = albedo is null && m.Alpha is AlphaMode.Coverage or AlphaMode.Blend ? AlphaMode.Opaque : m.Alpha;
@@ -435,6 +439,8 @@ public sealed partial class D3D12Renderer : IRenderer
             WearMaskTex = (uint)(wearMask?.Srv ?? 0),
             WearPrimerTex = (uint)(wearPrimer?.Srv ?? wearMask?.Srv ?? 0),
             WearDetailTex = (uint)(wearDetail?.Srv ?? 0),
+            WearDustTex = (uint)(wearDust?.Srv ?? 0),
+            WearMaterialTex = (uint)(wearMaterial?.Srv ?? 0),
             TerrainTex = new UInt4((uint)(layers[0]?.Srv ?? 0), (uint)(layers[1]?.Srv ?? layers[0]?.Srv ?? 0), (uint)(layers[2]?.Srv ?? layers[0]?.Srv ?? 0), (uint)(layers[3]?.Srv ?? layers[2]?.Srv ?? layers[0]?.Srv ?? 0)),
         };
         var (min, max) = mesh.Bounds();

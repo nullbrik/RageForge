@@ -20,6 +20,8 @@
 #define DRAW_WEAR 512u
 #define DRAW_WEAR_MASK 1024u
 #define DRAW_WEAR_DETAIL 2048u
+#define DRAW_WEAR_DUST 4096u
+#define DRAW_WEAR_MATERIAL 8192u
 
 #define SHADING_DEFAULT 0u
 #define SHADING_METAL_ROUGH 1u
@@ -129,8 +131,8 @@ cbuffer DrawConstants : register(b2)
     uint WearMaskTex;
     uint WearPrimerTex;
     uint WearDetailTex;
-    uint WearPad1;
-    uint WearPad2;
+    uint WearDustTex;
+    uint WearMaterialTex;
     float4 WearSettings;
 };
 
