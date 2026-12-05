@@ -27,8 +27,6 @@ static class HairCommands
         Console.WriteLine("        Write a character's hair as line strands (.glb), optionally Alembic curves (.abc), plus a Blender import script");
     }
 
-    private static string? Option(string[] rest, string name) => Array.IndexOf(rest, name) is var i and >= 0 && i + 1 < rest.Length ? rest[i + 1] : null;
-
     private static HairContextKind Context(string[] rest) =>
         Option(rest, "--context") is { } c && Enum.TryParse<HairContextKind>(c, true, out var kind) ? kind : HairContextKind.Dry;
 

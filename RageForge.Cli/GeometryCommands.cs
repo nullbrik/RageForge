@@ -40,12 +40,6 @@ static partial class GeometryCommands
         }
     }
 
-    private static (Vector2 Centre, float Radius)? Area(string[] args, int at) =>
-        args.Length >= at + 3 && float.TryParse(args[at], CultureInfo.InvariantCulture, out float x)
-        && float.TryParse(args[at + 1], CultureInfo.InvariantCulture, out float y)
-        && float.TryParse(args[at + 2], CultureInfo.InvariantCulture, out float radius)
-            ? (new Vector2(x, y), radius) : null;
-
     private static Dictionary<uint, string> ModelNames(IReadOnlyList<IndexEntry> index)
     {
         var names = new Dictionary<uint, string>();

@@ -64,12 +64,6 @@ static class VehicleCommands
         finally { RageForge.Gta6.Rpf9.TocCipher.Shutdown(); }
     }
 
-    private static string? Option(string[] rest, string name)
-    {
-        int i = Array.IndexOf(rest, name);
-        return i >= 0 && i + 1 < rest.Length ? rest[i + 1] : null;
-    }
-
     private static uint[]? Hashes(VehicleLibrary l, string? list) => list?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(l.PartHash).ToArray();
 
     private static int Glb(VehicleLibrary l, string name, string output, string[] rest)

@@ -50,8 +50,6 @@ static class StoryCommands
         Console.WriteLine("  rageforge camera-lens <gameRoot> <cin@scene> <out.json>    Camera clips of a scene sampled per frame with field of view, f-number and focus distance");
     }
 
-    private static string? Option(string[] args, string name) => Array.IndexOf(args, name) is var i and >= 0 && i + 1 < args.Length ? args[i + 1] : null;
-
     private static int Guard(Func<int> run)
     {
         try

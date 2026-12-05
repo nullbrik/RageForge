@@ -56,17 +56,6 @@ static partial class MetaCommands
         Console.WriteLine("  Filters: --name <regex> --exclude <regex> --id <hex,..> --min-size <bytes> --limit <n> --ndjson");
     }
 
-    private static string? Option(string[] args, string name)
-    {
-        int i = Array.IndexOf(args, name);
-        return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
-    }
-
-    private static bool Flag(string[] args, string name) => args.Contains(name);
-
-    private static int? IntOption(string[] args, string name) =>
-        Option(args, name) is { } v && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out int n) ? n : null;
-
     private static List<IndexEntry> Load(string root)
     {
         RageForge.Gta6.Rpf9.TocCipher.Use(root);

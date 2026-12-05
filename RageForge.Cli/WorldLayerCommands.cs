@@ -42,12 +42,6 @@ static partial class WorldLayerCommands
         }
     }
 
-    private static (Vector2 Centre, float Radius)? Area(string[] args, int at) =>
-        args.Length >= at + 3 && float.TryParse(args[at], System.Globalization.CultureInfo.InvariantCulture, out float x)
-        && float.TryParse(args[at + 1], System.Globalization.CultureInfo.InvariantCulture, out float y)
-        && float.TryParse(args[at + 2], System.Globalization.CultureInfo.InvariantCulture, out float radius)
-            ? (new Vector2(x, y), radius) : null;
-
     private static (byte, byte, byte) Colour(string key)
     {
         uint h = RageForge.Core.Hashing.Joaat.Hash(key);

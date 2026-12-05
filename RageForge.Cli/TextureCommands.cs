@@ -75,12 +75,6 @@ static class TextureCommands
         return 0;
     }
 
-    private static string? Option(string[] args, string name)
-    {
-        int i = Array.IndexOf(args, name);
-        return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
-    }
-
     private static int Gaps(string root, string? output, string? json)
     {
         var catalog = TextureCatalog.Build(root);
