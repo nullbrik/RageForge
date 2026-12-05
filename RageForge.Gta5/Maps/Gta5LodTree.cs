@@ -6,11 +6,17 @@ namespace RageForge.Gta5.Maps;
 
 public readonly record struct Gta5LodNode(int Id, int Parent, Vector3 Position, float LodDistance, float ChildLodDistance, int ChildCount)
 {
-    public static Gta5LodNode From(int id, int parent, Gta5MapEntity e, float archetypeLodDistance)
+    public static Gta5LodNode From(int id, int parent, Gta5MapEntity e, float archetypeLodDistance) =>
+        From(id, parent, e.Position, e.LodDistance, e.ChildLodDistance, e.ChildCount, archetypeLodDistance);
+
+    public static Gta5LodNode From(int id, int parent, RageForge.Rage.World.Placement p, float archetypeLodDistance) =>
+        From(id, parent, p.Position, p.LodDistance, p.ChildLodDistance, p.ChildCount, archetypeLodDistance);
+
+    private static Gta5LodNode From(int id, int parent, Vector3 position, float lodDistance, float childLodDistance, int children, float archetypeLodDistance)
     {
-        float lod = e.LodDistance > 0 ? e.LodDistance : archetypeLodDistance;
-        float child = e.ChildLodDistance < 0 ? lod * 0.5f : e.ChildLodDistance;
-        return new Gta5LodNode(id, parent, e.Position, lod, child, e.ChildCount);
+        float lod = lodDistance > 0 ? lodDistance : archetypeLodDistance;
+        float child = childLodDistance < 0 ? lod * 0.5f : childLodDistance;
+        return new Gta5LodNode(id, parent, position, lod, child, children);
     }
 }
 

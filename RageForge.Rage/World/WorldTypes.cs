@@ -29,12 +29,22 @@ public sealed record Placement
     public uint Flags { get; init; }
     public ulong Guid { get; init; }
     public uint Tint { get; init; }
+    public int ChildCount { get; init; }
 
     public Matrix4x4 Transform =>
         Matrix4x4.CreateScale(Scale) * Matrix4x4.CreateFromQuaternion(Orientation) * Matrix4x4.CreateTranslation(Position);
 }
 
-public sealed record MapPlacements(uint Name, uint ParentName, IReadOnlyList<Placement> Placements);
+public sealed record MapPlacements(uint Name, uint ParentName, IReadOnlyList<Placement> Placements)
+{
+    public uint Flags { get; init; }
+    public uint ContentFlags { get; init; }
+    public Vector3 StreamingMin { get; init; }
+    public Vector3 StreamingMax { get; init; }
+    public Vector3 EntitiesMin { get; init; }
+    public Vector3 EntitiesMax { get; init; }
+    public int SkippedEntities { get; init; }
+}
 
 public enum ArchetypeAsset : byte
 {
@@ -58,6 +68,9 @@ public sealed record Archetype
     public ArchetypeAsset Asset { get; init; }
     public uint AssetName { get; init; }
     public uint Flags { get; init; }
+    public uint? ActiveHours { get; init; }
+
+    public bool IsActiveAt(int hour) => ActiveHours is not { } hours || hour < 0 || hour > 23 || ((hours >> hour) & 1) != 0;
 }
 
 public readonly record struct PlacementRef(int File, int Index);

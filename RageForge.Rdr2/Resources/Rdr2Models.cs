@@ -4,7 +4,7 @@ using RageForge.Rdr2.Names;
 
 namespace RageForge.Rdr2.Resources;
 
-public sealed record Rdr2Part(string Name, Rdr2Drawable Drawable);
+public sealed record Rdr2Part(string Name, Rdr2Drawable Drawable, uint Hash = 0);
 
 public static class Rdr2Models
 {
@@ -29,7 +29,7 @@ public static class Rdr2Models
                 {
                     if (!r.IsValid(pointers[i])) continue;
                     string name = i < hashes.Count ? names?.Find(hashes[i]) ?? $"0x{hashes[i]:X8}" : $"{stem}_{i}";
-                    parts.Add(new Rdr2Part(name, Rdr2Drawable.Read(r, pointers[i], name, allLods)));
+                    parts.Add(new Rdr2Part(name, Rdr2Drawable.Read(r, pointers[i], name, allLods), i < hashes.Count ? hashes[i] : 0));
                 }
                 return parts;
             case ".yft":

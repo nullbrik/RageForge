@@ -28,7 +28,7 @@ static partial class Rdr2Commands
                 ["find", var root, var text, ..] => Find(root, text, Count(rest, 3, 100)),
                 ["extract", var root, var path, var outDir] => Extract(root, path, outDir),
                 ["check", var root, ..] => Check(root, rest.Length >= 3 ? rest[2] : ""),
-                _ => RunResources(rest) ?? Usage(),
+                _ => RunResources(rest) ?? RunWorld(rest) ?? Usage(),
             };
         }
         catch (Exception e) when (e is InvalidDataException or InvalidOperationException or IOException or UnauthorizedAccessException or NotSupportedException)
@@ -50,6 +50,7 @@ static partial class Rdr2Commands
         Console.WriteLine("  rageforge rdr2 extract <gameRoot> <path> <outDir>      Extract a file or a whole folder");
         Console.WriteLine("  rageforge rdr2 check <gameRoot> [path]                 Read every file under a path and report failures");
         PrintResourceUsage();
+        PrintWorldUsage();
     }
 
     private static string[] Options(string[] args)

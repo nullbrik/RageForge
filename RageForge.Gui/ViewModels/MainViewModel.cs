@@ -49,11 +49,18 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
             "Double-click a map placement (ymap), or select it and press Load selected, to walk it in 3D.",
             () => Source.WorldItems,
             s => Status = s,
-            Source.Kind == GameKind.Gta5 ? (row, progress, ct) => Source.LoadWorldAsync(row, progress, ct) : null,
-            Source is Gta5Source gta5 ? async (dlc, progress, ct) => new Gta5MapStreamer(await gta5.WorldAsync(progress, ct, dlc)) : null,
-            Gta5Source.CenterOf);
+            Source.Kind is GameKind.Gta5 or GameKind.Rdr2 ? (row, progress, ct) => Source.LoadWorldAsync(row, progress, ct) : null,
+            Source switch
+            {
+                Gta5Source gta5 => async (dlc, progress, ct) => new MapStreamer(new Gta5StreamedWorld(await gta5.WorldAsync(progress, ct, dlc))),
+                Rdr2Source rdr2 => async (_, progress, ct) => new MapStreamer(await rdr2.StreamedWorldAsync(progress, ct)),
+                _ => null,
+            },
+            Source is Rdr2Source ? Rdr2Source.CenterOf : Gta5Source.CenterOf);
         if (source is Gta5Source gta5Source)
             GameWorld.HourChanged += hour => gta5Source.Hour = hour;
+        if (source is Rdr2Source rdr2Source)
+            GameWorld.HourChanged += hour => rdr2Source.Hour = hour;
         World.PropertyChanged += OnLoadingChanged;
         Peds.PropertyChanged += OnLoadingChanged;
         GameWorld.PropertyChanged += OnLoadingChanged;
@@ -194,7 +201,7 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
         Peds.Activate();
     }
 
-    public void StreamGta5From(string ymap, float cameraRadius)
+    public void StreamFrom(string ymap, float cameraRadius)
     {
         if (IsNativeWorld) return;
         IsWorldMode = true;

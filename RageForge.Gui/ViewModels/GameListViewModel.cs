@@ -21,9 +21,9 @@ public sealed partial class GameListViewModel : ViewModelBase
 
     private readonly Func<IReadOnlyList<RowItem>> _items;
     private readonly Func<RowItem, IProgress<string>, CancellationToken, Task<WorldScene>>? _load;
-    private readonly Func<bool, IProgress<string>, CancellationToken, Task<Gta5MapStreamer>>? _openStream;
+    private readonly Func<bool, IProgress<string>, CancellationToken, Task<MapStreamer>>? _openStream;
     private readonly Func<RowItem, Vector3?>? _centerOf;
-    private Gta5MapStreamer? _streamer;
+    private MapStreamer? _streamer;
     private readonly string _pending;
     private readonly Action<string> _status;
     private IReadOnlyList<RowItem> _all = [];
@@ -32,7 +32,7 @@ public sealed partial class GameListViewModel : ViewModelBase
 
     public GameListViewModel(string placeholder, string pending, Func<IReadOnlyList<RowItem>> items, Action<string> status,
         Func<RowItem, IProgress<string>, CancellationToken, Task<WorldScene>>? load = null,
-        Func<bool, IProgress<string>, CancellationToken, Task<Gta5MapStreamer>>? openStream = null,
+        Func<bool, IProgress<string>, CancellationToken, Task<MapStreamer>>? openStream = null,
         Func<RowItem, Vector3?>? centerOf = null)
     {
         _openStream = openStream;
@@ -51,8 +51,8 @@ public sealed partial class GameListViewModel : ViewModelBase
 
     public bool CanStream => _openStream is not null;
 
-    public event Action<Gta5Chunk, Scene>? ChunkReady;
-    public event Action<Gta5Chunk>? ChunkDropped;
+    public event Action<MapChunk, Scene>? ChunkReady;
+    public event Action<MapChunk>? ChunkDropped;
     public event Action<Vector3, float, float>? StreamStarted;
     public event Action<float[], IReadOnlyList<Vector4>>? WaterReady;
     public event Action<float[]>? LightsReady;
@@ -181,15 +181,15 @@ public sealed partial class GameListViewModel : ViewModelBase
             WaterReady?.Invoke(streamer.WaterTriangles, streamer.WaterHoles);
             LightsReady?.Invoke(streamer.Lights);
             ApplyWeather();
-            var center = keep?.Eye ?? (Selected is { } row ? _centerOf?.Invoke(row) : null) ?? Gta5MapStreamer.Downtown;
+            var center = keep?.Eye ?? (Selected is { } row ? _centerOf?.Invoke(row) : null) ?? streamer.DefaultCenter;
             _loadedRow = null;
             Scene = null;
             Focus = Vector4.Zero;
             IsStreaming = true;
-            if (keep is null) StreamStarted?.Invoke(center, Gta5MapStreamer.ViewRadius, StreamCameraRadius);
+            if (keep is null) StreamStarted?.Invoke(center, MapStreamer.ViewRadius, StreamCameraRadius);
             else StreamSwapped?.Invoke();
             streamer.Start(new Vector2(center.X, center.Y), keep?.Height ?? 270f);
-            _status($"World: streaming the GTA V map from {center.X:F0}, {center.Y:F0}");
+            _status($"World: streaming the {streamer.Title} map from {center.X:F0}, {center.Y:F0}");
         }
         catch (OperationCanceledException)
         {
@@ -207,7 +207,7 @@ public sealed partial class GameListViewModel : ViewModelBase
 
     public RageForge.Gta5.Maps.Gta5LodTree? LodTree => _streamer?.Tree;
 
-    private void Attach(Gta5MapStreamer streamer)
+    private void Attach(MapStreamer streamer)
     {
         if (ReferenceEquals(streamer, _streamer)) return;
         StopStreaming();

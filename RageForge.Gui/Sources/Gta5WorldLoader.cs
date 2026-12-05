@@ -137,20 +137,7 @@ public sealed class Gta5WorldLoader
                     instances.Add(new SceneInstance(m, -1, batch.Transform(i), 0, batch.LodDistance * GrassDistanceScale));
 
         int absent = counters.Unknown + counters.WithoutFile + counters.Unreadable;
-        var raw = new Scene { Models = models, Instances = instances, MissingModels = absent };
-        var groups = SceneBatcher.Groups(raw, grass.Count > 0 ? GrassGroupCell : MathF.Max(150f, batchCell), instanceAll: true);
-        var scene = new Scene
-        {
-            Models = models,
-            Instances = instances,
-            MissingModels = absent,
-            Batches = SceneBatcher.Build(raw, batchCell, textureArrays: counters.Blocks < HdBlockSize, instanceAll: true),
-            InstanceGroups = groups,
-            ModelBatches = SceneBatcher.MergeModels(raw, groups.Select(g => (g.Model, g.Tint)).Distinct()),
-        };
-        foreach (var model in models)
-            foreach (var mesh in model.Meshes)
-                mesh.ReleaseGeometry();
+        var scene = WorldSceneAssembly.Assemble(models, instances, absent, batchCell, grass.Count > 0 ? GrassGroupCell : MathF.Max(150f, batchCell), counters.Blocks < HdBlockSize);
         var stats = new Gta5SceneStats(instances.Count, models.Count, counters.Textured, counters.Untextured, counters.MissingTextures.Count,
             finite.Count - entities.Count, counters.Unknown, counters.WithoutFile, counters.Unreadable) { Timed = timed };
         return (scene, stats, entities);
@@ -303,7 +290,7 @@ public sealed class Gta5WorldLoader
         mesh.VertexTint = weights;
     }
 
-    private static ulong StableKey((string Dictionary, string Name, uint Size) id)
+    internal static ulong StableKey((string Dictionary, string Name, uint Size) id)
     {
         ulong hash = 14695981039346656037UL;
         foreach (char c in $"{id.Dictionary}|{id.Name}|{id.Size}")
@@ -431,7 +418,7 @@ public sealed class Gta5WorldLoader
         }
     }
 
-    private static TtpfFormat? Compressed(TexelFormat format) => format switch
+    internal static TtpfFormat? Compressed(TexelFormat format) => format switch
     {
         TexelFormat.Bc1 => TtpfFormat.Bc1,
         TexelFormat.Bc2 => TtpfFormat.Bc2,
@@ -442,7 +429,7 @@ public sealed class Gta5WorldLoader
         _ => null,
     };
 
-    private static (Vector3 Center, float Radius) Bounds(List<DecodedMesh> meshes)
+    internal static (Vector3 Center, float Radius) Bounds(List<DecodedMesh> meshes)
     {
         var min = new Vector3(float.MaxValue);
         var max = new Vector3(float.MinValue);
