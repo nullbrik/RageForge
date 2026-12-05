@@ -17,7 +17,7 @@ public readonly record struct Rdr2LodLight(Vector3 Direction, float Falloff, flo
 {
     public int Type => (int)((TimeAndStateFlags >> 26) & 7);
 
-    public bool IsOnAt(int hour) => (TimeAndStateFlags & 0xFFFFFF) == 0 || (TimeAndStateFlags & (1u << (hour % 24))) != 0;
+    public bool IsOnAt(int hour) => (TimeAndStateFlags & 0xFFFFFF) == 0 || (TimeAndStateFlags & (1u << (((hour % 24) + 24) % 24))) != 0;
 }
 
 public sealed record Rdr2MapLights(Rdr2DistantLight[] Distant, Rdr2LodLight[] Lod)

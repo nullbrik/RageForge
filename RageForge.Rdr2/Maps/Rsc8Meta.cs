@@ -112,7 +112,7 @@ public sealed class Rsc8Meta : IMetaDocument
     {
         if (at.Block < 0 || at.Block >= Blocks.Count) return null;
         type ??= Class(Blocks[at.Block].Struct);
-        if (type is null || at.Offset < 0 || at.Offset + type.Size > Blocks[at.Block].Data.Length) return null;
+        if (type is null || at.Offset < 0 || (long)at.Offset + type.Size > Blocks[at.Block].Data.Length) return null;
         return new Rsc8MetaObject(this, type, at);
     }
 }
@@ -135,7 +135,7 @@ public readonly struct Rsc8MetaObject
 
     private ReadOnlySpan<byte> Field(uint field, int length)
     {
-        if (Type.Field(field) is not { } f || f.Offset < 0 || f.Offset + length > Type.Size) return default;
+        if (Type.Field(field) is not { } f || f.Offset < 0 || (long)f.Offset + length > Type.Size) return default;
         return _meta.Blocks[At.Block].Data.Span.Slice(At.Offset + f.Offset, length);
     }
 
@@ -161,7 +161,7 @@ public readonly struct Rsc8MetaObject
     public Rsc8MetaObject? Struct(uint field)
     {
         if (Type.Field(field) is not { Type: Rsc8Meta.StructureType } f || _meta.Class(f.TypeName) is not { } type) return null;
-        if (f.Offset < 0 || f.Offset + type.Size > Type.Size) return null;
+        if (f.Offset < 0 || (long)f.Offset + type.Size > Type.Size) return null;
         return _meta.Object(new MetaRef(At.Block, At.Offset + f.Offset), type);
     }
 
@@ -181,6 +181,7 @@ public readonly struct Rsc8MetaObject
         while (done < result.Length && block < _meta.Blocks.Count && _meta.Blocks[block].Struct == kind)
         {
             var data = _meta.Blocks[block].Data.Span;
+            if (offset > data.Length) break;
             int take = Math.Min(result.Length - done, Math.Max(0, data.Length - offset) / size * size);
             data.Slice(offset, take).CopyTo(result.AsSpan(done));
             done += take;
