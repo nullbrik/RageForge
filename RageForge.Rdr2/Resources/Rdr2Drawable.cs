@@ -155,8 +155,10 @@ public sealed class Rdr2Drawable
         if (!streams.Has(Rdr2VertexSlot.Position))
             return null;
 
+        if (vertexCount < 0 || indexCount < 0)
+            throw new InvalidDataException($"geometry claims {vertexCount} vertices and {indexCount} indices.");
+        var raw = r.Span(indexData, ByteLength(indexCount, indexSize == 4 ? 4 : 2));
         var indices = new uint[indexCount];
-        var raw = r.Span(indexData, indexCount * (indexSize == 4 ? 4 : 2));
         for (int k = 0; k < indexCount; k++)
             indices[k] = indexSize == 4 ? BinaryPrimitives.ReadUInt32LittleEndian(raw[(k * 4)..]) : BinaryPrimitives.ReadUInt16LittleEndian(raw[(k * 2)..]);
 
@@ -182,6 +184,12 @@ public sealed class Rdr2Drawable
         };
     }
 
+    internal static int ByteLength(int count, int size)
+    {
+        long bytes = (long)count * size;
+        return bytes <= Array.MaxLength ? (int)bytes : throw new InvalidDataException($"{count} elements of {size} bytes is out of range.");
+    }
+
     private static ulong U64(ReadOnlySpan<byte> b, int o) => BinaryPrimitives.ReadUInt64LittleEndian(b[o..]);
 
     private static float F32(ReadOnlySpan<byte> b, int o) => BinaryPrimitives.ReadSingleLittleEndian(b[o..]);
@@ -194,7 +202,7 @@ public sealed class Rdr2VertexStreams(Rsc8Resource r, ulong data, Rdr2VertexForm
     private ReadOnlySpan<byte> Stream(int slot, out int size)
     {
         size = Rdr2VertexFormat.ElementSize(format.Types[slot]);
-        return r.Span(data + format.Offsets[slot], size * count);
+        return r.Span(data + format.Offsets[slot], Rdr2Drawable.ByteLength(count, size));
     }
 
     public Vector4[]? Vector4(int slot)
