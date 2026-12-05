@@ -121,7 +121,7 @@ public sealed class VehicleLights
         foreach (var m in meshes)
         {
             int n = m.Positions.Count;
-            if (m.Paint is { Painted: true } || m.Joints is not { } joints || joints.Length != 4 * n || m.Weights is not { } weights || weights.Length != 4 * n) continue;
+            if (m.Joints is not { } joints || joints.Length != 4 * n || m.Weights is not { } weights || weights.Length != 4 * n) continue;
             List<Vec2>? channels = null;
             for (int v = 0; v < n; v++)
             {
@@ -136,7 +136,7 @@ public sealed class VehicleLights
             }
             if (channels is null) continue;
             m.PaintChannels = channels;
-            m.Paint = finish;
+            m.Paint = m.Paint is { Painted: true } painted ? painted with { Lamps = finish.Lamps } : finish;
             attached++;
         }
         return attached;

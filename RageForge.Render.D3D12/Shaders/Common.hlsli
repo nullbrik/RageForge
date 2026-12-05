@@ -16,6 +16,7 @@
 #define DRAW_DECAL 32u
 #define DRAW_PAINT 64u
 #define DRAW_TERRAIN 128u
+#define DRAW_LAMPS 256u
 
 #define SHADING_DEFAULT 0u
 #define SHADING_METAL_ROUGH 1u
@@ -73,6 +74,8 @@ cbuffer FrameConstants : register(b0)
     float4 GradientSunColour;
     float4 HairBlur;
     float4 ExposureParams;
+    float4 PaintLampSettings;
+    float4 PaintLamps[16];
 };
 
 cbuffer PassConstants : register(b1)

@@ -169,6 +169,7 @@ static class VehicleCommands
         }
         if (linked.FirstOrDefault() is { } first && LightAtlas.Load(catalog, first.Clock) is { } firstAtlas)
         {
+            Console.WriteLine($"attached pattern {MetaJson.Hex(first.Name)} with {first.Lamps.Count} lamps");
             var vehicle = RageForge.Gta6.Export.Gta6VehicleExporter.Build(l, l.Models, catalog, name, new VehicleBuildOptions(), out _);
             var lampBones = first.Lamps.Select(x => x.Bone).ToHashSet();
             foreach (var bone in lampBones)
@@ -194,6 +195,24 @@ static class VehicleCommands
             Console.WriteLine($"{skinned} skinned meshes, {palettes} with a bone palette, {hits} palettes naming a lamp bone, {used.Count(lampBones.Contains)} lamp bones referenced by joints");
             var near = vehicle.Skeleton?.Bones.Where(b => b.Name.Contains("siren", StringComparison.OrdinalIgnoreCase) || b.Name.Contains("light", StringComparison.OrdinalIgnoreCase)).Select(b => $"{b.Name}={MetaJson.Hex(b.NameHash)}{(used.Contains(b.NameHash) ? "*" : "")}") ?? [];
             Console.WriteLine("light-like skeleton bones (* = used by joints): " + string.Join(" ", near));
+            int meshIndex = 0;
+            foreach (var m in vehicle.All)
+            {
+                meshIndex++;
+                if (m.Joints is not { } joints || m.Weights is not { } weights || joints.Length != 4 * m.Positions.Count || weights.Length != 4 * m.Positions.Count) continue;
+                var hit = new Dictionary<uint, int>();
+                for (int v = 0; v < m.Positions.Count; v++)
+                {
+                    int best = 0;
+                    for (int k = 1; k < 4; k++) if (weights[4 * v + k] > weights[4 * v + best]) best = k;
+                    int j = joints[4 * v + best];
+                    uint? tag = m.BonePalette is { } palette ? j < palette.Length ? palette[j] : null : vehicle.Skeleton is { } sk && j < sk.Bones.Count ? sk.Bones[j].NameHash : null;
+                    if (tag is { } t && vehicle.Skeleton?.Bones.FirstOrDefault(b => b.NameHash == t) is { } bone && (lampBones.Contains(t) || bone.Name.Contains("light", StringComparison.OrdinalIgnoreCase)))
+                        hit[t] = hit.GetValueOrDefault(t) + 1;
+                }
+                if (hit.Count == 0) continue;
+                Console.WriteLine($"mesh {meshIndex}: {m.Positions.Count} vertices, painted {m.Paint is { Painted: true }}, translucent {m.IsTranslucent}, palette {(m.BonePalette is null ? "none" : m.BonePalette.Length.ToString(CultureInfo.InvariantCulture))}, best-joint bones {string.Join(" ", hit.Select(h => $"{vehicle.Skeleton!.Bones.First(b => b.NameHash == h.Key).Name}x{h.Value}{(lampBones.Contains(h.Key) ? "(lamp)" : "")}"))}");
+            }
             Console.WriteLine($"Attach binds {VehicleLights.Attach(vehicle.All, first, firstAtlas, vehicle.Skeleton)} meshes");
         }
         return 0;

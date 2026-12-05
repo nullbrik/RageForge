@@ -320,6 +320,17 @@ float4 ShadeSurface(MeshOut i, float4 pixel, out float outAlpha)
         }
         if (painted) color = PaintCoatColour(color, albedo, n, v, key, sun, paintWorn);
     }
+    if (HasFlag(DrawFlags, DRAW_LAMPS) && PaintLampSettings.x > 0.5 && (AlphaModeId == ALPHA_OPAQUE || AlphaModeId == ALPHA_CUTOUT))
+    {
+        float paintCode = floor(i.Alpha * 127.0 + 0.5);
+        if (paintCode >= 80.0 && paintCode < 96.0)
+        {
+            float3 lampRgb = PaintLamps[int(paintCode) - 80].rgb;
+            float lampLevel = max(lampRgb.r, max(lampRgb.g, lampRgb.b));
+            if (Emissive > 0.0) color += albedo * Emissive * (min(lampLevel, 1.5) - 1.0);
+            else color += lampRgb;
+        }
+    }
     if (HasFlag(Bindings2.z, FLAG_LOOK) && LookModel >= 0 && !skin && !strandMesh && !painted)
     {
         color = SurfaceColour(albedo, n, v, key, sun);

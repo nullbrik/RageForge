@@ -356,6 +356,14 @@ public sealed partial class D3D12Viewport : NativeControlHost, IViewportLook
             return;
         }
         bool moving = ApplyMovement(dt);
+        Vector3[]? lamps = null;
+        if (PaintOverride is { Lights: true } && Meshes is { } lit)
+            foreach (var m in lit)
+                if (m.Paint?.Lamps is { } source)
+                {
+                    lamps = source(_clock.Elapsed.TotalSeconds);
+                    break;
+                }
         var frame = new FrameRequest
         {
             Camera = Camera.Orbit(_center + _pan, _yaw, _pitch, _distance, FieldOfView, CameraNear),
@@ -383,6 +391,7 @@ public sealed partial class D3D12Viewport : NativeControlHost, IViewportLook
             Time = now,
             DeltaTime = dt,
             Paint = RenderMeshAdapter.Paint(PaintOverride),
+            Lamps = lamps,
         };
         bool more;
         try
@@ -401,7 +410,7 @@ public sealed partial class D3D12Viewport : NativeControlHost, IViewportLook
             MemoryLog.Renderer = renderer.MemoryText;
             StatsUpdated?.Invoke($"D3D12  {s.CpuMs:F1} ms CPU    {s.GpuMs:F2} ms GPU    {s.Draws:N0} draws    {s.Triangles / 1_000_000.0:F2} M triangles    {s.TextureBytes >> 20} MB textures    {s.AccumulatedFrames} frames");
         }
-        if (more || moving) RequestFrame();
+        if (more || moving || lamps is not null) RequestFrame();
     }
 
     private static float Wetness(ModelLighting preset) => preset switch

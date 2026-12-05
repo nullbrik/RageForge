@@ -177,7 +177,7 @@ public sealed partial class D3D12Renderer : IRenderer
 
         bool reset = _accumFrame is null || _accumVersion != _sceneVersion || frame.Moving || !frame.View.Accumulate
             || frame.Camera != _accumFrame.Camera || !Equals(frame.View, _accumFrame.View) || !Equals(frame.Sky, _accumFrame.Sky)
-            || !ReferenceEquals(frame.Hair, _accumFrame.Hair) || !Equals(frame.Paint, _accumFrame.Paint);
+            || !ReferenceEquals(frame.Hair, _accumFrame.Hair) || !Equals(frame.Paint, _accumFrame.Paint) || frame.Lamps is not null;
         if (reset)
         {
             _accumCount = 0;
@@ -362,6 +362,7 @@ public sealed partial class D3D12Renderer : IRenderer
         var flags = DrawFlags.None;
         if (terrainMask is not null && layerCount > 0) flags |= DrawFlags.Terrain;
         if (m.Paint is not null) flags |= DrawFlags.Paint;
+        if (m.Paint?.Lamps is not null) flags |= DrawFlags.Lamps;
         if (albedo is not null) flags |= DrawFlags.Albedo;
         if (normal is not null) flags |= DrawFlags.Normal;
         if (specular is not null) flags |= DrawFlags.Specular;

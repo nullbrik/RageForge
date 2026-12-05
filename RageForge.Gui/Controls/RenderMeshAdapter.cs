@@ -94,7 +94,7 @@ public static class RenderMeshAdapter
             TextureGap = m.Texture is { } t ? (byte)(t.Mip > 0 ? 1 : 0) : m.TextureHashes.Count > 0 || m.TextureHash is not null ? (byte)2 : (byte)0,
             TerrainMask = terrain ? Texture(m.Terrain!.Mask, textures) : null,
             TerrainLayers = terrain ? [.. m.Terrain!.Layers.Select(l => Texture(l, textures))] : [],
-            Paint = m.Paint is { } p ? new PaintLook(p.Metal, p.Roughness, p.ClearCoat, p.ClearCoatRoughness, p.FlakeCoverage, p.FlakeSize, p.FlakeOrientation, p.FilmThickness, p.FilmIor, p.Sheen, p.Wear) : null,
+            Paint = m.Paint is { } p ? new PaintLook(p.Metal, p.Roughness, p.ClearCoat, p.ClearCoatRoughness, p.FlakeCoverage, p.FlakeSize, p.FlakeOrientation, p.FilmThickness, p.FilmIor, p.Sheen, p.Wear) { Painted = p.Painted, Lamps = p.Lamps } : null,
             Strand = m.Strands ? Strand(m) : null,
         };
         return new RenderMesh { Vertices = Vertices(m), Indices = [.. m.Indices], Material = material, Source = m };
@@ -129,7 +129,8 @@ public static class RenderMeshAdapter
         return new PaintOverrideLook(
             over.Colour is { } c ? new Vector3(Linear(c & 0xff), Linear((c >> 8) & 0xff), Linear((c >> 16) & 0xff)) : null,
             f is null ? null : new PaintLook(f.Metal, f.Roughness, f.ClearCoat, f.ClearCoatRoughness, f.FlakeCoverage, f.FlakeSize, f.FlakeOrientation, f.FilmThickness, f.FilmIor, f.Sheen, f.Wear),
-            over.Wear);
+            over.Wear)
+        { Lights = over.Lights };
     }
 
     private static RenderTexture? Texture(DecodedTexture? texture, Dictionary<object, RenderTexture> cache)

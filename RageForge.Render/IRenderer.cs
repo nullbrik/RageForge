@@ -15,6 +15,7 @@ public sealed record FrameRequest
     public bool Moving { get; init; }
     public double Time { get; init; }
     public PaintOverrideLook? Paint { get; init; }
+    public System.Numerics.Vector3[]? Lamps { get; init; }
     public double DeltaTime { get; init; }
     public WorldFrame? World { get; init; }
 }

@@ -43,6 +43,7 @@ public enum DrawFlags : uint
     Decal = 32,
     Paint = 64,
     Terrain = 128,
+    Lamps = 256,
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -89,6 +90,14 @@ public struct FrameConstants
     public Vector4 GradientSunColour;
     public Vector4 HairBlur;
     public Vector4 ExposureParams;
+    public Vector4 PaintLampSettings;
+    public LampColours PaintLamps;
+}
+
+[System.Runtime.CompilerServices.InlineArray(16)]
+public struct LampColours
+{
+    private Vector4 _first;
 }
 
 [StructLayout(LayoutKind.Sequential)]

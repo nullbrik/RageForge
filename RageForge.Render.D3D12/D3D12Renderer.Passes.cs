@@ -102,6 +102,7 @@ public sealed partial class D3D12Renderer
             ViewDirModel = V4(viewDirModel),
             HairBlur = HairBlurParams(frame, t),
             ExposureParams = ExposureParameters(frame),
+            PaintLampSettings = new Vector4(frame.Lamps is not null ? 1f : 0f, 0f, 0f, 0f),
         };
         if (sky.Gradient is { } gradient && !skyLight)
         {
@@ -129,6 +130,9 @@ public sealed partial class D3D12Renderer
             c.MoonDirW = V4(physical.MoonDirection, physical.MoonWeight);
             c.SkyDraw = new Vector4(physical.Norm, physical.Night, physical.CloudCover, (float)(frame.Time % 100000.0));
         }
+        if (frame.Lamps is { } lamps)
+            for (int k = 0; k < Math.Min(lamps.Length, 16); k++)
+                c.PaintLamps[k] = new Vector4(lamps[k], 0f);
         return c;
     }
 
@@ -171,7 +175,7 @@ public sealed partial class D3D12Renderer
     private static void ApplyPaint(ref DrawConstants c, PaintLook own, PaintOverrideLook? over)
     {
         var f = over?.Finish ?? own;
-        c.PaintBase = new Vector4(1f, own.Metal, f.Roughness >= 0 ? f.Roughness : own.Roughness, over?.Wear ?? f.Wear);
+        c.PaintBase = new Vector4(own.Painted ? 1f : 0f, own.Metal, f.Roughness >= 0 ? f.Roughness : own.Roughness, over?.Wear ?? f.Wear);
         c.PaintCoat = new Vector4(f.ClearCoat, f.ClearCoatRoughness, f.FlakeCoverage, f.FlakeSize);
         c.PaintFilm = new Vector4(f.FilmThickness, f.FilmIor, f.Sheen, f.FlakeOrientation);
         c.PaintColour = over?.Colour is { } colour ? new Vector4(colour, 1f) : Vector4.Zero;

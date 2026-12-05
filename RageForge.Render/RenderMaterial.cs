@@ -29,9 +29,16 @@ public readonly record struct SurfaceLook(int Model, int Surface, Vector4 Sheen,
 }
 
 public sealed record PaintLook(float Metal, float Roughness, float ClearCoat, float ClearCoatRoughness, float FlakeCoverage, float FlakeSize,
-    float FlakeOrientation, float FilmThickness, float FilmIor, float Sheen, float Wear);
+    float FlakeOrientation, float FilmThickness, float FilmIor, float Sheen, float Wear)
+{
+    public bool Painted { get; init; } = true;
+    public Func<double, Vector3[]>? Lamps { get; init; }
+}
 
-public sealed record PaintOverrideLook(Vector3? Colour, PaintLook? Finish, float Wear);
+public sealed record PaintOverrideLook(Vector3? Colour, PaintLook? Finish, float Wear)
+{
+    public bool Lights { get; init; }
+}
 
 public sealed record StrandLook(bool Ramped, bool StandardBsdf, float FresnelScale, Vector3 Centre, Func<float, int, int>? Indices)
 {
