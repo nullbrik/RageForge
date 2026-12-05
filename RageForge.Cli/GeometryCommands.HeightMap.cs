@@ -37,7 +37,7 @@ static partial class GeometryCommands
         byte sea = map.SeaByte;
         for (int i = 0; i < map.Lower.Length; i++)
             if (map.Lower[i] > sea) land++;
-        using (var w = new Utf8JsonWriter(File.Create(Path.Combine(output, "levels_heightmap.json")), new JsonWriterOptions { Indented = true }))
+        using (var wFile = File.Create(Path.Combine(output, "levels_heightmap.json"))) using (var w = new Utf8JsonWriter(wFile, new JsonWriterOptions { Indented = true }))
         {
             w.WriteStartObject();
             w.WriteNumber("tiles", map.Tiles);

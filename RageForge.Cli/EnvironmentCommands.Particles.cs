@@ -15,7 +15,7 @@ static partial class EnvironmentCommands
         Directory.CreateDirectory(folder);
         foreach (var d in dictionaries)
             File.WriteAllText(Path.Combine(folder, Safe(d.Name ?? d.Source) + ".json"), JsonSerializer.Serialize(d, DataOptions));
-        using (var w = Json(Path.Combine(output, "particles.json")))
+        using (var wFile = File.Create(Path.Combine(output, "particles.json"))) using (var w = Json(wFile))
         {
             w.WriteStartArray();
             foreach (var d in dictionaries)

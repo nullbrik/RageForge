@@ -87,7 +87,7 @@ static partial class EnvironmentCommands
             return 1;
         }
         var parts = new List<string>();
-        using (var w = Json(Path.Combine(output, "water_grids.json")))
+        using (var wFile = File.Create(Path.Combine(output, "water_grids.json"))) using (var w = Json(wFile))
         {
             w.WriteStartObject();
             w.WriteStartArray("grids");

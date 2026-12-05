@@ -130,7 +130,7 @@ if (args is ["shaders", var sArchive, ..])
     if (sEntry is null) { Console.Error.WriteLine("No PS09 pipeline cache found."); return 1; }
     var cache = RageForge.Gta6.Shaders.Ps09Cache.Parse(RageResource.ReadAll(sArchive, sEntry));
     if (cache is null) { Console.Error.WriteLine("Invalid PS09 cache."); return 1; }
-    if (args.Length >= 3 && int.TryParse(args[2], out var si) && si < cache.Shaders.Count)
+    if (args.Length >= 3 && int.TryParse(args[2], out var si) && si >= 0 && si < cache.Shaders.Count)
     {
         var sh = cache.Shaders[si];
         Console.WriteLine(args is [_, _, _, "--hlsl"]
@@ -191,7 +191,7 @@ if (args is ["info", var path])
     var buffer = new byte[Rpf9Header.Size];
     using (var fs = File.OpenRead(path))
     {
-        int read = fs.Read(buffer);
+        int read = fs.ReadAtLeast(buffer, buffer.Length, throwOnEndOfStream: false);
         if (read < Rpf9Header.Size)
         {
             Console.Error.WriteLine("File too small to contain an RPF9 header.");

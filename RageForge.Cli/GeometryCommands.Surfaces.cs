@@ -188,7 +188,7 @@ static partial class GeometryCommands
         var categories = SurfaceInference.Infer(geometry, plants, props, links, SurfaceNames.Id("DEFAULT"));
         double covered = categories.Sum(c => c.AreaShare);
         Directory.CreateDirectory(output);
-        using (var w = new Utf8JsonWriter(File.Create(Path.Combine(output, "surface_categories.json")), new JsonWriterOptions { Indented = true }))
+        using (var wFile = File.Create(Path.Combine(output, "surface_categories.json"))) using (var w = new Utf8JsonWriter(wFile, new JsonWriterOptions { Indented = true }))
         {
             w.WriteStartObject();
             w.WriteString("note", "Inferred categories. Round 1: geometry over every 20th world-space collision file and overlap with navmesh road polygons. Round 2: grass instances standing on the surface. Round 3: path-link density, off-road links, props standing on it, slope and height. Confidence high / medium / low.");

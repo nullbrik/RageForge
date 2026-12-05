@@ -75,7 +75,7 @@ static partial class EnvironmentCommands
         return 0;
     }
 
-    private static Utf8JsonWriter Json(string path) => new(File.Create(path), new JsonWriterOptions { Indented = true });
+    private static Utf8JsonWriter Json(Stream stream) => new(stream, new JsonWriterOptions { Indented = true });
 
     private static void Vec(Utf8JsonWriter w, string name, Vector3 v)
     {

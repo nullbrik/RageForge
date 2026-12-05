@@ -90,7 +90,7 @@ static partial class WorldLayerCommands
                     meshes.Polygon(category, Colour(category), [p0, p1, p2]);
                 }
         });
-        using (var json = new System.Text.Json.Utf8JsonWriter(File.Create(Path.Combine(output, "surfaces.json")), new System.Text.Json.JsonWriterOptions { Indented = true }))
+        using (var jsonFile = File.Create(Path.Combine(output, "surfaces.json"))) using (var json = new System.Text.Json.Utf8JsonWriter(jsonFile, new System.Text.Json.JsonWriterOptions { Indented = true }))
         {
             json.WriteStartObject();
             json.WriteNumber("bounds", bounds);
@@ -462,7 +462,7 @@ static partial class WorldLayerCommands
     {
         var t = Timecycles.Load(index, root);
         var weathers = t.Weathers();
-        using (var json = new System.Text.Json.Utf8JsonWriter(File.Create(Path.Combine(output, "timecycle.json")), new System.Text.Json.JsonWriterOptions { Indented = true }))
+        using (var jsonFile = File.Create(Path.Combine(output, "timecycle.json"))) using (var json = new System.Text.Json.Utf8JsonWriter(jsonFile, new System.Text.Json.JsonWriterOptions { Indented = true }))
         {
             json.WriteStartObject();
             json.WriteStartArray("samples");

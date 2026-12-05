@@ -13,7 +13,7 @@ static partial class GeometryCommands
         var catalog = RageForge.Gta6.Export.Gta6InteriorExporter.Catalog(root, index, models);
         var rows = query is null ? catalog : [.. RageForge.Gta6.Export.Gta6InteriorExporter.Match(catalog, query)];
         Directory.CreateDirectory(output);
-        using (var w = new Utf8JsonWriter(File.Create(Path.Combine(output, "interiors.json")), new JsonWriterOptions { Indented = true }))
+        using (var wFile = File.Create(Path.Combine(output, "interiors.json"))) using (var w = new Utf8JsonWriter(wFile, new JsonWriterOptions { Indented = true }))
         {
             w.WriteStartArray();
             foreach (var i in rows)

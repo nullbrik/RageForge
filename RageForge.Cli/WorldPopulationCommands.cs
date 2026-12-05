@@ -48,7 +48,8 @@ static partial class WorldLayerCommands
 
     private static void Json(string path, Action<Utf8JsonWriter> body)
     {
-        using var json = new Utf8JsonWriter(File.Create(path), new JsonWriterOptions { Indented = true });
+        using var jsonFile = File.Create(path);
+        using var json = new Utf8JsonWriter(jsonFile, new JsonWriterOptions { Indented = true });
         json.WriteStartObject();
         body(json);
         json.WriteEndObject();

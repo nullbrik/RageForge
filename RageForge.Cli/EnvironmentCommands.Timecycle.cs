@@ -41,7 +41,7 @@ static partial class EnvironmentCommands
                 meshes.Solid("timecycle_" + t.Shape.ToString().ToLowerInvariant(), (230, 160, 60), Matrix4x4.CreateFromQuaternion(q) * Matrix4x4.CreateTranslation(t.Centre), -Vector3.Abs(t.HalfExtents), Vector3.Abs(t.HalfExtents));
             }
         meshes.Write(Path.Combine(output, "timecycle_regions.glb"));
-        using (var w = Json(Path.Combine(output, "modifier_files.json")))
+        using (var wFile = File.Create(Path.Combine(output, "modifier_files.json"))) using (var w = Json(wFile))
         {
             w.WriteStartArray();
             foreach (var f in files)

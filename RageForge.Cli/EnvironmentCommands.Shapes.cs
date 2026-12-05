@@ -172,7 +172,7 @@ static partial class EnvironmentCommands
                     }
                 }
         meshes.Write(Path.Combine(output, "game_shapes.glb"));
-        using (var w = Json(Path.Combine(output, "fog_profiles.json")))
+        using (var wFile = File.Create(Path.Combine(output, "fog_profiles.json"))) using (var w = Json(wFile))
         {
             w.WriteStartArray();
             foreach (var p in shapes.FogProfiles)
@@ -193,7 +193,7 @@ static partial class EnvironmentCommands
             }
             w.WriteEndArray();
         }
-        using (var w = Json(Path.Combine(output, "layers.json")))
+        using (var wFile = File.Create(Path.Combine(output, "layers.json"))) using (var w = Json(wFile))
         {
             w.WriteStartArray();
             foreach (var l in shapes.Layers)

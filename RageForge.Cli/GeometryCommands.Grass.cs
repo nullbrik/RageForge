@@ -89,7 +89,7 @@ static partial class GeometryCommands
             }
             Console.Error.WriteLine();
         }
-        using (var summary = new Utf8JsonWriter(File.Create(Path.Combine(output, "grass.json")), new JsonWriterOptions { Indented = true }))
+        using (var summaryFile = File.Create(Path.Combine(output, "grass.json"))) using (var summary = new Utf8JsonWriter(summaryFile, new JsonWriterOptions { Indented = true }))
         {
             summary.WriteStartObject();
             summary.WriteString("record", "20 bytes: f32 x, y, z (world, Z up); u8 normal x, y ((v / 127.5) - 1, z = +sqrt(1 - x^2 - y^2)); u8 r, g, b; u8 scale (0..255 across scale_range.x..y); u8 occlusion; u8 extra");

@@ -33,7 +33,7 @@ static partial class EnvironmentCommands
     {
         var ocean = Ocean.Load(index, root);
         var quads = WaterQuads.Load(index, root);
-        using (var w = Json(Path.Combine(output, "ocean.json")))
+        using (var wFile = File.Create(Path.Combine(output, "ocean.json"))) using (var w = Json(wFile))
         {
             w.WriteStartObject();
             w.WriteStartArray("presets");
