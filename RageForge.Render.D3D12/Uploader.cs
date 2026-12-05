@@ -14,7 +14,7 @@ public sealed unsafe class Uploader(GraphicsDevice device, UploadRing ring, ID3D
 
     private UploadAllocation Stage(ulong size, ulong alignment)
     {
-        if (ring.TryAllocate(size, alignment, out var allocation)) return allocation;
+        if (size <= ring.Size / 8 && ring.TryAllocate(size, alignment, out var allocation)) return allocation;
         var buffer = device.CreateBuffer(size, HeapType.Upload, ResourceStates.GenericRead);
         void* mapped;
         buffer.Map(0, null, &mapped).CheckError();
