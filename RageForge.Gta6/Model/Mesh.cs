@@ -210,11 +210,11 @@ public static class MeshDecode
         return new Vec3(x / l, y / l, z / l);
     }
 
-    public static (List<uint> Indices, int Dropped) DecodeMeshlets(ReadOnlySpan<byte> ibSpan, int vertexCount)
+    private static int? U16At(ReadOnlySpan<byte> b, int o) => o + 2 <= b.Length ? BinaryPrimitives.ReadUInt16LittleEndian(b[o..]) : null;
+
+    public static (List<uint> Indices, int Dropped) DecodeMeshlets(ReadOnlySpan<byte> ib, int vertexCount)
     {
-        byte[] ib = ibSpan.ToArray();
-        int? U16(int o) => o + 2 <= ib.Length ? BinaryPrimitives.ReadUInt16LittleEndian(ib.AsSpan(o)) : null;
-        if (U16(0) is not { } n || ib.Length < 12)
+        if (U16At(ib, 0) is not { } n || ib.Length < 12)
             return ([], 0);
         long ntri0 = U32(ib, 4), nremap0 = U32(ib, 8);
 
@@ -225,7 +225,7 @@ public static class MeshDecode
         int wrap = 0, previous = 0;
         for (int k = 0; k < n; k++)
         {
-            int start = U16(0x10 + 16 * k) ?? 0;
+            int start = U16At(ib, 0x10 + 16 * k) ?? 0;
             if (start < previous) wrap += 0x10000;
             previous = start;
             starts[k] = start + wrap;
@@ -246,7 +246,7 @@ public static class MeshDecode
             for (int k = 0; k < 3; k++)
             {
                 int rr = basei + (int)((w >> (7 * k)) & 0x7f);
-                int? vv = rr < nremap ? U16(rem0 + 2 * rr) : null;
+                int? vv = rr < nremap ? U16At(ib, rem0 + 2 * rr) : null;
                 if (vv is not { } val || val >= vertexCount) { ok = false; break; }
                 if (k == 0) t0 = (uint)val; else if (k == 1) t1 = (uint)val; else t2 = (uint)val;
             }
