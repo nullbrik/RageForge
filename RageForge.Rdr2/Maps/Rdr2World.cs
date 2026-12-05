@@ -1,0 +1,140 @@
+/* RAGEFORGE - RDR2 World */
+
+using RageForge.Rage.World;
+
+namespace RageForge.Rdr2.Maps;
+
+public readonly record struct Rdr2ModelSource(Rdr2File File, uint Piece);
+
+public sealed class Rdr2World
+{
+    private static readonly string[] Indexed = [".ydr", ".ydd", ".yft", ".ytd"];
+
+    private readonly Dictionary<(uint Hash, string Extension), Rdr2File> _files;
+    private readonly Dictionary<uint, Archetype> _archetypes;
+    private readonly Rdr2File[] _maps;
+
+    private Rdr2World(Dictionary<(uint, string), Rdr2File> files, Dictionary<uint, Archetype> archetypes, Rdr2File[] maps, MapLodIndex index,
+        int unreadableTypes, int unreadableMaps, int skippedEntities)
+    {
+        _files = files;
+        _archetypes = archetypes;
+        _maps = maps;
+        Index = index;
+        UnreadableTypes = unreadableTypes;
+        UnreadableMaps = unreadableMaps;
+        SkippedEntities = skippedEntities;
+    }
+
+    public MapLodIndex Index { get; }
+    public int ArchetypeCount => _archetypes.Count;
+    public int UnreadableTypes { get; }
+    public int UnreadableMaps { get; }
+    public int SkippedEntities { get; }
+
+    public static bool IsBaseLevel(Rdr2File f) =>
+        f.Path.StartsWith("levels_", StringComparison.OrdinalIgnoreCase) && f.Path.Contains(@"\levels\", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsMap(Rdr2File f) => f.Entry.IsResource && f.Entry.Extension == ".ymap";
+
+    public static IEnumerable<Rdr2File> BaseMaps(IEnumerable<Rdr2File> files) =>
+        files.Where(f => IsMap(f) && IsBaseLevel(f))
+            .GroupBy(f => f.Entry.Hash)
+            .Select(g => g.OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase).First())
+            .OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase);
+
+    public static Rdr2World Build(IEnumerable<Rdr2File> files, IProgress<string>? progress = null, CancellationToken ct = default)
+    {
+        var ordered = files.Where(f => !f.Entry.IsArchive && f.Entry.IsResource)
+            .OrderBy(f => IsBaseLevel(f) ? 0 : 1)
+            .ThenBy(f => f.Path, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var index = new Dictionary<(uint, string), Rdr2File>();
+        foreach (var f in ordered)
+            if (Indexed.Contains(f.Entry.Extension))
+                index.TryAdd((f.Entry.Hash, f.Entry.Extension), f);
+
+        var options = new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = Math.Max(2, Environment.ProcessorCount / 2) };
+        var types = ordered.Where(f => f.Entry.Extension == ".ytyp").ToList();
+        var read = new List<Archetype>?[types.Count];
+        int done = 0, unreadableTypes = 0;
+        Parallel.For(0, types.Count, options, i =>
+        {
+            try
+            {
+                read[i] = Rdr2MapTypes.Read(types[i].ReadResource());
+            }
+            catch (Exception ex) when (ex is NotSupportedException or InvalidDataException or IOException or ArgumentException or IndexOutOfRangeException or InvalidOperationException)
+            {
+                Interlocked.Increment(ref unreadableTypes);
+            }
+            int d = Interlocked.Increment(ref done);
+            if (d % 200 == 0)
+                progress?.Report($"Reading map types {d:N0}/{types.Count:N0}...");
+        });
+        var archetypes = new Dictionary<uint, Archetype>();
+        foreach (var list in read)
+            foreach (var a in list ?? [])
+                archetypes.TryAdd(a.Name, a);
+
+        var mapFiles = BaseMaps(ordered).ToList();
+        var summaries = new MapLodSummary?[mapFiles.Count];
+        int unreadableMaps = 0, skipped = 0;
+        done = 0;
+        Parallel.For(0, mapFiles.Count, options, i =>
+        {
+            try
+            {
+                var map = Rdr2MapData.Read(mapFiles[i].ReadResource());
+                summaries[i] = MapLodSummary.Of(map, Rdr2MapData.IsLodInParentMap);
+                Interlocked.Add(ref skipped, map.SkippedEntities);
+            }
+            catch (Exception ex) when (ex is NotSupportedException or InvalidDataException or IOException or ArgumentException or IndexOutOfRangeException or InvalidOperationException)
+            {
+                Interlocked.Increment(ref unreadableMaps);
+            }
+            int d = Interlocked.Increment(ref done);
+            if (d % 250 == 0)
+                progress?.Report($"Indexing map placements {d:N0}/{mapFiles.Count:N0}...");
+        });
+        var kept = new List<Rdr2File>();
+        var keptSummaries = new List<MapLodSummary>();
+        for (int i = 0; i < mapFiles.Count; i++)
+            if (summaries[i] is { } s)
+            {
+                kept.Add(mapFiles[i]);
+                keptSummaries.Add(s);
+            }
+        progress?.Report("Linking map levels of detail...");
+        return new Rdr2World(index, archetypes, [.. kept], MapLodIndex.Build(keptSummaries), unreadableTypes, unreadableMaps, skipped);
+    }
+
+    public Rdr2File MapFile(int map) => _maps[map];
+
+    public string NameOfMap(int map) => Path.GetFileNameWithoutExtension(_maps[map].Entry.Name);
+
+    public int MapOf(Rdr2File file)
+    {
+        for (int i = 0; i < _maps.Length; i++)
+            if (ReferenceEquals(_maps[i], file) || _maps[i].Path.Equals(file.Path, StringComparison.OrdinalIgnoreCase))
+                return i;
+        return -1;
+    }
+
+    public MapPlacements ReadMap(int map) => Rdr2MapData.Read(_maps[map].ReadResource());
+
+    public Rdr2File? File(uint hash, string extension) => _files.GetValueOrDefault((hash, extension));
+
+    public Archetype? Archetype(uint hash) => _archetypes.GetValueOrDefault(hash);
+
+    public Rdr2ModelSource? ModelOf(Archetype archetype) => archetype.Asset switch
+    {
+        ArchetypeAsset.Drawable => File(archetype.AssetName, ".ydr") is { } ydr ? new Rdr2ModelSource(ydr, 0) : null,
+        ArchetypeAsset.Fragment => File(archetype.AssetName, ".yft") is { } yft ? new Rdr2ModelSource(yft, 0) : null,
+        ArchetypeAsset.DrawableDictionary => File(archetype.DrawableDictionary, ".ydd") is { } ydd ? new Rdr2ModelSource(ydd, archetype.AssetName) : null,
+        _ => null,
+    };
+
+    public Rdr2File? TextureDictionary(Archetype archetype) =>
+        archetype.TextureDictionary != 0 ? File(archetype.TextureDictionary, ".ytd") : null;
+}
