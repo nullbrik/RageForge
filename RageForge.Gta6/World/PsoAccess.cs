@@ -46,7 +46,13 @@ public static class PsoAccess
     public static List<(uint Struct, int At)> Member(PsoFile pso, uint structHash, uint member, int obj)
     {
         if (!pso.Structs.TryGetValue(structHash, out var s)) return [];
-        int index = s.Members.ToList().FindIndex(m => m.Name == member);
+        int index = -1;
+        for (int i = 0; i < s.Members.Count; i++)
+            if (s.Members[i].Name == member)
+            {
+                index = i;
+                break;
+            }
         if (index < 0) return [];
         var m = s.Members[index];
         byte type = (byte)m.Type;

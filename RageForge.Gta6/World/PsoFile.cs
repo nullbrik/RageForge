@@ -73,7 +73,7 @@ public sealed class PsoFile
         foreach (var (hash, size) in table)
         {
             t = (t + 15) & ~15;
-            blocks.Add((hash, size, t + size <= sys.Length ? pi + t : -1));
+            blocks.Add((hash, size, t + (long)size <= sys.Length ? pi + t : -1));
             t += size;
         }
         var enums = lenm is { } ei && lenmLength is { } el ? ParseEnums(data.AsSpan(ei, el)) : new Dictionary<uint, PsoEnum>();
