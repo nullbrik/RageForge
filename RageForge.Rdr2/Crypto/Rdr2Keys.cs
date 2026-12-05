@@ -1,8 +1,8 @@
 /* RAGEFORGE - RDR2 Keys */
 
 using System.Buffers.Binary;
-using System.IO.Compression;
 using System.Security.Cryptography;
+using RageForge.Core.Compression;
 
 namespace RageForge.Rdr2.Crypto;
 
@@ -113,10 +113,7 @@ public sealed class Rdr2Keys
 
         try
         {
-            using var inflater = new DeflateStream(new MemoryStream(data), CompressionMode.Decompress);
-            using var output = new MemoryStream();
-            inflater.CopyTo(output);
-            return output.ToArray();
+            return Deflate.Inflate(data);
         }
         catch (InvalidDataException e)
         {

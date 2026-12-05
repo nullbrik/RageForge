@@ -1,8 +1,8 @@
 /* RAGEFORGE - RPF8 Archive */
 
 using System.Buffers.Binary;
-using System.IO.Compression;
 using Microsoft.Win32.SafeHandles;
+using RageForge.Core.Compression;
 using RageForge.Rdr2.Compression;
 using RageForge.Rdr2.Crypto;
 using RageForge.Rdr2.Names;
@@ -182,10 +182,7 @@ public sealed class Rpf8Archive : IDisposable
     {
         try
         {
-            using var inflater = new DeflateStream(new MemoryStream(compressed), CompressionMode.Decompress);
-            using var result = new MemoryStream((int)Math.Max(expected, 0));
-            inflater.CopyTo(result);
-            return result.ToArray();
+            return Deflate.Inflate(compressed, expected <= Array.MaxLength ? (int)expected : 0);
         }
         catch (InvalidDataException e)
         {

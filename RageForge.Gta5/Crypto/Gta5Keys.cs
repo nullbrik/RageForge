@@ -1,8 +1,8 @@
 /* RAGEFORGE - GTA V Keys */
 
 using System.Buffers.Binary;
-using System.IO.Compression;
 using System.Security.Cryptography;
+using RageForge.Core.Compression;
 
 namespace RageForge.Gta5.Crypto;
 
@@ -99,10 +99,7 @@ public sealed class Gta5Keys
         byte[] plain;
         try
         {
-            using var inflater = new DeflateStream(new MemoryStream(data), CompressionMode.Decompress);
-            using var output = new MemoryStream();
-            inflater.CopyTo(output);
-            plain = output.ToArray();
+            plain = Deflate.Inflate(data);
         }
         catch (InvalidDataException e)
         {

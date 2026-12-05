@@ -1,9 +1,9 @@
 /* RAGEFORGE - RPF7 Archive */
 
 using System.Buffers.Binary;
-using System.IO.Compression;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
+using RageForge.Core.Compression;
 using RageForge.Gta5.Crypto;
 
 namespace RageForge.Gta5.Rpf7;
@@ -156,10 +156,7 @@ public sealed class Rpf7Archive : IDisposable
     {
         try
         {
-            using var inflater = new DeflateStream(new MemoryStream(compressed), CompressionMode.Decompress);
-            using var output = new MemoryStream(Math.Max(expected, 0));
-            inflater.CopyTo(output);
-            return output.ToArray();
+            return Deflate.Inflate(compressed, expected);
         }
         catch (InvalidDataException e)
         {
