@@ -338,7 +338,9 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
 
     private void TrimShared(GlInterface gl, bool all = false)
     {
-        long spare = _shared.Values.Where(m => m.Refs == 0).Sum(m => m.Bytes);
+        long spare = 0;
+        foreach (var m in _shared.Values)
+            if (m.Refs == 0) spare += m.Bytes;
         if (!all && spare <= SpareSharedBytes) return;
         foreach (var (key, model) in _shared.Where(kv => kv.Value.Refs == 0).OrderBy(kv => kv.Value.ReleasedAt).ToList())
         {
@@ -3362,7 +3364,9 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         gl.UniformMatrix4fv(_uModelNormal, 1, false, &modelNormal);
         if (shadowed)
         {
-            var cascades = world ? _shadowVp : Enumerable.Repeat(_modelShadowVp, CascadeCount).ToArray();
+            Span<Matrix4x4> cascades = stackalloc Matrix4x4[CascadeCount];
+            if (world) _shadowVp.AsSpan(0, CascadeCount).CopyTo(cascades);
+            else cascades.Fill(_modelShadowVp);
             fixed (Matrix4x4* matrices = cascades)
                 gl.UniformMatrix4fv(_uShadowVp, CascadeCount, false, matrices);
             gl.Uniform1f(_uShadowOn, 1f);
