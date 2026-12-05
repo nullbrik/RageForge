@@ -15,6 +15,11 @@ sealed class Program
             Environment.Exit(RageForge.Gta6.Rpf9.GameCipherHost.Run(exe));
             return;
         }
+        if (OperatingSystem.IsWindows() && args is [RageForge.Gui.Update.Updater.FinishArgument, var pid, var from, var appDir])
+        {
+            Environment.Exit(RageForge.Gui.Update.Updater.Finish(pid, from, appDir));
+            return;
+        }
         System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.SustainedLowLatency;
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }

@@ -10,6 +10,7 @@ public static class LegacyFiles
 
     public static void Clean()
     {
+        RageForge.Gui.Update.Updater.CleanOldFiles();
         try
         {
             if (Directory.Exists(VideoDir))

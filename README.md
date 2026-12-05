@@ -121,16 +121,20 @@ none of which contains game resources:
 | Crash log (GUI) | `%LOCALAPPDATA%\RageForge\crash.log` | exception messages and stack traces, OS and app version; may contain file paths | until deleted |
 | Benchmark and memory logs (opt-in) | the files named by the `RAGEFORGE_BENCH` and `RAGEFORGE_MEMLOG` environment variables | GPU name, frame times, load phases, draw and memory statistics | until deleted; only when a variable is set |
 
-At startup the GUI also deletes temporary files left by RageForge 0.6 and earlier
-(`%TEMP%\RageForge\*.bk2` and `%TEMP%\RageForge-update\`).
+At startup the GUI also deletes temporary files left by earlier versions and by updates
+(`%TEMP%\RageForge\*.bk2`, `%TEMP%\RageForge-update\` and the `*.old` files an update leaves next to the app).
 
 **Network.** At startup the GUI sends one HTTPS request to
 `https://api.github.com/repos/nullbrik/RageForge/releases/latest` (User-Agent `RageForge-Updater`)
 to see whether a newer version exists. No game data, file names or user data are sent. When an
-update exists, a button opens the release page in your browser; RageForge does not download or
-install anything itself. The CLI makes no network requests.
+update exists, a green arrow appears: clicking it downloads `RageForge-gui-win-x64.zip` from that
+GitHub release (only from `https://github.com/nullbrik/RageForge/releases/download/`) into
+`%TEMP%\RageForge-update\`, replaces the app's files and restarts it. If that is not possible, the
+release page opens in your browser instead. The CLI makes no network requests.
 
-**Processes.** The GUI starts your default browser when you click the update button. When a
+**Processes.** When you click the update button, the GUI starts a copy of itself from
+`%TEMP%\RageForge-update\` (`--finish-update`) that waits for the app to close, copies the new files
+over it and starts the updated app; it may start your default browser instead if updating is not possible. When a
 supported GTA VI game executable is in the game folder, RageForge also starts a second copy of
 itself (`--rpf9-cipher-host`) that loads that executable to read the RPF9 tables of contents; it
 exits with the application.

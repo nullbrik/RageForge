@@ -474,7 +474,7 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
     public bool HasUpdate => Update is not null;
 
     public string UpdateTip => Update is { } u
-        ? $"RageForge {u.Tag} is available (you have v{RageForge.Gui.Update.Updater.CurrentVersion}). Click to open the release page."
+        ? $"RageForge {u.Tag} is available (you have v{RageForge.Gui.Update.Updater.CurrentVersion}). " + (RageForge.Gui.Update.Updater.CanInstall(u) ? "Click to download it and restart." : "Click to open the release page.")
         : string.Empty;
 
     public async Task CheckForUpdateAsync()
@@ -489,10 +489,35 @@ public sealed partial class MainViewModel : ViewModelBase, IBrowserHost, IDispos
         }
     }
 
+    private bool _updating;
+
     [RelayCommand]
-    private void OpenUpdatePage()
+    private async Task OpenUpdatePageAsync()
     {
-        if (Update is not { } u) return;
+        if (Update is not { } u || _updating) return;
+        if (RageForge.Gui.Update.Updater.CanInstall(u))
+        {
+            _updating = true;
+            try
+            {
+                var progress = new Progress<double>(f => Status = $"Downloading RageForge {u.Tag}... {f:P0}");
+                Status = $"Downloading RageForge {u.Tag}...";
+                await RageForge.Gui.Update.Updater.InstallAsync(u, progress);
+                Status = $"RageForge {u.Tag} downloaded, restarting...";
+                if (Avalonia.Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop)
+                    desktop.Shutdown();
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException
+                or System.Net.Http.HttpRequestException or TaskCanceledException or System.ComponentModel.Win32Exception)
+            {
+                Status = $"Automatic update failed ({ex.Message}), opening the release page.";
+            }
+            finally
+            {
+                _updating = false;
+            }
+        }
         try
         {
             RageForge.Gui.Update.Updater.OpenReleasePage(u);
