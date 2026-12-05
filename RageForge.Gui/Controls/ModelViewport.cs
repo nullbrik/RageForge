@@ -640,6 +640,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
+        if (change.Property == IsVisibleProperty && _initPending && IsVisible) RequestNextFrameRendering();
         if (change.Property == SceneProperty)
         {
             if (_sceneKey is { } old) _pending.Enqueue((old, null, 0));
@@ -2174,7 +2175,15 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         }
         """;
 
+    private bool _initPending;
+
     protected override void OnOpenGlInit(GlInterface gl)
+    {
+        _initPending = true;
+        if (IsEffectivelyVisible) RequestNextFrameRendering();
+    }
+
+    private void InitializeGl(GlInterface gl)
     {
         try
         {
@@ -3284,7 +3293,13 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
 
     protected override unsafe void OnOpenGlRender(GlInterface gl, int fb)
     {
-        if (!IsReady || !IsEffectivelyVisible) return;
+        if (!IsEffectivelyVisible) return;
+        if (_initPending)
+        {
+            _initPending = false;
+            InitializeGl(gl);
+        }
+        if (!IsReady) return;
         bool morePending = ProcessPending(gl);
 
         _frameWatch.Restart();
@@ -4728,6 +4743,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         _hairUploaded = null;
         _hairReady = false;
         _contextLost = true;
+        _initPending = false;
         IsReady = false;
     }
 
