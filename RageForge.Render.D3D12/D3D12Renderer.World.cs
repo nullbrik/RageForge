@@ -658,33 +658,6 @@ public sealed partial class D3D12Renderer
 
     private bool Hidden(WorldGpuGroup g, WorldVisibility? v) => LodHidden(g.LodIds, v, ref g.CheckedVersion, ref g.Hidden);
 
-    private static Vector4[] FrustumPlanes(Matrix4x4 m)
-    {
-        var c1 = new Vector4(m.M11, m.M21, m.M31, m.M41);
-        var c2 = new Vector4(m.M12, m.M22, m.M32, m.M42);
-        var c3 = new Vector4(m.M13, m.M23, m.M33, m.M43);
-        var c4 = new Vector4(m.M14, m.M24, m.M34, m.M44);
-        Vector4[] planes = [c4 + c1, c4 - c1, c4 + c2, c4 - c2, c3, c4 - c3];
-        for (int i = 0; i < planes.Length; i++)
-        {
-            float len = new Vector3(planes[i].X, planes[i].Y, planes[i].Z).Length();
-            if (len > 0) planes[i] /= len;
-        }
-        return planes;
-    }
-
-    private static bool InView(Vector4[] planes, Vector3 eye, Vector3 c, float radius, bool small, float smallDistance, int count = 6)
-    {
-        if (float.IsInfinity(radius)) return true;
-        if (small && Vector3.Distance(c, eye) - radius > smallDistance) return false;
-        for (int i = 0; i < count; i++)
-        {
-            var pl = planes[i];
-            if (pl.X * c.X + pl.Y * c.Y + pl.Z * c.Z + pl.W < -radius) return false;
-        }
-        return true;
-    }
-
     private ulong MeshConstants(WorldGpuMesh m)
     {
         int version = m.TextureVersion();
@@ -768,25 +741,6 @@ public sealed partial class D3D12Renderer
         c.Bindings2.Z &= ~(uint)(FrameFlags.Shadows | FrameFlags.Occlusion | FrameFlags.Studio);
     }
 
-    private static Vector3[] SliceCorners(Matrix4x4 viewInverse, float aspect, float near, float far, float fieldOfView)
-    {
-        float t = MathF.Tan(fieldOfView * 0.5f);
-        var corners = new Vector3[8];
-        int k = 0;
-        foreach (float d in new[] { near, far })
-            foreach (var (sx, sy) in new[] { (-1f, -1f), (1f, -1f), (1f, 1f), (-1f, 1f) })
-                corners[k++] = Vector3.Transform(new Vector3(sx * t * aspect * d, sy * t * d, -d), viewInverse);
-        return corners;
-    }
-
-    private static readonly Vector3[] AabbCorners =
-    [
-        new(1f, 1f, -1f), new(-1f, 1f, -1f), new(1f, -1f, -1f), new(-1f, -1f, -1f),
-        new(1f, 1f, 1f), new(-1f, 1f, 1f), new(1f, -1f, 1f), new(-1f, -1f, 1f),
-    ];
-
-    private static readonly int[] AabbTriangles = [0, 1, 2, 1, 2, 3, 4, 5, 6, 5, 6, 7, 0, 2, 4, 2, 4, 6, 1, 3, 5, 3, 5, 7, 0, 1, 4, 1, 4, 5, 2, 3, 6, 3, 6, 7];
-
     private Vector3[]? SceneCorners(Matrix4x4 lightView)
     {
         if (_worldBounds is not { } cached || cached.Version != _worldChunkVersion)
@@ -810,84 +764,7 @@ public sealed partial class D3D12Renderer
             _worldBounds = cached = (_worldChunkVersion, lo, hi);
         }
         var (_, min, max) = cached;
-        if (min.X > max.X) return null;
-        min -= new Vector3(100f);
-        max += new Vector3(100f);
-        var centre = (min + max) * 0.5f;
-        var extent = (max - min) * 0.5f;
-        return [.. AabbCorners.Select(c => Vector3.Transform(c * extent + centre, lightView))];
-    }
-
-    private static (float Near, float Far)? NearAndFar(Vector3[]? points, float minX, float maxX, float minY, float maxY)
-    {
-        if (points is null) return null;
-        float near = float.MaxValue, far = float.MinValue;
-        var triangles = new (Vector3 A, Vector3 B, Vector3 C, bool Culled)[16];
-        var pass = new int[3];
-        for (int t = 0; t < 12; t++)
-        {
-            triangles[0] = (points[AabbTriangles[t * 3]], points[AabbTriangles[t * 3 + 1]], points[AabbTriangles[t * 3 + 2]], false);
-            int count = 1;
-            for (int plane = 0; plane < 4; plane++)
-            {
-                float edge = plane switch { 0 => minX, 1 => maxX, 2 => minY, _ => maxY };
-                int axis = plane < 2 ? 0 : 1;
-                for (int i = 0; i < count; i++)
-                {
-                    if (triangles[i].Culled) continue;
-                    var tri = triangles[i];
-                    Vector3[] pts = [tri.A, tri.B, tri.C];
-                    int inside = 0;
-                    for (int k = 0; k < 3; k++)
-                    {
-                        float v = axis == 0 ? pts[k].X : pts[k].Y;
-                        pass[k] = plane % 2 == 0 ? (v > edge ? 1 : 0) : (v < edge ? 1 : 0);
-                        inside += pass[k];
-                    }
-                    if (pass[1] != 0 && pass[0] == 0) { (pts[0], pts[1]) = (pts[1], pts[0]); pass[0] = 1; pass[1] = 0; }
-                    if (pass[2] != 0 && pass[1] == 0) { (pts[1], pts[2]) = (pts[2], pts[1]); pass[1] = 1; pass[2] = 0; }
-                    if (pass[1] != 0 && pass[0] == 0) { (pts[0], pts[1]) = (pts[1], pts[0]); pass[0] = 1; pass[1] = 0; }
-                    float Axis(Vector3 v) => axis == 0 ? v.X : v.Y;
-                    if (inside == 0)
-                        triangles[i] = (pts[0], pts[1], pts[2], true);
-                    else if (inside == 1)
-                    {
-                        var d01 = pts[1] - pts[0];
-                        var d02 = pts[2] - pts[0];
-                        float hit = edge - Axis(pts[0]);
-                        var p01 = pts[0] + d01 * (hit / Axis(d01));
-                        var p02 = pts[0] + d02 * (hit / Axis(d02));
-                        triangles[i] = (pts[0], p02, p01, false);
-                    }
-                    else if (inside == 2)
-                    {
-                        if (count >= triangles.Length) continue;
-                        triangles[count] = triangles[i + 1];
-                        var d20 = pts[0] - pts[2];
-                        var d21 = pts[1] - pts[2];
-                        float hit = edge - Axis(pts[2]);
-                        var p20 = pts[2] + d20 * (hit / Axis(d20));
-                        var p21 = pts[2] + d21 * (hit / Axis(d21));
-                        triangles[i + 1] = (pts[0], pts[1], p20, false);
-                        triangles[i] = (pts[1], p20, p21, false);
-                        count++;
-                        i++;
-                    }
-                    else
-                        triangles[i] = (pts[0], pts[1], pts[2], false);
-                }
-            }
-            for (int i = 0; i < count; i++)
-            {
-                if (triangles[i].Culled) continue;
-                foreach (float z in new[] { triangles[i].A.Z, triangles[i].B.Z, triangles[i].C.Z })
-                {
-                    near = MathF.Min(near, z);
-                    far = MathF.Max(far, z);
-                }
-            }
-        }
-        return near <= far ? (near, far) : null;
+        return CullingMath.BoxCorners(min, max, lightView);
     }
 
     private bool RenderCascades(ID3D12GraphicsCommandList list, FrameRequest frame, WorldFrame world, ScreenTargets t, float aspect, ref int draws, ref long triangles)
@@ -911,7 +788,7 @@ public sealed partial class D3D12Renderer
         var fitted = new Matrix4x4[CascadeCount];
         for (int c = 0; c < CascadeCount; c++)
         {
-            var corners = SliceCorners(viewInverse, aspect, camera.Near, CascadeIntervals[c], camera.FieldOfView);
+            var corners = CullingMath.SliceCorners(viewInverse, aspect, camera.Near, CascadeIntervals[c], camera.FieldOfView);
             var min = new Vector3(float.MaxValue);
             var max = new Vector3(float.MinValue);
             foreach (var corner in corners)
@@ -925,7 +802,7 @@ public sealed partial class D3D12Renderer
             float texel = bound / CascadeSize;
             float x0 = MathF.Floor((min.X - border.X) / texel) * texel, x1 = MathF.Floor((max.X + border.X) / texel) * texel;
             float y0 = MathF.Floor((min.Y - border.Y) / texel) * texel, y1 = MathF.Floor((max.Y + border.Y) / texel) * texel;
-            var (nearZ, farZ) = NearAndFar(scene, x0, x1, y0, y1) ?? (min.Z, max.Z);
+            var (nearZ, farZ) = CullingMath.NearAndFar(scene, x0, x1, y0, y1) ?? (min.Z, max.Z);
             fitted[c] = lightView * Matrix4x4.CreateOrthographicOffCenter(x0, x1, y0, y1, -farZ, -nearZ);
             texels[c] = texel;
         }
@@ -962,10 +839,10 @@ public sealed partial class D3D12Renderer
             if (!everything) list.ClearDepthStencilView(dsv, ClearFlags.Depth, 1f, 0, [rect]);
             list.RSSetViewport(new Viewport(CascadeSize * c, 0, CascadeSize, CascadeSize));
             list.RSSetScissorRect(rect);
-            var planes = FrustumPlanes(_cascadeVp[c]);
+            var planes = CullingMath.FrustumPlanes(_cascadeVp[c]);
             float minRadius = texels[c] * 5f;
             bool Caster(Vector3 center, float radius) =>
-                radius > minRadius && Vector3.Distance(eye, center) - radius <= world.ShadowDistance && InView(planes, eye, center, radius, false, 0f);
+                radius > minRadius && Vector3.Distance(eye, center) - radius <= world.ShadowDistance && CullingMath.InView(planes, eye, center, radius, false, 0f, 6);
             ID3D12PipelineState? bound = null;
             void Bind(WorldGpuMesh m)
             {
@@ -1076,7 +953,7 @@ public sealed partial class D3D12Renderer
     private void EnsureVolumeShapes(ID3D12GraphicsCommandList list)
     {
         if (_volumeShape[0] is not null) return;
-        (float[] Vertices, ushort[] Indices)[] shapes = [LightSphere(3), LightCone(24)];
+        (float[] Vertices, ushort[] Indices)[] shapes = [LightVolumes.Sphere(3), LightVolumes.Cone(24)];
         for (int slot = 0; slot < 2; slot++)
         {
             var (vertices, indices) = shapes[slot];
@@ -1085,68 +962,6 @@ public sealed partial class D3D12Renderer
             _volumeIndices[slot] = _uploader.CreateBuffer<ushort>(list, indices, ResourceStates.IndexBuffer);
             _volumeIndexCount[slot] = (uint)indices.Length;
         }
-    }
-
-    private static (float[] Vertices, ushort[] Indices) Oriented(List<Vector3> vertices, List<(int A, int B, int C)> triangles, Vector3 inside)
-    {
-        var indices = new List<ushort>(triangles.Count * 3);
-        foreach (var (a, b, c) in triangles)
-        {
-            var n = Vector3.Cross(vertices[b] - vertices[a], vertices[c] - vertices[a]);
-            var centre = (vertices[a] + vertices[b] + vertices[c]) / 3f;
-            bool outward = Vector3.Dot(n, centre - inside) > 0f;
-            indices.AddRange(outward ? [(ushort)a, (ushort)b, (ushort)c] : [(ushort)a, (ushort)c, (ushort)b]);
-        }
-        return ([.. vertices.SelectMany(v => new[] { v.X, v.Y, v.Z })], [.. indices]);
-    }
-
-    private static (float[] Vertices, ushort[] Indices) LightSphere(int detail)
-    {
-        var vertices = new List<Vector3> { -Vector3.UnitX, Vector3.UnitX, -Vector3.UnitY, Vector3.UnitY, -Vector3.UnitZ, Vector3.UnitZ };
-        var triangles = new List<(int, int, int)> { (0, 4, 2), (4, 1, 2), (1, 5, 2), (5, 0, 2), (4, 0, 3), (1, 4, 3), (5, 1, 3), (0, 5, 3) };
-        var lookup = new Dictionary<Vector3, int>();
-        for (int i = 0; i < vertices.Count; i++) lookup[vertices[i]] = i;
-        int Mid(int a, int b)
-        {
-            var m = Vector3.Normalize(vertices[a] + vertices[b]);
-            if (!lookup.TryGetValue(m, out int i))
-            {
-                i = vertices.Count;
-                vertices.Add(m);
-                lookup[m] = i;
-            }
-            return i;
-        }
-        for (int d = 0; d < detail; d++)
-        {
-            var next = new List<(int, int, int)>(triangles.Count * 4);
-            foreach (var (a, b, c) in triangles)
-            {
-                int ab = Mid(a, b), bc = Mid(b, c), ca = Mid(c, a);
-                next.AddRange([(a, ab, ca), (b, bc, ab), (c, ca, bc), (ab, bc, ca)]);
-            }
-            triangles = next;
-        }
-        return Oriented(vertices, triangles, Vector3.Zero);
-    }
-
-    private static (float[] Vertices, ushort[] Indices) LightCone(int segments)
-    {
-        float k = 1f / MathF.Cos(MathF.PI / segments);
-        var vertices = new List<Vector3> { Vector3.Zero, Vector3.UnitZ };
-        var triangles = new List<(int, int, int)>();
-        for (int i = 0; i < segments; i++)
-        {
-            float a = i * MathF.Tau / segments;
-            vertices.Add(new Vector3(MathF.Cos(a) * k, MathF.Sin(a) * k, 1f));
-        }
-        for (int i = 0; i < segments; i++)
-        {
-            int r0 = 2 + i, r1 = 2 + (i + 1) % segments;
-            triangles.Add((0, r0, r1));
-            triangles.Add((1, r1, r0));
-        }
-        return Oriented(vertices, triangles, new Vector3(0f, 0f, 0.66f));
     }
 
     private WorldConstants BuildWorldConstants(FrameRequest frame, WorldFrame world, ScreenTargets t, bool shadowed)
@@ -1213,7 +1028,7 @@ public sealed partial class D3D12Renderer
         list.RSSetScissorRect(t.Width, t.Height);
         list.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
 
-        var planes = FrustumPlanes(camera.View * camera.Projection(aspect));
+        var planes = CullingMath.FrustumPlanes(camera.View * camera.Projection(aspect));
         var visibility = world.Visibility;
         float small = world.SmallDistance;
         var visibleBatches = new List<WorldGpuBatch>();
@@ -1221,9 +1036,9 @@ public sealed partial class D3D12Renderer
         foreach (var chunk in _worldChunks.Values)
         {
             foreach (var b in chunk.Batches)
-                if (InView(planes, eye, b.Center, b.Radius, b.Small, small, 5) && !Hidden(b, visibility)) visibleBatches.Add(b);
+                if (CullingMath.InView(planes, eye, b.Center, b.Radius, b.Small, small, 5) && !Hidden(b, visibility)) visibleBatches.Add(b);
             foreach (var g in chunk.Groups)
-                if (!g.TooFar(eye) && InView(planes, eye, g.Center, g.Radius, g.Small, small, 5) && !Hidden(g, visibility)) visibleGroups.Add(g);
+                if (!g.TooFar(eye) && CullingMath.InView(planes, eye, g.Center, g.Radius, g.Small, small, 5) && !Hidden(g, visibility)) visibleGroups.Add(g);
         }
         ID3D12PipelineState? bound = null;
         void Use(ID3D12PipelineState pso)
