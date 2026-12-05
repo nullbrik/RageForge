@@ -408,11 +408,13 @@ public sealed partial class D3D12Viewport
             Sky = settings,
             Moving = moving,
             Time = now,
+            DeltaTime = dt,
             World = world,
         };
+        bool more;
         try
         {
-            renderer.Render(frame);
+            more = renderer.Render(frame);
         }
         catch (Exception e) when (e is InvalidOperationException or SharpGen.Runtime.SharpGenException)
         {
@@ -428,7 +430,7 @@ public sealed partial class D3D12Viewport
             var s = renderer.Stats;
             StatsUpdated?.Invoke($"D3D12  {_worldFrameMs:F1} ms CPU    {s.Draws:N0} draws    {s.Triangles / 1_000_000.0:F2} M triangles    {renderer.WorldChunkCount} chunks    {renderer.WorldTextureBytes >> 20} MB textures ({renderer.WorldDetailBytes >> 20} MB sharp)    {GC.GetTotalMemory(false) >> 20} MB managed");
         }
-        if (moving || renderer.WorldBusy || !_worldOps.IsEmpty || renderer.WorldBacklog > 0) RequestFrame();
+        if (more || moving || renderer.WorldBusy || !_worldOps.IsEmpty || renderer.WorldBacklog > 0) RequestFrame();
     }
 
     private void ReportWorldCamera(Vector3 eye, Vector3 target)
