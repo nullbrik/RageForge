@@ -362,8 +362,9 @@ public static class Gta5Drawables
         if (layout.PackedSize != stride)
             throw new InvalidDataException($"vertex layout {layout.Flags:x}/{layout.Types:x16} packs {layout.PackedSize} bytes, stride is {stride}.");
 
-        var vertices = r.Span(data, vertexCount * stride);
-        if (vertices.Length < vertexCount * stride)
+        int vertexBytes = ByteLength(vertexCount, stride, "vertex");
+        var vertices = r.Span(data, vertexBytes);
+        if (vertices.Length < vertexBytes)
             throw new InvalidDataException("vertex data truncated.");
 
         var positions = new Vector3[vertexCount];
@@ -394,8 +395,9 @@ public static class Gta5Drawables
         var colors1 = terrain ? ReadColours(layout, Gta5VertexSemantic.Colour1, vertices, stride, vertexCount) : null;
 
         int indexCount = (int)r.U32(ib + 0x08);
-        var indexData = r.Span(r.U64(ib + 0x10), indexCount * 2);
-        if (indexData.Length < indexCount * 2)
+        int indexBytes = ByteLength(indexCount, 2, "index");
+        var indexData = r.Span(r.U64(ib + 0x10), indexBytes);
+        if (indexData.Length < indexBytes)
             throw new InvalidDataException("index data truncated.");
         var indices = new uint[indexCount - indexCount % 3];
         for (int i = 0; i < indices.Length; i++)
@@ -407,6 +409,14 @@ public static class Gta5Drawables
         }
 
         return new Gta5Mesh { Positions = positions, Normals = normals, Uv = uv, Uv1 = uv1, Uv2 = uv2, Colors = colors, Colors1 = colors1, Indices = indices, Shader = shader };
+    }
+
+    private static int ByteLength(int count, int size, string what)
+    {
+        long bytes = (long)count * size;
+        return count >= 0 && bytes <= Array.MaxLength
+            ? (int)bytes
+            : throw new InvalidDataException($"{what} count {count} is out of range.");
     }
 
     private static Vector2[]? ReadUv(Gta5VertexLayout layout, Gta5VertexSemantic semantic, ReadOnlySpan<byte> vertices, int stride, int vertexCount)
