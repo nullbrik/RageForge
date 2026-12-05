@@ -41,6 +41,8 @@ public interface IGameSource : IDisposable
     string PathOf(RowItem row);
     IReadOnlyList<RowItem> WorldItems { get; }
     Task<int> ExportAsync(IReadOnlyList<RowItem> rows, string outDir, IProgress<string> progress, CancellationToken ct);
+    Task<Gta5ExportResult> ExportConvertedAsync(IReadOnlyList<RowItem> rows, string outDir, IProgress<string> progress, CancellationToken ct);
+    Task<Gta5ExportResult> ExportAreaAsync(System.Numerics.Vector3 center, float radius, string path, IProgress<string> progress, CancellationToken ct);
     bool CanExportModel(RowItem row);
     bool CanOpenFiles { get; }
     Task<RowItem?> OpenFilesAsync(IReadOnlyList<string> paths);

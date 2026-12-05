@@ -43,6 +43,10 @@ public sealed partial class MainWindow : Window
         MenuChangeGame.Click += (_, _) => App.BackToLauncher(this);
         MenuExport.Click += async (_, _) => await ExportAsync();
         CtxExport.Click += async (_, _) => await ExportAsync();
+        MenuExportConverted.Click += async (_, _) => await ExportAsync(true);
+        CtxExportConverted.Click += async (_, _) => await ExportAsync(true);
+        MenuExportArea.Click += async (_, _) => await ExportAreaAsync();
+        ExportAreaButton.Click += async (_, _) => await ExportAreaAsync();
         MenuExportHeightMap.Click += async (_, _) =>
         {
             if (Vm is { } vm && await SaveAsync("Export height map", "gta6_heightmap.png", "PNG image", "*.png") is { } path)
@@ -340,16 +344,27 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async Task ExportAsync()
+    private async Task ExportAreaAsync()
+    {
+        if (Vm is not { } vm) return;
+        string suggested = $"{vm.Source.Kind.ToString().ToLowerInvariant()}_area.glb";
+        if (vm.GameWorld.ExportCenter is { } c)
+            suggested = $"{vm.Source.Kind.ToString().ToLowerInvariant()}_area_{c.X:F0}_{c.Y:F0}.glb";
+        if (await SaveAsync("Export world area", suggested, "glTF binary", "*.glb") is { } path)
+            await vm.ExportAreaAsync(path);
+    }
+
+    private async Task ExportAsync(bool converted = false)
     {
         if (Vm is not { CanExport: true } vm) return;
         var rows = List.SelectedItems?.OfType<RowItem>().ToList() ?? [];
         if (rows.Count == 0 && vm.CurrentNode is { } node && node.Kind != NodeKind.Search)
             rows = [RowItem.ForFolder(node)];
         if (rows.Count == 0) return;
-        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Export to", AllowMultiple = false });
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = converted ? "Export converted to" : "Export to", AllowMultiple = false });
         if (folders.FirstOrDefault()?.TryGetLocalPath() is not { } outDir) return;
-        await vm.ExportAsync(rows, outDir);
+        if (converted) await vm.ExportConvertedAsync(rows, outDir);
+        else await vm.ExportAsync(rows, outDir);
     }
 
     private async Task<string?> SaveAsync(string title, string suggested, string kind, string pattern)

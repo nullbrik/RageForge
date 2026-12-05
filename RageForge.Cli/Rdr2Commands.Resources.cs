@@ -15,6 +15,8 @@ static partial class Rdr2Commands
         ["textures", var root, var path, var outDir, ..] => Textures(root, path, outDir, rest.Contains("--dds")),
         ["models", var root, var path, "--check"] => CheckModels(root, path),
         ["models", var root, var path] => Models(root, path),
+        ["export-all", var root, var path, var outDir] => ExportAll(root, path, outDir),
+        ["world-export", var root, var x, var y, var r, var output, ..] => WorldExport(root, x, y, r, output, Count(rest, Array.IndexOf(rest, "--hour") + 1, 13)),
         ["export", var root, var path, var outDir, ..] => ExportModel(root, path, outDir, !rest.Contains("--no-textures")),
         _ => null,
     };
@@ -26,6 +28,41 @@ static partial class Rdr2Commands
         Console.WriteLine("  rageforge rdr2 models <gameRoot> <ydr|ydd|yft>         Describe the meshes, shaders and textures of a model");
         Console.WriteLine("  rageforge rdr2 models <gameRoot> <path> --check        Read every model under a path and report failures");
         Console.WriteLine("  rageforge rdr2 export <gameRoot> <model> <outDir> [--no-textures]  Export a model as GLB with its textures");
+        Console.WriteLine("  rageforge rdr2 export-all <gameRoot> <path> <outDir>   Export a file or folder converted: models as GLB, textures as PNG, others as is");
+        Console.WriteLine("  rageforge rdr2 world-export <gameRoot> <x> <y> <radius> <out.glb> [--hour h]  Export the map area around a point as one GLB");
+    }
+
+    private static int ExportAll(string root, string path, string outDir)
+    {
+        using var fs = OpenFs(root);
+        var trimmed = path.Replace('/', '\\').Trim('\\');
+        List<Rdr2File> files = fs.Find(trimmed) is { Entry.IsArchive: false, Entry.IsDirectory: false } one ? [one] : fs.Under(trimmed).Where(f => !f.Entry.IsArchive && !f.Entry.IsDirectory).ToList();
+        if (files.Count == 0) { Console.Error.WriteLine($"Nothing matches '{path}'."); return 1; }
+        var baseDir = files.Count == 1 && files[0].Path.Equals(trimmed, StringComparison.OrdinalIgnoreCase) ? Path.GetDirectoryName(trimmed) ?? "" : trimmed;
+        var jobs = files.Select(f => (f, f.Path[Math.Min(baseDir.Length, f.Path.Length)..].TrimStart('\\'))).ToList();
+        var sw = Stopwatch.StartNew();
+        var result = Rdr2BatchExporter.Export(new Rdr2TextureResolver(fs), fs.Context.Names, jobs, outDir, new Progress<string>(Console.Error.WriteLine));
+        Console.WriteLine($"{jobs.Count:N0} files: {result.Files:N0} written to {Path.GetFullPath(outDir)} in {sw.Elapsed.TotalSeconds:F1} s{(result.Failed > 0 ? $", {result.Failed} failed" : "")}");
+        return result.Failed > 0 ? 1 : 0;
+    }
+
+    private static int WorldExport(string root, string x, string y, string r, string output, int hour)
+    {
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+        var center = new System.Numerics.Vector2(float.Parse(x, culture), float.Parse(y, culture));
+        float radius = float.Parse(r, culture);
+        using var fs = OpenFs(root);
+        var sw = Stopwatch.StartNew();
+        var world = RageForge.Rdr2.Maps.Rdr2World.Build(fs.Files.ToList(), null);
+        Console.Error.WriteLine($"map index built in {sw.Elapsed.TotalSeconds:F1} s");
+        var loader = new RageForge.Gui.Sources.Rdr2WorldLoader(world, fs.Context.Names, RageForge.Gta6.Export.SceneGlbExporter.TextureSize);
+        var (scene, stats) = loader.Export(center, radius, hour, default, d => Console.Error.Write($"\rmodels {d}    "));
+        Console.Error.WriteLine();
+        var glb = RageForge.Gta6.Export.SceneGlbExporter.Write(scene.Models, scene.Instances);
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!);
+        File.WriteAllBytes(output, glb.Glb);
+        Console.WriteLine($"{glb.Instances:N0} objects, {glb.Models:N0} models, {glb.Meshes:N0} meshes ({stats.MissingTextures:N0} textures not found, {stats.Absent:N0} models not found) -> {Path.GetFullPath(output)} in {sw.Elapsed.TotalSeconds:F1} s");
+        return 0;
     }
 
     private static Rdr2File Require(Rdr2FileSystem fs, string path) =>

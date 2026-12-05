@@ -648,9 +648,31 @@ public sealed class Gta5Source : IGameSource
         ? f.Path
         : row.Folder?.Payload is Container c ? c.FullPath ?? row.Folder.Path : row.Name;
 
-    public async Task<int> ExportAsync(IReadOnlyList<RowItem> rows, string outDir, IProgress<string> progress, CancellationToken ct)
+    public Task<Gta5ExportResult> ExportConvertedAsync(IReadOnlyList<RowItem> rows, string outDir, IProgress<string> progress, CancellationToken ct)
     {
-        if (_fs is not { } fs) return 0;
+        if (_fs is not { } fs || Resolver() is not { } resolver)
+            throw new InvalidOperationException("The GTA V archives are not loaded yet.");
+        var jobs = Jobs(fs, rows);
+        var keys = _keys;
+        return Task.Run(() => Gta5BatchExporter.Export(resolver, keys, jobs, outDir, progress, ct), ct);
+    }
+
+    public async Task<Gta5ExportResult> ExportAreaAsync(Vector3 center, float radius, string path, IProgress<string> progress, CancellationToken ct)
+    {
+        var world = await WorldAsync(progress, ct);
+        return await Task.Run(() =>
+        {
+            var loader = new Gta5WorldLoader(world, RageForge.Gta6.Export.SceneGlbExporter.TextureSize) { Hour = Hour };
+            var (scene, stats) = loader.Export(new Vector2(center.X, center.Y), radius, ct, d => progress.Report($"Exporting the area: models {d}"));
+            var glb = RageForge.Gta6.Export.SceneGlbExporter.Write(scene.Models, scene.Instances, ct);
+            File.WriteAllBytes(path, glb.Glb);
+            progress.Report($"Exported {glb.Instances:N0} objects ({glb.Models:N0} models, {stats.MissingTextures:N0} textures not found) to {path}");
+            return new Gta5ExportResult(1, stats.Absent);
+        }, ct);
+    }
+
+    private static List<(Gta5File File, string Relative)> Jobs(Gta5FileSystem fs, IReadOnlyList<RowItem> rows)
+    {
         var jobs = new List<(Gta5File File, string Relative)>();
         foreach (var row in rows)
         {
@@ -669,7 +691,13 @@ public sealed class Gta5Source : IGameSource
                         jobs.Add((file, file.Path[cut..]));
             }
         }
+        return jobs;
+    }
 
+    public async Task<int> ExportAsync(IReadOnlyList<RowItem> rows, string outDir, IProgress<string> progress, CancellationToken ct)
+    {
+        if (_fs is not { } fs) return 0;
+        var jobs = Jobs(fs, rows);
         int done = 0, failed = 0;
         await Task.Run(() =>
         {

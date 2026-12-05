@@ -16,6 +16,14 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\RageForge.Gui\Sources\Gta5WorldLoader.cs" Link="World\Gta5WorldLoader.cs" />
+    <Compile Include="..\RageForge.Gui\Sources\Gta5ModelLoader.cs" Link="World\Gta5ModelLoader.cs" />
+    <Compile Include="..\RageForge.Gui\Sources\Rdr2WorldLoader.cs" Link="World\Rdr2WorldLoader.cs" />
+    <Compile Include="..\RageForge.Gui\Sources\Rdr2ModelLoader.cs" Link="World\Rdr2ModelLoader.cs" />
+    <Compile Include="..\RageForge.Gui\Sources\WorldSceneAssembly.cs" Link="World\WorldSceneAssembly.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
   </ItemGroup>
 

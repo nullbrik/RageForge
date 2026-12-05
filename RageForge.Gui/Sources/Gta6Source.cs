@@ -486,6 +486,52 @@ public sealed partial class Gta6Source : IGameSource
         return done;
     }
 
+    public async Task<RageForge.Gta5.Models.Gta5ExportResult> ExportConvertedAsync(IReadOnlyList<RowItem> rows, string outDir, IProgress<string> progress, CancellationToken ct)
+    {
+        var models = new List<(RowItem Row, string Folder)>();
+        var others = new List<RowItem>();
+        foreach (var row in rows)
+        {
+            if (row.Entry is not null && CanExportModel(row))
+                models.Add((row, outDir));
+            else if (row.Folder is { Kind: not NodeKind.TextureStore } folder && row.Entry is null && row.Store is null)
+            {
+                var target = Path.Combine(outDir, RageForge.Gta5.Writers.GltfWriter.SafeName(folder.Name));
+                foreach (var entry in EntriesOf(folder))
+                {
+                    var item = RowItem.ForEntry(entry);
+                    if (CanExportModel(item)) models.Add((item, target));
+                    else others.Add(item);
+                }
+            }
+            else
+                others.Add(row);
+        }
+        int files = 0, failed = 0;
+        foreach (var (row, folder) in models)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                var result = await ExportModelAsync(row, folder, RageForge.Gta5.Models.Gta5ModelExport.Model | RageForge.Gta5.Models.Gta5ModelExport.Textures, progress, ct);
+                files += result.Files;
+                failed += result.Failed;
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or InvalidOperationException or NotSupportedException or ArgumentException)
+            {
+                failed++;
+                progress.Report($"{row.Name}: {ex.Message}");
+            }
+        }
+        if (others.Count > 0)
+            files += await ExportAsync(others, outDir, progress, ct);
+        progress.Report($"Exported {files:N0} files to {outDir}{(failed > 0 ? $" ({failed:N0} failed)" : string.Empty)}.");
+        return new RageForge.Gta5.Models.Gta5ExportResult(files, failed);
+    }
+
+    public Task<RageForge.Gta5.Models.Gta5ExportResult> ExportAreaAsync(System.Numerics.Vector3 center, float radius, string path, IProgress<string> progress, CancellationToken ct) =>
+        throw new NotSupportedException("Area export is available for the GTA V and RDR2 world views.");
+
     private static string FileName(IndexEntry e) => RageForge.Gta6.Export.Gta6ModelExporter.FileName(e);
 
     public void Dispose() => _indexCts?.Cancel();

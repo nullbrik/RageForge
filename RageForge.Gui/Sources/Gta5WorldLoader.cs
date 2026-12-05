@@ -83,7 +83,7 @@ public sealed class Gta5WorldLoader
 
     public (Scene Scene, Gta5SceneStats Stats, List<Gta5MapEntity> Shown) Build(IReadOnlyList<Gta5MapEntity> placed, float batchCell, CancellationToken ct,
         Action<string>? progress = null, uint blocks = 0, IReadOnlyList<Gta5GrassBatch>? grass = null, int? hour = null,
-        IReadOnlyDictionary<Gta5MapEntity, int>? lodIds = null)
+        IReadOnlyDictionary<Gta5MapEntity, int>? lodIds = null, bool assemble = true)
     {
         int at = hour ?? Hour;
         var finite = placed.Where(IsFinite).ToList();
@@ -137,10 +137,26 @@ public sealed class Gta5WorldLoader
                     instances.Add(new SceneInstance(m, -1, batch.Transform(i), 0, batch.LodDistance * GrassDistanceScale));
 
         int absent = counters.Unknown + counters.WithoutFile + counters.Unreadable;
-        var scene = WorldSceneAssembly.Assemble(models, instances, absent, batchCell, grass.Count > 0 ? GrassGroupCell : MathF.Max(150f, batchCell), counters.Blocks < HdBlockSize);
+        var scene = assemble
+            ? WorldSceneAssembly.Assemble(models, instances, absent, batchCell, grass.Count > 0 ? GrassGroupCell : MathF.Max(150f, batchCell), counters.Blocks < HdBlockSize)
+            : new Scene { Models = models, Instances = instances, MissingModels = absent };
         var stats = new Gta5SceneStats(instances.Count, models.Count, counters.Textured, counters.Untextured, counters.MissingTextures.Count,
             finite.Count - entities.Count, counters.Unknown, counters.WithoutFile, counters.Unreadable) { Timed = timed };
         return (scene, stats, entities);
+    }
+
+    public List<Gta5MapEntity> Area(Vector2 center, float radius, CancellationToken ct)
+    {
+        var placed = new List<Gta5MapEntity>();
+        foreach (var cell in _world.Index.CellsWithin(0, center, radius))
+            placed.AddRange(_world.Index.Entities(cell, ct).Where(e => RageForge.Gta6.Export.SceneGlbExporter.Within(e.Position, center, radius)));
+        return _world.Expand(placed);
+    }
+
+    public (Scene Scene, Gta5SceneStats Stats) Export(Vector2 center, float radius, CancellationToken ct, Action<string>? progress = null)
+    {
+        var (scene, stats, _) = Build(Area(center, radius, ct), Gta5MapIndex.CellSize, ct, progress, assemble: false);
+        return (scene, stats);
     }
 
     public bool IsShown(Gta5MapEntity e, int hour) =>
