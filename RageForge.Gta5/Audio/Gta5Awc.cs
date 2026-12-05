@@ -45,11 +45,15 @@ public static class Gta5Awc
         }
 
         var b = data.AsSpan();
+        if (b.Length < 16)
+            throw new InvalidDataException("AWC header is truncated.");
         int flags = BinaryPrimitives.ReadUInt16LittleEndian(b[6..]);
         int count = (int)BinaryPrimitives.ReadUInt32LittleEndian(b[8..]);
         if (count <= 0 || count > MaxStreams)
             throw new InvalidDataException($"AWC claims {count} streams.");
         int pos = 16 + ((flags & FlagChunkIndices) != 0 ? count * 2 : 0);
+        if (pos + count * 4 > b.Length)
+            throw new InvalidDataException("AWC stream table runs past the file.");
 
         var ids = new uint[count];
         var chunkCounts = new int[count];
@@ -61,6 +65,8 @@ public static class Gta5Awc
             pos += 4;
         }
 
+        if (pos + 8L * chunkCounts.Sum() > b.Length)
+            throw new InvalidDataException("AWC chunk table runs past the file.");
         var streams = new List<(uint Id, List<Chunk> Chunks)>(count);
         for (int i = 0; i < count; i++)
         {
@@ -135,22 +141,26 @@ public static class Gta5Awc
             if (encrypted)
                 Gta5AwcCipher.Decrypt(block, key);
 
+            if (channels * 24 > block.Length)
+                throw new InvalidDataException("AWC block truncated.");
             var frames = new int[channels];
-            int pos = 0;
+            long pos = 0;
             for (int c = 0; c < channels; c++)
             {
-                frames[c] = BinaryPrimitives.ReadInt32LittleEndian(block.AsSpan(pos + 4));
+                frames[c] = BinaryPrimitives.ReadInt32LittleEndian(block.AsSpan((int)pos + 4));
+                if (frames[c] < 0)
+                    throw new InvalidDataException("AWC block claims a negative frame count.");
                 pos += 24;
             }
             for (int c = 0; c < channels; c++)
-                pos += frames[c] * 4;
+                pos += frames[c] * 4L;
             pos += (FrameSize - pos % FrameSize) % FrameSize;
             for (int c = 0; c < channels; c++)
             {
-                int bytes = frames[c] * FrameSize;
+                long bytes = frames[c] * (long)FrameSize;
                 if (pos + bytes > block.Length)
                     throw new InvalidDataException("AWC block truncated.");
-                streams[c].Write(block, pos, bytes);
+                streams[c].Write(block, (int)pos, (int)bytes);
                 pos += bytes;
             }
         }
