@@ -53,6 +53,8 @@ public sealed record GltfMorphTarget(string Name, Vector3[] Positions, Vector3[]
 public sealed record GltfMesh(string Name, Vector3[] Positions, Vector3[]? Normals, Vector2[]? Uv, uint[] Indices, int Material, ushort[]? Joints = null, float[]? Weights = null, IReadOnlyList<GltfMorphTarget>? Morphs = null,
     Vector2[]? Uv1 = null, Vector4[]? Colors = null);
 
+public sealed record GltfNode(string Name, int Mesh, Matrix4x4 Transform);
+
 public sealed record GltfBone(string Name, int Parent, Matrix4x4 Bind, Matrix4x4? Pose = null);
 
 public enum GltfPath
@@ -77,9 +79,11 @@ public static class GltfWriter
     private const int ElementArrayBuffer = 34963;
 
     public static byte[] WriteGlb(IReadOnlyList<GltfMesh> meshes, IReadOnlyList<GltfMaterial> materials, string generator = "RageForge", IReadOnlyList<GltfBone>? bones = null,
-        IReadOnlyList<GltfAnimation>? animations = null)
+        IReadOnlyList<GltfAnimation>? animations = null, IReadOnlyList<GltfNode>? nodes = null)
     {
         bones ??= [];
+        if (nodes is not null && (bones.Count > 0 || animations is { Count: > 0 }))
+            throw new ArgumentException("placed nodes cannot be combined with a skeleton or animations.", nameof(nodes));
         animations ??= [];
         var bin = new MemoryStream();
         var views = new List<(int Offset, int Length, int? Target)>();
@@ -201,7 +205,7 @@ public static class GltfWriter
         if (bones.Count > 0)
             inverseBinds = Accessor(View(Floats(Array.ConvertAll(yUp, m => Matrix4x4.Invert(m, out var inv) ? inv : Matrix4x4.Identity)), null), FloatType, bones.Count, "MAT4");
         bool skinned = primitives.Any(p => p.Joints is not null);
-        int boneBase = primitives.Count;
+        int boneBase = nodes?.Count ?? primitives.Count;
         var animationAccessors = new List<(string Name, List<(int Input, int Output, int Node, string Path)> Channels)>();
         foreach (var animation in animations)
         {
@@ -256,7 +260,7 @@ public static class GltfWriter
             w.WriteStartArray("scenes");
             w.WriteStartObject();
             w.WriteStartArray("nodes");
-            for (int i = 0; i < primitives.Count; i++) w.WriteNumberValue(i);
+            for (int i = 0; i < boneBase; i++) w.WriteNumberValue(i);
             for (int i = 0; i < bones.Count; i++)
                 if (bones[i].Parent < 0 || bones[i].Parent >= bones.Count) w.WriteNumberValue(boneBase + i);
             w.WriteEndArray();
@@ -264,7 +268,22 @@ public static class GltfWriter
             w.WriteEndArray();
 
             w.WriteStartArray("nodes");
-            for (int i = 0; i < primitives.Count; i++)
+            foreach (var node in nodes ?? [])
+            {
+                if (node.Mesh < 0 || node.Mesh >= primitives.Count)
+                    throw new ArgumentException($"node {node.Name} references mesh {node.Mesh} of {primitives.Count}.", nameof(nodes));
+                w.WriteStartObject();
+                w.WriteString("name", node.Name);
+                w.WriteNumber("mesh", node.Mesh);
+                if (!node.Transform.IsIdentity)
+                {
+                    w.WriteStartArray("matrix");
+                    foreach (float f in Elements(ToYUp(node.Transform))) w.WriteNumberValue(f);
+                    w.WriteEndArray();
+                }
+                w.WriteEndObject();
+            }
+            for (int i = 0; nodes is null && i < primitives.Count; i++)
             {
                 w.WriteStartObject();
                 w.WriteString("name", primitives[i].Name);
