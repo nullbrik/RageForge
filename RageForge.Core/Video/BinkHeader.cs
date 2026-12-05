@@ -34,7 +34,7 @@ public sealed record BinkHeader(
         ulong size = (ulong)U(b, 4) + 8;
         uint frames = U(b, 8), largest = U(b, 12), frames2 = U(b, 16), w = U(b, 20), h = U(b, 24), fn = U(b, 28), fd = U(b, 32), flags = U(b, 36);
         int tracks = (int)U(b, 40);
-        if (size > remaining || size < 64 || frames == 0 || frames != frames2 || w is < 16 or > 8192 || h is < 16 or > 8192 || fn == 0 || fd == 0 || tracks > 16) return null;
+        if (size > remaining || size < 64 || frames == 0 || frames != frames2 || w is < 16 or > 8192 || h is < 16 or > 8192 || fn == 0 || fd == 0 || tracks is < 0 or > 16) return null;
         int start = bink2 ? 48 : 44;
         if (b.Length < start + tracks * 12 + 4) return null;
         var audio = new BinkAudioTrack[tracks];

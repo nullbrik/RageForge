@@ -112,28 +112,28 @@ public static class AwcDecoder
         for (int c = 0; c < nch; c++)
             declared[c] = (int)BinaryPrimitives.ReadUInt32LittleEndian(f[(12 + c * 16 + 4)..]);
 
-        var segments = new List<(int Skip, List<ReadOnlyMemory<byte>> Packets)>[nch];
+        var segments = new List<(long Skip, List<ReadOnlyMemory<byte>> Packets)>[nch];
         for (int c = 0; c < nch; c++) segments[c] = [];
 
         var bodyMem = data.AsMemory(body.Offset, body.Size);
+        var frames = new long[nch];
         for (int blkIdx = 0; blkIdx < blockCount; blkIdx++)
         {
-            int start = blkIdx * blockSize;
+            long start = (long)blkIdx * blockSize;
             if (start + nch * 24 > bodyMem.Length) break;
-            var blk = bodyMem.Slice(start, Math.Min(blockSize, bodyMem.Length - start));
-            var frames = new int[nch];
-            int totalFrames = 0;
+            var blk = bodyMem.Slice((int)start, (int)Math.Min(blockSize, bodyMem.Length - start));
+            long totalFrames = 0;
             for (int c = 0; c < nch; c++)
             {
-                frames[c] = (int)BinaryPrimitives.ReadUInt32LittleEndian(blk.Span[(c * 24 + 4)..]);
+                frames[c] = BinaryPrimitives.ReadUInt32LittleEndian(blk.Span[(c * 24 + 4)..]);
                 totalFrames += frames[c];
             }
-            int p = (nch * 24 + totalFrames * 4 + 0x7FF) & ~0x7FF;
+            long p = (nch * 24 + totalFrames * 4 + 0x7FF) & ~0x7FFL;
             for (int c = 0; c < nch; c++)
             {
-                int end = Math.Min(p + frames[c] * 2048, blk.Length);
-                var pk = p < end ? Packets(blk[p..end]) : [];
-                int skipSamples = (int)BinaryPrimitives.ReadUInt32LittleEndian(blk.Span[(c * 24 + 8)..]);
+                long end = Math.Min(p + frames[c] * 2048, blk.Length);
+                var pk = p < end ? Packets(blk[(int)p..(int)end]) : [];
+                long skipSamples = BinaryPrimitives.ReadUInt32LittleEndian(blk.Span[(c * 24 + 8)..]);
                 segments[c].Add((skipSamples, pk));
                 p += frames[c] * 2048;
             }
@@ -149,14 +149,14 @@ public static class AwcDecoder
             var samples = new List<short>();
             foreach (var (skip, packets) in segments[c])
             {
-                int left = skip * ch;
+                long left = skip * ch;
                 foreach (var pkt in packets)
                 {
                     int n;
                     try { n = decoder.Decode(pkt.Span, pcm, MaxFrame); }
                     catch { continue; }
                     int got = n * ch;
-                    int drop = Math.Min(left, got);
+                    int drop = (int)Math.Min(left, got);
                     left -= drop;
                     if (got > drop) samples.AddRange(pcm.AsSpan(drop, got - drop));
                 }

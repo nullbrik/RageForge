@@ -178,7 +178,8 @@ public static class TexelDecoder
         int bpe = (int)fmt.BytesPerElem();
         var outBuf = new byte[wu * hu * 4];
         Array.Fill(outBuf, (byte)255);
-        for (int i = 0; i < wu * hu; i++)
+        int texels = (int)Math.Min((long)wu * hu, ((long)data.Length + bpe - 1) / bpe);
+        for (int i = 0; i < texels; i++)
         {
             int si = i * bpe;
             var o = outBuf.AsSpan(i * 4, 4);
