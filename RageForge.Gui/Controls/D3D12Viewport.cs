@@ -205,6 +205,14 @@ public sealed partial class D3D12Viewport : NativeControlHost, IViewportLook
         Windows[_window] = this;
         _failed = false;
         ResetOverlays();
+        if (IsEffectivelyVisible) EnsureRenderer();
+        RequestFrame();
+        return new PlatformHandle(_window, "HWND");
+    }
+
+    private D3D12Renderer? EnsureRenderer()
+    {
+        if (_renderer is not null || _failed || _window == 0) return _renderer;
         try
         {
             _renderer = new D3D12Renderer();
@@ -216,8 +224,7 @@ public sealed partial class D3D12Viewport : NativeControlHost, IViewportLook
         {
             Fail(e);
         }
-        RequestFrame();
-        return new PlatformHandle(_window, "HWND");
+        return _renderer;
     }
 
     protected override void DestroyNativeControlCore(IPlatformHandle control)
@@ -349,7 +356,7 @@ public sealed partial class D3D12Viewport : NativeControlHost, IViewportLook
     private void RenderFrame()
     {
         _scheduled = false;
-        if (_renderer is not { } renderer || _failed || !IsEffectivelyVisible) return;
+        if (_failed || !IsEffectivelyVisible || EnsureRenderer() is not { } renderer) return;
         double now = _clock.Elapsed.TotalSeconds;
         float dt = (float)Math.Clamp(now - _lastFrame, 0, 0.1);
         _lastFrame = now;
