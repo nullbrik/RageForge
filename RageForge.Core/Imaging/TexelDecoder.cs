@@ -16,6 +16,7 @@ public static class TexelDecoder
 
         if (fmt == TexelFormat.Unknown)
             throw new NotSupportedException("unsupported texel format.");
+        RequireBuffer(w, h, 4);
         if (fmt.FloatChannels() > 0)
             return DecodeFloat(fmt, data, wu, hu);
         if (fmt.BlockDim() == 1)
@@ -79,6 +80,7 @@ public static class TexelDecoder
         int channels = fmt.FloatChannels();
         if (channels == 0)
             throw new NotSupportedException($"{fmt} is not a float format.");
+        RequireBuffer(w, h, channels);
         long bpe = fmt.BytesPerElem();
         long n = (long)w * h;
         var values = new float[n * channels];
@@ -252,4 +254,10 @@ public static class TexelDecoder
     private static byte Expand5(int v) => (byte)((v & 0x1F) * 255 / 31);
 
     private static uint DivCeil(uint a, uint b) => (a + b - 1) / b;
+
+    private static void RequireBuffer(uint w, uint h, int perTexel)
+    {
+        if ((long)w * h * perTexel > Array.MaxLength)
+            throw new InvalidDataException($"a {w}x{h} texture is too large to decode.");
+    }
 }
