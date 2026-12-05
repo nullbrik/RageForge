@@ -126,10 +126,20 @@ public sealed class Gta5Source : IGameSource
         {
             var (keys, fs, dictionaries, children, categories, world) = await Task.Run(() =>
             {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
                 var keys = Gta5Game.LoadKeys(folder);
+                MemoryLog.Event($"gta5 keys {clock.Elapsed.TotalSeconds:F2}s");
                 var opened = Gta5FileSystem.Open(folder, keys);
+                MemoryLog.Event($"gta5 archives {clock.Elapsed.TotalSeconds:F2}s");
                 var files = opened.Files.Where(f => !f.Entry.IsArchive).ToList();
-                return (keys, opened, Gta5ModelResolver.IndexDictionaries(files), BuildTree(opened), BuildCategories(files), WorldRows(files));
+                var dictionaries = Gta5ModelResolver.IndexDictionaries(files);
+                MemoryLog.Event($"gta5 dictionaries {clock.Elapsed.TotalSeconds:F2}s");
+                var tree = BuildTree(opened);
+                var categories = BuildCategories(files);
+                MemoryLog.Event($"gta5 tree {clock.Elapsed.TotalSeconds:F2}s");
+                var rows = WorldRows(files);
+                MemoryLog.Event($"gta5 world rows {clock.Elapsed.TotalSeconds:F2}s");
+                return (keys, opened, dictionaries, tree, categories, rows);
             });
             if (folder != FolderPath)
             {
@@ -172,11 +182,19 @@ public sealed class Gta5Source : IGameSource
 
     private List<TreeNode> BuildCategories(List<Gta5File> files)
     {
+        var categories = new Gta5Category[files.Count];
+        Parallel.For(0, files.Count, i => categories[i] = Gta5Categorizer.Of(files[i].Path));
+        var groups = new SortedDictionary<Gta5Category, List<Gta5File>>();
+        for (int i = 0; i < files.Count; i++)
+        {
+            if (!groups.TryGetValue(categories[i], out var list)) groups[categories[i]] = list = [];
+            list.Add(files[i]);
+        }
         var nodes = new List<TreeNode>();
-        foreach (var group in files.GroupBy(f => Gta5Categorizer.Of(f.Path)).OrderBy(g => g.Key))
+        foreach (var group in groups)
         {
             var container = new Container();
-            container.Files.AddRange(group);
+            container.Files.AddRange(group.Value);
             nodes.Add(new TreeNode
             {
                 Kind = NodeKind.Category,
