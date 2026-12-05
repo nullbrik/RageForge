@@ -2871,7 +2871,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
             if (!r.Texture.Dead && TextureSource is { } source)
             {
                 try { chain = source(r.Texture.Hash, r.Size); }
-                catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException or ArgumentException) { chain = null; }
+                catch (Exception ex) when (ex is not OutOfMemoryException) { chain = null; }
             }
             _detailDone.Enqueue(new DetailResult(r.Texture, r.Size, chain));
             Avalonia.Threading.Dispatcher.UIThread.Post(RequestNextFrameRendering);

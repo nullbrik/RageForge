@@ -52,5 +52,10 @@ public sealed class DescriptorLease(DescriptorHeap heap, int index) : IDisposabl
 {
     public int Index { get; } = index;
 
-    public void Dispose() => heap.Free(Index);
+    private int _freed;
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _freed, 1) == 0) heap.Free(Index);
+    }
 }

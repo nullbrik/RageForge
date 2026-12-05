@@ -553,7 +553,7 @@ public sealed partial class D3D12Renderer
             if (!slot.Dead && WorldTextureSource is { } source)
             {
                 try { texture = source(slot.Hash, size); }
-                catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException or ArgumentException) { texture = null; }
+                catch (Exception ex) when (ex is not OutOfMemoryException) { texture = null; }
             }
             _detailDone.Enqueue((slot, size, texture));
             WorldDetailReady?.Invoke();

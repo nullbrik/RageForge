@@ -235,6 +235,7 @@ public sealed partial class Gta6Source : IGameSource
             Host.Status = "Open the game folder first.";
             return;
         }
+        if (_indexCts is not null) return;
         Host.IsBusy = true;
         using var cts = _indexCts = new CancellationTokenSource();
         try
@@ -255,7 +256,7 @@ public sealed partial class Gta6Source : IGameSource
         }
         finally
         {
-            _indexCts = null;
+            if (ReferenceEquals(_indexCts, cts)) _indexCts = null;
             Host.IsBusy = false;
         }
     }

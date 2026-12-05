@@ -396,8 +396,7 @@ public sealed partial class JobsViewModel : ViewModelBase, IDisposable
                     job.State = JobState.Cancelled;
                     job.Result = "Cancelled.";
                 }
-                catch (Exception ex) when (ex is IOException or InvalidOperationException or InvalidDataException or UnauthorizedAccessException
-                                               or ArgumentException or IndexOutOfRangeException or System.ComponentModel.Win32Exception or NotSupportedException)
+                catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
                     job.State = JobState.Failed;
                     job.Result = ex.Message;
