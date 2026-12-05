@@ -4030,10 +4030,11 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
                 Layer0 = -1, Layer1 = -1, Layer2 = -1, Layer3 = -1, Weave = new Vector4(-1), Sheen = new Vector4(-1), SheenRoughness = -1,
             };
 
+            for (int strands = 0; strands < 2; strands++)
             foreach (var chunk in _chunks.Values)
                 foreach (var b in chunk.Batches)
                 {
-                    if (!InPass(b.Mesh, pass)) continue;
+                    if (!InPass(b.Mesh, pass) || b.Mesh.Strand != (strands == 1)) continue;
                     if (!InView(planes, eye, b.Center, b.Radius, b.Small) || LodHidden(b) || !SlotShown(b.Mesh))
                     {
                         _drawLog?.Append($"{pass}:culled{(b.Mesh.Strand ? "/strand" : "")} | ");
@@ -4069,7 +4070,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
                     }
                 gl.Uniform1i(_uInstanced, 0);
             }
-            if (state.Coverage == 1) SetCoverage(gl, false);
+            if (state.Coverage != 0) SetCoverage(gl, false);
             gl.Uniform1i(_uCoverage, 0);
 
             if (blended)
@@ -4440,13 +4441,18 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         return true;
     }
 
-    private void SetCoverage(GlInterface gl, bool on)
+    private void SetCoverage(GlInterface gl, bool on, bool blend = true)
     {
         if (on)
         {
             gl.Enable(GL_SAMPLE_ALPHA_TO_COVERAGE);
-            gl.Enable(GL_BLEND);
-            _blendFunc?.Invoke(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            if (blend)
+            {
+                gl.Enable(GL_BLEND);
+                _blendFunc?.Invoke(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            }
+            else
+                gl.Disable(GL_BLEND);
         }
         else
         {
@@ -4487,11 +4493,11 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         if (m.SpecularIntensity != s.SpecularIntensity) { gl.Uniform1f(_uSpecIntensity, m.SpecularIntensity); s.SpecularIntensity = m.SpecularIntensity; }
         int bb = m.Billboard ? 1 : 0;
         if (bb != s.Billboard) { gl.Uniform1i(_uBillboard, bb); s.Billboard = bb; }
-        int cv = m.Coverage ? 1 : 0;
+        int cv = m.Coverage ? m.Strand ? 2 : 1 : 0;
         if (cv != s.Coverage)
         {
-            gl.Uniform1i(_uCoverage, cv);
-            SetCoverage(gl, cv == 1);
+            gl.Uniform1i(_uCoverage, cv != 0 ? 1 : 0);
+            SetCoverage(gl, cv != 0, cv == 1);
             s.Coverage = cv;
         }
         float em = m.Emissive switch { 1 => _emissiveAlways, 2 => _emissiveNight, _ => 0f };
