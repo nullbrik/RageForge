@@ -548,8 +548,9 @@ public sealed partial class PedsViewModel : ViewModelBase, IDisposable
             _timer?.Stop();
             _timer = null;
             var bodies = await Bodies();
-            _poser = await Task.Run(() => Poser.Create(assembled.Meshes, [.. bodies.Select(b => Skeleton.Compose(assembled.Skeletons ?? [], b))]));
+            var poser = await Task.Run(() => Poser.Create(assembled.Meshes, [.. bodies.Select(b => Skeleton.Compose(assembled.Skeletons ?? [], b))]));
             if (cts.IsCancellationRequested) return;
+            _poser = poser;
             Meshes = assembled.Meshes;
             _assembled = assembled;
             CanExport = true;

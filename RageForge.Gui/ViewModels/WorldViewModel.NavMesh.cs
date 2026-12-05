@@ -134,7 +134,10 @@ public sealed partial class WorldViewModel
         catch (System.Exception ex) when (ex is IOException or InvalidDataException or System.InvalidOperationException or System.ArgumentException or System.IndexOutOfRangeException)
         {
         }
-        _navLoading.Remove(tile);
+        finally
+        {
+            if (generation == _navGeneration) _navLoading.Remove(tile);
+        }
         if (generation != _navGeneration || !ShowNavMesh) return;
         var chunk = NavChunk(tile);
         _navShown[tile] = chunk;

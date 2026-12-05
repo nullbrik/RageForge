@@ -108,6 +108,7 @@ public sealed class Gta5Source : IGameSource
         _fs = null;
         _dictionaries = null;
         _keys = null;
+        _world = null;
         _openedRoot.Children.Clear();
         ((Container)_openedRoot.Payload!).Files.Clear();
         _roots.Remove(_openedRoot);
@@ -123,20 +124,20 @@ public sealed class Gta5Source : IGameSource
         Host.Status = "Loading GTA V keys and archives...";
         try
         {
-            var (fs, children, categories, world) = await Task.Run(() =>
+            var (keys, fs, dictionaries, children, categories, world) = await Task.Run(() =>
             {
                 var keys = Gta5Game.LoadKeys(folder);
-                _keys = keys;
                 var opened = Gta5FileSystem.Open(folder, keys);
                 var files = opened.Files.Where(f => !f.Entry.IsArchive).ToList();
-                _dictionaries = Gta5ModelResolver.IndexDictionaries(files);
-                return (opened, BuildTree(opened), BuildCategories(files), WorldRows(files));
+                return (keys, opened, Gta5ModelResolver.IndexDictionaries(files), BuildTree(opened), BuildCategories(files), WorldRows(files));
             });
             if (folder != FolderPath)
             {
                 fs.Dispose();
                 return;
             }
+            _keys = keys;
+            _dictionaries = dictionaries;
             _fs = fs;
             foreach (var c in children)
                 _root.Children.Add(c);
@@ -658,7 +659,7 @@ public sealed class Gta5Source : IGameSource
             else if (row.Folder?.Payload is Container { FullPath: null } category)
             {
                 foreach (var file in category.Files)
-                    jobs.Add((file, Path.Combine(string.Join("_", row.Folder.Name.Split(Path.GetInvalidFileNameChars())), file.Path)));
+                    jobs.Add((file, Path.Combine(string.Join("_", row.Folder.Name.Split(Path.GetInvalidFileNameChars())), file.IsLoose ? file.Entry.Name : file.Path)));
             }
             else if (row.Folder?.Payload is Container c && c.FullPath is { } full)
             {
