@@ -59,15 +59,15 @@ public static class ObjWriter
         {
             obj.Append("o ").AppendLine(Unique(Token(mesh.Name), meshNames));
             foreach (var p in mesh.Positions)
-                obj.AppendLine(string.Format(ci, "v {0} {1} {2}", p.X, p.Z, -p.Y));
+                obj.Append(ci, $"v {p.X} {p.Z} {-p.Y}").AppendLine();
             bool uv = mesh.Uv is { } t && t.Length == mesh.Positions.Length;
             bool normals = mesh.Normals is { } n && n.Length == mesh.Positions.Length;
             if (uv)
                 foreach (var t2 in mesh.Uv!)
-                    obj.AppendLine(string.Format(ci, "vt {0} {1}", t2.X, 1 - t2.Y));
+                    obj.Append(ci, $"vt {t2.X} {1 - t2.Y}").AppendLine();
             if (normals)
                 foreach (var n2 in mesh.Normals!)
-                    obj.AppendLine(string.Format(ci, "vn {0} {1} {2}", n2.X, n2.Z, -n2.Y));
+                    obj.Append(ci, $"vn {n2.X} {n2.Z} {-n2.Y}").AppendLine();
             if (mesh.Material >= 0 && mesh.Material < materials.Count)
                 obj.Append("usemtl ").AppendLine(materialNames[mesh.Material]);
             for (int i = 0; i + 2 < mesh.Indices.Length; i += 3)
