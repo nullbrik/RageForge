@@ -158,6 +158,23 @@ public readonly struct Rsc8MetaObject
             BinaryPrimitives.ReadSingleLittleEndian(s[8..]), BinaryPrimitives.ReadSingleLittleEndian(s[12..]))
         : Vector4.Zero;
 
+    public List<uint> U32s(uint field)
+    {
+        var result = new List<uint>();
+        if (Type.Field(field) is not { Type: Rsc8Meta.ArrayType }) return result;
+        var array = Field(field, 12);
+        if (array.Length < 12) return result;
+        ulong pointer = BinaryPrimitives.ReadUInt64LittleEndian(array);
+        int count = BinaryPrimitives.ReadUInt16LittleEndian(array[8..]);
+        if (count == 0 || pointer == 0) return result;
+        var at = Rsc8Meta.Decode(pointer);
+        if (at.Block < 0 || at.Block >= _meta.Blocks.Count) return result;
+        var data = _meta.Blocks[at.Block].Data.Span;
+        for (int i = 0; i < count && at.Offset + (i + 1) * 4 <= data.Length; i++)
+            result.Add(BinaryPrimitives.ReadUInt32LittleEndian(data[(at.Offset + i * 4)..]));
+        return result;
+    }
+
     public List<Rsc8MetaObject> Objects(uint field)
     {
         var result = new List<Rsc8MetaObject>();

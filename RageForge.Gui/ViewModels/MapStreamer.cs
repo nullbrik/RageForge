@@ -35,6 +35,7 @@ public sealed class MapStreamer
     private int _generation;
     private int _failed;
     private Vector2 _camera;
+    private Vector3 _eye;
     private float _height;
 
     public MapStreamer(IStreamedWorld world)
@@ -128,12 +129,13 @@ public sealed class MapStreamer
 
     public float[] Lights => _world.Lights;
 
-    public void Start(Vector2 camera, float height)
+    public void Start(Vector3 eye, float height)
     {
         Stop();
         _streaming = true;
         _failed = 0;
-        _camera = camera;
+        _eye = eye;
+        _camera = new Vector2(eye.X, eye.Y);
         _height = height;
         Pump();
     }
@@ -142,6 +144,7 @@ public sealed class MapStreamer
     {
         if (!_streaming) return;
         _camera = new Vector2(target.X, target.Y);
+        _eye = target;
         _height = height;
         Evict();
         Pump();
@@ -191,7 +194,7 @@ public sealed class MapStreamer
 
     private List<MapChunk> Wanted()
     {
-        var chunks = Index.MapsAt(_camera).ConvertAll(m => new MapChunk(m, Index.LevelOfMap(m)));
+        var chunks = Index.MapsAt(_eye).ConvertAll(m => new MapChunk(m, Index.LevelOfMap(m)));
         chunks.Sort((a, b) => a.Level != b.Level ? b.Level.CompareTo(a.Level) : Vector2.DistanceSquared(Index.CenterOfMap(a.Map), _camera).CompareTo(Vector2.DistanceSquared(Index.CenterOfMap(b.Map), _camera)));
         _wanted = [.. chunks];
         return chunks;

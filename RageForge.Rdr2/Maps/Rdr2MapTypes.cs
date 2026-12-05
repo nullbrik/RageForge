@@ -26,11 +26,23 @@ public static class Rdr2MapTypes
 
     public static List<Archetype> Read(Rsc8Resource r) => Read(Rsc8Meta.Read(r));
 
-    public static List<Archetype> Read(Rsc8Meta meta)
+    public static List<Archetype> Read(Rsc8Meta meta) => ReadAll(meta).Archetypes;
+
+    public static (List<Archetype> Archetypes, List<Rdr2Interior> Interiors) ReadAll(Rsc8Resource r) => ReadAll(Rsc8Meta.Read(r));
+
+    public static (List<Archetype> Archetypes, List<Rdr2Interior> Interiors) ReadAll(Rsc8Meta meta)
     {
         if (meta.Root is not { } root || root.Type.Name != MapTypesType)
             throw new InvalidDataException("no CMapTypes root.");
-        return [.. root.Objects(Archetypes).Select(ReadArchetype)];
+        var archetypes = new List<Archetype>();
+        var interiors = new List<Rdr2Interior>();
+        foreach (var a in root.Objects(Archetypes))
+        {
+            archetypes.Add(ReadArchetype(a));
+            if (a.Type.Name == Rdr2Interiors.ArchetypeType)
+                interiors.Add(Rdr2Interiors.Read(a));
+        }
+        return (archetypes, interiors);
     }
 
     public static ArchetypeAsset AssetOf(int type) => type switch

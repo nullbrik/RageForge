@@ -10,7 +10,9 @@ public static class Rdr2MapData
 {
     public const uint MapDataType = 0xD3593FA6;
     public const uint EntityType = 0xCE501483;
+    public const uint InteriorInstanceType = 0x09CC28BE;
     public const uint LodInParentMapFlag = 8;
+    public const uint ScriptedFlag = 1;
 
     public const uint Name = 0xE6E17F14;
     public const uint Parent = 0xA99C4651;
@@ -34,6 +36,7 @@ public static class Rdr2MapData
     public const uint LodLevel = 0x6C8F1715;
     public const uint NumChildren = 0xA687AC89;
     public const uint TintValue = 0x3C852527;
+    public const uint DefaultEntitySets = 0x53DF8649;
 
     public static MapPlacements Read(Rsc8Resource r) => Read(Rsc8Meta.Read(r));
 
@@ -42,9 +45,16 @@ public static class Rdr2MapData
         if (meta.Root is not { } root || root.Type.Name != MapDataType)
             throw new InvalidDataException("no CMapData root.");
         var placements = new List<Placement>();
+        var interiors = new List<InteriorPlacement>();
         int skipped = 0;
         foreach (var e in root.Objects(Entities))
         {
+            if (e.Type.Name == InteriorInstanceType)
+            {
+                interiors.Add(new InteriorPlacement(placements.Count, e.U32s(DefaultEntitySets)));
+                placements.Add(ReadInteriorInstance(e));
+                continue;
+            }
             if (e.Type.Name != EntityType)
             {
                 skipped++;
@@ -61,6 +71,7 @@ public static class Rdr2MapData
             EntitiesMin = root.Vec3(EntitiesExtentsMin),
             EntitiesMax = root.Vec3(EntitiesExtentsMax),
             SkippedEntities = skipped,
+            Interiors = interiors,
         };
     }
 
@@ -86,5 +97,14 @@ public static class Rdr2MapData
         };
     }
 
+    public static Placement ReadInteriorInstance(Rsc8MetaObject e)
+    {
+        var q = e.Vec4(Rotation);
+        var rotation = new Quaternion(q.X, q.Y, q.Z, q.W);
+        return ReadEntity(e) with { Orientation = rotation.LengthSquared() < 1e-8f ? Quaternion.Identity : Quaternion.Normalize(rotation) };
+    }
+
     public static bool IsLodInParentMap(Placement p) => (p.Flags & LodInParentMapFlag) != 0;
+
+    public static bool IsScripted(MapPlacements map) => (map.Flags & ScriptedFlag) != 0;
 }

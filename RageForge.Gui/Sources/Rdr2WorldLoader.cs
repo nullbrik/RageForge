@@ -63,11 +63,15 @@ public sealed class Rdr2WorldLoader
     {
         string name = Path.GetFileNameWithoutExtension(ymap.Entry.Name);
         var map = Rdr2MapData.Read(ymap.ReadResource());
-        var (scene, stats, shown) = Build(map.Placements, hour, 200f, ct, null, progress is null ? null : d => progress.Report($"Loading {name}: models {d}..."));
+        var drawn = _world.Expand(map);
+        int interiorEntities = drawn.Count(d => map.Interiors.Any(i => i.Index == d.Source));
+        var (scene, stats, shown) = Build(drawn.ConvertAll(d => d.Placement), hour, 200f, ct, null, progress is null ? null : d => progress.Report($"Loading {name}: models {d}..."),
+            drawn.ConvertAll(d => d.MaxDistance));
         string info = $"{name}    {stats.Objects:N0} objects    {stats.Models:N0} models"
             + $"    {stats.Textured:N0}/{stats.Textured + stats.Untextured:N0} meshes textured ({stats.MissingTextures:N0} textures not found)"
             + (stats.Hidden > 0 ? $"    {stats.Hidden:N0} hidden at this hour" : string.Empty)
-            + (map.SkippedEntities > 0 ? $"    {map.SkippedEntities} interiors not shown" : string.Empty)
+            + (map.Interiors.Count > 0 ? $"    {map.Interiors.Count} interiors ({interiorEntities:N0} interior entities)" : string.Empty)
+            + (map.SkippedEntities > 0 ? $"    {map.SkippedEntities} unknown entity types skipped" : string.Empty)
             + (stats.Absent > 0 ? $"    {stats.Absent:N0} models not found ({stats.Unknown:N0} unknown, {stats.WithoutFile:N0} without a file, {stats.Unreadable:N0} unreadable)" : string.Empty);
         return new WorldScene(scene, Focus(shown), info);
     }
@@ -78,7 +82,7 @@ public sealed class Rdr2WorldLoader
         && MathF.Abs(p.Position.X) < 100_000 && MathF.Abs(p.Position.Y) < 100_000 && MathF.Abs(p.Position.Z) < 100_000;
 
     public (Scene Scene, Rdr2SceneStats Stats, List<Placement> Shown) Build(IReadOnlyList<Placement> placed, int hour, float batchCell, CancellationToken ct,
-        IReadOnlyList<int>? lodIds = null, Action<string>? progress = null)
+        IReadOnlyList<int>? lodIds = null, Action<string>? progress = null, IReadOnlyList<float>? distances = null)
     {
         var finite = Enumerable.Range(0, placed.Count).Where(i => IsFinite(placed[i])).ToList();
         var shown = finite.Where(i => _world.Archetype(placed[i].Archetype) is not { } a || a.IsActiveAt(hour)).ToList();
@@ -120,7 +124,7 @@ public sealed class Rdr2WorldLoader
         var instances = new List<SceneInstance>(shown.Count);
         foreach (int i in shown)
             if (indexOf.TryGetValue(placed[i].Archetype, out int m))
-                instances.Add(new SceneInstance(m, i, placed[i].Transform, 0, float.PositiveInfinity, lodIds is not null && i < lodIds.Count ? lodIds[i] : -1));
+                instances.Add(new SceneInstance(m, i, placed[i].Transform, 0, distances is not null && i < distances.Count ? distances[i] : float.PositiveInfinity, lodIds is not null && i < lodIds.Count ? lodIds[i] : -1));
         int absent = counters.Unknown + counters.WithoutFile + counters.Unreadable;
         var scene = WorldSceneAssembly.Assemble(models, instances, absent, batchCell, MathF.Max(150f, batchCell), true);
         var stats = new Rdr2SceneStats(instances.Count, models.Count, counters.Textured, counters.Untextured, counters.MissingTextures.Count,

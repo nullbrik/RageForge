@@ -10,6 +10,8 @@ public sealed record MapLodSummary(uint Name, uint Parent, Vector2 StreamMin, Ve
 
     public int Level => Levels.Length == 0 ? 0 : Levels.Max();
 
+    public bool Enabled { get; init; } = true;
+
     public static MapLodSummary Of(MapPlacements map, Func<Placement, bool> lodInParentMap) => new(
         map.Name,
         map.ParentName,
@@ -111,14 +113,16 @@ public sealed class MapLodIndex
 
     public Vector2 CenterOfMap(int map) => (_maps[map].StreamMin + _maps[map].StreamMax) * 0.5f;
 
-    public List<int> MapsAt(Vector2 p)
+    public int EnabledMapCount => _maps.Count(m => m.Enabled);
+
+    public List<int> MapsAt(Vector2 p, Func<int, bool>? accept = null)
     {
         var result = new List<int>();
         var seen = new HashSet<int>();
         for (int i = 0; i < _maps.Length; i++)
         {
             var m = _maps[i];
-            if (m.Count == 0 || p.X < m.StreamMin.X || p.X > m.StreamMax.X || p.Y < m.StreamMin.Y || p.Y > m.StreamMax.Y) continue;
+            if (m.Count == 0 || !m.Enabled || p.X < m.StreamMin.X || p.X > m.StreamMax.X || p.Y < m.StreamMin.Y || p.Y > m.StreamMax.Y || (accept is not null && !accept(i))) continue;
             for (int at = i; at >= 0 && seen.Add(at); at = _parentMaps[at])
                 result.Add(at);
         }

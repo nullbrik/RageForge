@@ -52,6 +52,8 @@ public sealed class Rdr2StreamedWorld : IStreamedWorld
 
     public List<int> MapsAt(Vector2 p) => Index.MapsAt(p);
 
+    public List<int> MapsAt(Vector3 eye) => _world.MapsAt(eye);
+
     public int LevelOfMap(int map) => Index.LevelOfMap(map);
 
     public int ParentMapOf(int map) => Index.ParentMapOf(map);
@@ -78,15 +80,17 @@ public sealed class Rdr2StreamedWorld : IStreamedWorld
 
     public ChunkBuild Build(int map, int level, int hour, CancellationToken ct)
     {
-        var placements = Map(map)?.Placements ?? [];
+        var data = Map(map);
+        var placements = data?.Placements ?? [];
         ct.ThrowIfCancellationRequested();
         int count = Math.Min(placements.Count, Index.Map(map).Count);
         int first = Index.BaseOf(map);
-        var placed = placements.Take(count).ToList();
-        var ids = Enumerable.Range(first, count).ToList();
-        var nodes = ids.ConvertAll(id => Gta5LodNode.From(id, Index.ParentOf(id), placed[id - first], _world.Archetype(placed[id - first].Archetype)?.LodDistance ?? 0f));
-        if (placed.Count == 0) return new ChunkBuild(null, false, nodes);
-        var (scene, stats, _) = _loader.Build(placed, hour, Gta5MapIndex.SizeOf(level), ct, ids);
+        var nodes = Enumerable.Range(first, count).Select(id => Gta5LodNode.From(id, Index.ParentOf(id), placements[id - first], _world.Archetype(placements[id - first].Archetype)?.LodDistance ?? 0f)).ToList();
+        if (data is null || count == 0) return new ChunkBuild(null, false, nodes);
+        var drawn = _world.Expand(data, count);
+        if (drawn.Count == 0) return new ChunkBuild(null, false, nodes);
+        var (scene, stats, _) = _loader.Build(drawn.ConvertAll(d => d.Placement), hour, Gta5MapIndex.SizeOf(level), ct,
+            drawn.ConvertAll(d => first + d.Source), null, drawn.ConvertAll(d => d.MaxDistance));
         return new ChunkBuild(scene.Instances.Count == 0 ? null : scene, stats.Timed > 0, nodes);
     }
 }
