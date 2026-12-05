@@ -13,13 +13,22 @@ public sealed class Skeleton
     public const int BoneSize = 0x50;
     private const int MaxBones = 4096;
 
+    private Dictionary<uint, int>? _byHash;
+
     public required IReadOnlyList<Bone> Bones { get; init; }
 
     public int? IndexOf(uint nameHash)
     {
-        foreach (var b in Bones)
-            if (b.NameHash == nameHash) return b.Index;
-        return null;
+        var byHash = _byHash ??= HashIndex(Bones);
+        return byHash.TryGetValue(nameHash, out int index) ? index : null;
+    }
+
+    private static Dictionary<uint, int> HashIndex(IReadOnlyList<Bone> bones)
+    {
+        var byHash = new Dictionary<uint, int>(bones.Count);
+        for (int i = 0; i < bones.Count; i++)
+            byHash.TryAdd(bones[i].NameHash, bones[i].Index);
+        return byHash;
     }
 
     public static Skeleton? Find(RageResource r) => FindAll(r, true).FirstOrDefault();
