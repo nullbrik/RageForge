@@ -81,9 +81,11 @@ public sealed partial class D3D12Renderer
     private int _shadowTurn;
     private (int Version, Vector3 Min, Vector3 Max)? _worldBounds;
     private double _lastCpuMs = 8;
+    private BufferPool? _worldBuffers;
     private double _uploadMs;
     private int _uploadFrames, _uploadedChunks;
-    public string UploadText => $"world uploads {_uploadedChunks} chunks in {_uploadMs / 1000:F1} s over {_uploadFrames} frames";
+    private double _uploadBufferMs, _uploadTextureMs;
+    public string UploadText => $"world uploads {_uploadedChunks} chunks in {_uploadMs / 1000:F1} s over {_uploadFrames} frames, buffers {_uploadBufferMs / 1000:F1} s, textures {_uploadTextureMs / 1000:F1} s";
     private readonly List<WorldGpuBatch> _visibleBatches = [];
     private readonly List<WorldGpuGroup> _visibleGroups = [];
     private readonly List<(WorldGpuMesh Mesh, WorldGpuGroup? Group)> _alphaDraws = [];
@@ -246,24 +248,28 @@ public sealed partial class D3D12Renderer
 
     private WorldGpuMesh UploadWorldMesh(ID3D12GraphicsCommandList list, WorldMesh m, WorldGpuChunk owner)
     {
+        long bufferStart = Stopwatch.GetTimestamp();
         int vertexCount = m.Vertices.Length / WorldMesh.Stride;
-        var vertices = _uploader.CreateBuffer<float>(list, m.Vertices, ResourceStates.NonPixelShaderResource);
-        int view = _uploader.StructuredView(vertices, vertexCount, RenderVertex.Size);
+        var pool = _worldBuffers ??= new BufferPool(_device, _uploader);
+        var vertices = pool.Upload<float>(list, m.Vertices, RenderVertex.Size);
+        int view = _uploader.StructuredView(vertices.Resource, vertexCount, RenderVertex.Size, vertices.Offset);
         bool shortIndices = vertexCount <= ushort.MaxValue + 1;
-        ID3D12Resource indices;
+        BufferRange indices;
         long bytes = (long)m.Vertices.Length * sizeof(float);
         if (shortIndices)
         {
             var narrow = new ushort[m.Indices.Length];
             for (int k = 0; k < narrow.Length; k++) narrow[k] = (ushort)m.Indices[k];
-            indices = _uploader.CreateBuffer<ushort>(list, narrow, ResourceStates.IndexBuffer);
+            indices = pool.Upload<ushort>(list, narrow, 4);
             bytes += narrow.Length * 2L;
         }
         else
         {
-            indices = _uploader.CreateBuffer<uint>(list, m.Indices, ResourceStates.IndexBuffer);
+            indices = pool.Upload<uint>(list, m.Indices, 4);
             bytes += m.Indices.Length * 4L;
         }
+        long textureStart = Stopwatch.GetTimestamp();
+        _uploadBufferMs += Stopwatch.GetElapsedTime(bufferStart, textureStart).TotalMilliseconds;
         var mat = m.Material;
         WorldTextureSlot? albedo = null;
         bool isArray = false;
@@ -279,12 +285,13 @@ public sealed partial class D3D12Renderer
         WorldTextureSlot[] layerSlots = mask is null ? [] : [.. mat.Layers.Take(4).Select(l => AcquireWorldTexture(list, owner, l)).OfType<WorldTextureSlot>()];
         WorldTextureSlot?[] materialSlots = mask is not null && mat.Terrain is { } terrain ? [.. terrain.Materials.Take(4).Select(t => t is null ? null : AcquireWorldTexture(list, owner, t))] : [];
         var tint = materialSlots.Length > 0 && mat.Terrain?.Tint is { } tt ? AcquireWorldTexture(list, owner, tt) : null;
-        ID3D12Resource? extra = null;
+        _uploadTextureMs += Stopwatch.GetElapsedTime(textureStart).TotalMilliseconds;
+        BufferRange? extra = null;
         int extraView = 0;
         if (materialSlots.Length > 0 && m.TerrainExtra is { } source && source.Length >= vertexCount * 3)
         {
-            extra = _uploader.CreateBuffer<float>(list, source.AsSpan(0, vertexCount * 3), ResourceStates.NonPixelShaderResource);
-            extraView = _uploader.StructuredView(extra, vertexCount, 12);
+            extra = pool.Upload<float>(list, source.AsSpan(0, vertexCount * 3), 12);
+            extraView = _uploader.StructuredView(extra.Resource, vertexCount, 12, extra.Offset);
             bytes += vertexCount * 12L;
         }
         return new WorldGpuMesh
@@ -774,7 +781,7 @@ public sealed partial class D3D12Renderer
         list.SetGraphicsRootConstantBufferView(2, cb);
         list.SetGraphicsRootConstantBufferView(4, cb + 256);
         uint indexBytes = m.IndexCount * (m.ShortIndices ? 2u : 4u);
-        list.IASetIndexBuffer(new IndexBufferView(m.Indices.GPUVirtualAddress, indexBytes, m.ShortIndices ? Format.R16_UInt : Format.R32_UInt));
+        list.IASetIndexBuffer(new IndexBufferView(m.Indices.Address, indexBytes, m.ShortIndices ? Format.R16_UInt : Format.R32_UInt));
         uint instances = (uint)(group?.Count ?? 1);
         list.DrawIndexedInstanced(m.IndexCount, instances, 0, 0, 0);
         draws++;
@@ -1207,5 +1214,8 @@ public sealed partial class D3D12Renderer
         _waterMesh?.Dispose();
         _worldPipelines?.Dispose();
         _worldConstants?.Dispose();
+        _device.CollectRetired();
+        _worldBuffers?.Dispose();
+        _worldBuffers = null;
     }
 }

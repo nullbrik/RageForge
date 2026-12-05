@@ -192,6 +192,28 @@ public sealed unsafe class Uploader(GraphicsDevice device, UploadRing ring, ID3D
         UploadedBytes += bytes.Length;
     }
 
+    public void Copy(ID3D12GraphicsCommandList list, ID3D12Resource buffer, ulong offset, ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length == 0) return;
+        var stage = Stage((ulong)bytes.Length, 16);
+        bytes.CopyTo(new Span<byte>(stage.Cpu, bytes.Length));
+        list.CopyBufferRegion(buffer, offset, stage.Resource, stage.Offset, (ulong)bytes.Length);
+        UploadedBytes += bytes.Length;
+    }
+
+    public int StructuredView(ID3D12Resource buffer, int count, int stride, ulong offset)
+    {
+        int srv = device.Resources.Allocate();
+        device.Device.CreateShaderResourceView(buffer, new ShaderResourceViewDescription
+        {
+            Format = Format.Unknown,
+            ViewDimension = ShaderResourceViewDimension.Buffer,
+            Shader4ComponentMapping = GraphicsDevice.DefaultMapping,
+            Buffer = new BufferShaderResourceView { FirstElement = offset / (ulong)stride, NumElements = (uint)Math.Max(1, count), StructureByteStride = (uint)stride },
+        }, device.Resources.Cpu(srv));
+        return srv;
+    }
+
     public int StructuredView(ID3D12Resource buffer, int count, int stride)
     {
         int srv = device.Resources.Allocate();

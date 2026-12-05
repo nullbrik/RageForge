@@ -137,8 +137,8 @@ public sealed class WorldTextureSlot(object key)
 
 public sealed class WorldGpuMesh : IDisposable
 {
-    public required ID3D12Resource Vertices { get; init; }
-    public required ID3D12Resource Indices { get; init; }
+    public required BufferRange Vertices { get; init; }
+    public required BufferRange Indices { get; init; }
     public required int VertexView { get; init; }
     public required uint IndexCount { get; init; }
     public required bool ShortIndices { get; init; }
@@ -150,7 +150,7 @@ public sealed class WorldGpuMesh : IDisposable
     public WorldTextureSlot[] Layers { get; init; } = [];
     public WorldTextureSlot?[] Materials { get; init; } = [];
     public WorldTextureSlot? Tint { get; init; }
-    public ID3D12Resource? TerrainExtra { get; init; }
+    public BufferRange? TerrainExtra { get; init; }
     public int TerrainExtraView { get; init; }
     public bool IsArray { get; init; }
     public long Bytes { get; init; }
