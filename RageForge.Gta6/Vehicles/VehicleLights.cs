@@ -110,6 +110,38 @@ public sealed class VehicleLights
 
     public static ISirenVoice? Voice { get; set; }
 
+    public static int Attach(IEnumerable<DecodedMesh> meshes, LightPattern pattern, LightAtlas atlas, Skeleton? skeleton)
+    {
+        var lamps = pattern.Lamps.Take(PaintFinish.MaxLamps).ToList();
+        var index = new Dictionary<uint, int>();
+        for (int i = 0; i < lamps.Count; i++) index.TryAdd(lamps[i].Bone, i);
+        if (index.Count == 0) return 0;
+        var finish = new PaintFinish { Painted = false, Lamps = t => [.. lamps.Select(l => atlas.Sample(pattern, l, t))] };
+        int attached = 0;
+        foreach (var m in meshes)
+        {
+            int n = m.Positions.Count;
+            if (m.Paint is { Painted: true } || m.Joints is not { } joints || joints.Length != 4 * n || m.Weights is not { } weights || weights.Length != 4 * n) continue;
+            List<Vec2>? channels = null;
+            for (int v = 0; v < n; v++)
+            {
+                int best = 0;
+                for (int k = 1; k < 4; k++)
+                    if (weights[4 * v + k] > weights[4 * v + best]) best = k;
+                int j = joints[4 * v + best];
+                uint? tag = m.BonePalette is { } palette ? j < palette.Length ? palette[j] : null : skeleton is not null && j < skeleton.Bones.Count ? skeleton.Bones[j].NameHash : null;
+                if (tag is not { } t || !index.TryGetValue(t, out int lamp)) continue;
+                channels ??= [.. Enumerable.Repeat(new Vec2(0, 0), n)];
+                channels[v] = new Vec2(-(lamp + 1), 0);
+            }
+            if (channels is null) continue;
+            m.PaintChannels = channels;
+            m.Paint = finish;
+            attached++;
+        }
+        return attached;
+    }
+
     public IReadOnlyList<LightPattern> PackOf(VehicleData data, uint model)
     {
         var linked = For(data, model).Select(p => p.Name).ToHashSet();

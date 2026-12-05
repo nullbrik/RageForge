@@ -202,13 +202,28 @@ public sealed class VehicleLiveries
             order++;
             foreach (var m in body)
             {
-                if (m.Colors1 is not { } zone || zone.Length != 4 * m.Positions.Count || m.Uvs.Count == 0) continue;
-                var uv = m.Uvs[Math.Min(uvIndex, m.Uvs.Count - 1)].Uv;
+                if (ZoneStream(m) is not { } stream || uvIndex >= m.Uvs.Count) continue;
+                var uv = m.Uvs[uvIndex].Uv;
                 if (uv.Count != m.Positions.Count) continue;
-                if (Decal(m, uv, zone, zones, t, picture, 0.0015f * order) is { } decal) result.Add(decal);
+                if (Decal(m, uv, stream.Bytes, stream.Offset, zones, t, picture, 0.0015f * order) is { } decal) result.Add(decal);
             }
         }
         return result;
+    }
+
+    private const uint VehicleAlphaShader = 0x389206d1;
+    private const uint VehicleGlassShader = 0xfa9cc069;
+
+    public static bool ZoneInFirstColour(uint shader)
+    {
+        if (shader is VehicleAlphaShader or VehicleGlassShader) return true;
+        return ShadingModels.Name(shader) is { } name && (name.StartsWith("standard_vehicle_glass", StringComparison.Ordinal) || name.StartsWith("standard_vehicle_alpha", StringComparison.Ordinal) || name == "standard_vehicle_iridescence_alpha");
+    }
+
+    public static (byte[] Bytes, int Offset)? ZoneStream(DecodedMesh m)
+    {
+        var (bytes, offset) = ZoneInFirstColour(m.Shader) ? (m.Colors, 0) : (m.Colors1, 3);
+        return bytes is not null && bytes.Length == 4 * m.Positions.Count ? (bytes, offset) : null;
     }
 
     public static RageForge.Gta6.Ttpf.DecodedTexture? Picture(Sticker sticker, TextureCatalog catalog)
@@ -259,12 +274,15 @@ public sealed class VehicleLiveries
         return output;
     }
 
-    private static DecodedMesh? Decal(DecodedMesh m, List<Vec2> uv, byte[] zone, HashSet<uint> zones, float[] t, RageForge.Gta6.Ttpf.DecodedTexture picture, float lift)
+    private static DecodedMesh? Decal(DecodedMesh m, List<Vec2> uv, byte[] zone, int offset, HashSet<uint> zones, float[] t, RageForge.Gta6.Ttpf.DecodedTexture picture, float lift)
     {
         var positions = new List<Vec3>();
         var normals = new List<Vec3>();
         var coords = new List<Vec2>();
         var indices = new List<uint>();
+        bool skinned = m.Joints is { } mj && mj.Length == 4 * m.Positions.Count && m.Weights is { } mw && mw.Length == 4 * m.Positions.Count;
+        var joints = skinned ? new List<ushort>() : null;
+        var weights = skinned ? new List<byte>() : null;
         Corner At(uint i)
         {
             var p = m.Positions[(int)i];
@@ -275,7 +293,7 @@ public sealed class VehicleLiveries
         for (int k = 0; k + 2 < m.Indices.Count; k += 3)
         {
             uint a = m.Indices[k], b = m.Indices[k + 1], c = m.Indices[k + 2];
-            if (!zones.Contains(zone[4 * a + 3]) || !zones.Contains(zone[4 * b + 3]) || !zones.Contains(zone[4 * c + 3])) continue;
+            if (!zones.Contains(zone[4 * a + offset])) continue;
             var polygon = new List<Corner> { At(a), At(b), At(c) };
             if (polygon.TrueForAll(x => x.Uv.X < 0) || polygon.TrueForAll(x => x.Uv.X > 1) || polygon.TrueForAll(x => x.Uv.Y < 0) || polygon.TrueForAll(x => x.Uv.Y > 1)) continue;
             polygon = Clip(Clip(Clip(Clip(polygon, 0, 0, false), 0, 1, true), 1, 0, false), 1, 1, true);
@@ -288,6 +306,12 @@ public sealed class VehicleLiveries
                 positions.Add(new Vec3(p.X, p.Y, p.Z));
                 normals.Add(new Vec3(n.X, n.Y, n.Z));
                 coords.Add(new Vec2(x.Uv.X, x.Uv.Y));
+                if (skinned)
+                    for (int j = 0; j < 4; j++)
+                    {
+                        joints!.Add(m.Joints![4 * a + j]);
+                        weights!.Add(m.Weights![4 * a + j]);
+                    }
             }
             for (int i = 1; i + 1 < polygon.Count; i++)
             {
@@ -306,6 +330,9 @@ public sealed class VehicleLiveries
             Texture = picture,
             Pass = MaterialPass.Decal,
             AxisOrder = m.AxisOrder,
+            Joints = joints?.ToArray(),
+            Weights = weights?.ToArray(),
+            BonePalette = skinned ? m.BonePalette : null,
         };
     }
 }

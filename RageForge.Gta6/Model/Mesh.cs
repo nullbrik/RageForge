@@ -34,6 +34,8 @@ public sealed class DecodedMesh
 
     public byte[]? VertexTint { get; set; }
 
+    public List<Vec2>? PaintChannels { get; set; }
+
     public byte[]? TintIndex { get; set; }
 
     public int TintRows => Tint?.Rows ?? 0;
@@ -126,6 +128,7 @@ public sealed class DecodedMesh
         Normals = null;
         Colors = null;
         VertexTint = null;
+        PaintChannels = null;
         TintIndex = null;
         Tint = null;
         Uvs.Clear();

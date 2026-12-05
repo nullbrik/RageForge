@@ -42,10 +42,10 @@ public static class VehicleExtras
             var options = parts.Length > 1 ? ParseOptions(parts[1]) : [];
             if ((library.Liveries.For(model).FirstOrDefault(l => l.Brand == brand) ?? library.Liveries.For(model).FirstOrDefault()) is { } chosen)
             {
-                var surfaces = vehicle.Body.Concat(vehicle.Pieces.Where(p => p.Kind is "part" or "body").SelectMany(p => p.Meshes)).ToList();
+                var surfaces = vehicle.All.ToList();
                 var decals = VehicleLiveries.Decals(surfaces, chosen, catalog, options);
                 vehicle.Pieces.Add(new VehiclePiece($"livery_{MetaJson.Hex(chosen.Brand)}", "livery", 0, decals));
-                extras["livery"] = new { Brand = MetaJson.Hex(chosen.Brand), Decals = decals.Count, Placed = chosen.Stickers.Count(s => s.Sticker is { Texture: not 0 } && s.Layout is not null && s.Option == options.GetValueOrDefault(s.Slot)), ZoneMeshes = surfaces.Count(m => m.Colors1 is not null), Slots = VehicleLiveries.Slots(chosen).Select(x => $"{MetaJson.Hex(x.Slot)}:{x.Options}").ToList(), Options = options.ToDictionary(kv => MetaJson.Hex(kv.Key), kv => kv.Value) };
+                extras["livery"] = new { Brand = MetaJson.Hex(chosen.Brand), Decals = decals.Count, Placed = chosen.Stickers.Count(s => s.Sticker is { Texture: not 0 } && s.Layout is not null && s.Option == options.GetValueOrDefault(s.Slot)), ZoneMeshes = surfaces.Count(m => VehicleLiveries.ZoneStream(m) is not null), Slots = VehicleLiveries.Slots(chosen).Select(x => $"{MetaJson.Hex(x.Slot)}:{x.Options}").ToList(), Options = options.ToDictionary(kv => MetaJson.Hex(kv.Key), kv => kv.Value) };
             }
         }
     }

@@ -106,21 +106,86 @@
                 <Border HorizontalAlignment="Right" VerticalAlignment="Stretch" Width="300" Margin="0,8,8,8" CornerRadius="6"
                         Background="{DynamicResource RfChrome}" BorderBrush="{DynamicResource RfBorder}" BorderThickness="1"
                         IsVisible="{Binding Garage.IsVisible, FallbackValue=False}">
+                    <Border.Styles>
+                        <Style Selector="TextBlock.section">
+                            <Setter Property="FontSize" Value="11" />
+                            <Setter Property="FontWeight" Value="SemiBold" />
+                            <Setter Property="Margin" Value="0,4,0,0" />
+                        </Style>
+                        <Style Selector="Grid.props > TextBlock">
+                            <Setter Property="FontSize" Value="11" />
+                            <Setter Property="Foreground" Value="{DynamicResource RfSubtle}" />
+                            <Setter Property="VerticalAlignment" Value="Center" />
+                            <Setter Property="TextAlignment" Value="Right" />
+                            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                            <Setter Property="Margin" Value="0,0,8,0" />
+                        </Style>
+                        <Style Selector="Grid.props > ComboBox, Grid.props > TextBox">
+                            <Setter Property="HorizontalAlignment" Value="Stretch" />
+                            <Setter Property="MinHeight" Value="22" />
+                            <Setter Property="FontSize" Value="11" />
+                            <Setter Property="Padding" Value="6,1" />
+                            <Setter Property="Margin" Value="0,1" />
+                            <Setter Property="CornerRadius" Value="3" />
+                        </Style>
+                        <Style Selector="Grid.props > Button, Grid.props > ToggleButton">
+                            <Setter Property="HorizontalAlignment" Value="Stretch" />
+                            <Setter Property="HorizontalContentAlignment" Value="Center" />
+                            <Setter Property="MinHeight" Value="22" />
+                            <Setter Property="FontSize" Value="11" />
+                            <Setter Property="Padding" Value="6,1" />
+                            <Setter Property="CornerRadius" Value="3" />
+                        </Style>
+                        <Style Selector="Grid.props > Slider">
+                            <Setter Property="Margin" Value="0,-6" />
+                        </Style>
+                    </Border.Styles>
                     <DockPanel Margin="8">
                         <ToggleButton DockPanel.Dock="Top" IsChecked="{Binding Garage.IsOpen}" Content="Garage" HorizontalAlignment="Stretch" Margin="0,0,0,6" />
                         <ScrollViewer IsVisible="{Binding Garage.IsOpen, FallbackValue=False}" HorizontalScrollBarVisibility="Disabled">
                             <StackPanel Spacing="6">
-                                <StackPanel Spacing="6" IsVisible="{Binding Garage.IsVehicle, FallbackValue=False}">
-                                    <TextBlock Text="Paint finish" Foreground="{DynamicResource RfSubtle}" />
-                                    <ComboBox ItemsSource="{Binding Garage.Finishes}" SelectedItem="{Binding Garage.SelectedFinish}" HorizontalAlignment="Stretch" />
-                                    <TextBlock Text="Body colour" Foreground="{DynamicResource RfSubtle}" />
-                                    <ComboBox ItemsSource="{Binding Garage.Colours}" SelectedItem="{Binding Garage.SelectedColour}" HorizontalAlignment="Stretch" />
-                                    <TextBlock Text="Wear and dirt" Foreground="{DynamicResource RfSubtle}" />
-                                    <Slider Minimum="0" Maximum="1" Value="{Binding Garage.Wear}" />
-                                    <TextBlock Text="Livery" Foreground="{DynamicResource RfSubtle}" />
-                                    <ComboBox ItemsSource="{Binding Garage.Liveries}" SelectedItem="{Binding Garage.SelectedLivery}" HorizontalAlignment="Stretch" />
-                                    <TextBlock Text="Number plate" Foreground="{DynamicResource RfSubtle}" />
-                                    <ComboBox ItemsSource="{Binding Garage.Plates}" SelectedItem="{Binding Garage.SelectedPlate}" HorizontalAlignment="Stretch" />
+                                <StackPanel Spacing="4" IsVisible="{Binding Garage.IsVehicle, FallbackValue=False}">
+                                    <TextBlock Classes="section" Text="Body" />
+                                    <Grid Classes="props" ColumnDefinitions="84,*" RowDefinitions="Auto,Auto,Auto,Auto">
+                                        <TextBlock Grid.Row="0" Text="Configuration" />
+                                        <ComboBox Grid.Row="0" Grid.Column="1" ItemsSource="{Binding Garage.Configurations}" SelectedItem="{Binding Garage.SelectedConfiguration}" IsEnabled="{Binding Garage.HasConfigurations, FallbackValue=False}" />
+                                        <TextBlock Grid.Row="1" Text="Paint finish" />
+                                        <ComboBox Grid.Row="1" Grid.Column="1" ItemsSource="{Binding Garage.Finishes}" SelectedItem="{Binding Garage.SelectedFinish}" />
+                                        <TextBlock Grid.Row="2" Text="Body colour" />
+                                        <ComboBox Grid.Row="2" Grid.Column="1" ItemsSource="{Binding Garage.Colours}" SelectedItem="{Binding Garage.SelectedColour}" />
+                                        <TextBlock Grid.Row="3" Text="Wear and dirt" />
+                                        <Slider Grid.Row="3" Grid.Column="1" Minimum="0" Maximum="1" Value="{Binding Garage.Wear}" />
+                                    </Grid>
+                                    <TextBlock Classes="section" Text="Livery" />
+                                    <Grid Classes="props" ColumnDefinitions="84,*" RowDefinitions="Auto">
+                                        <TextBlock Text="Brand" />
+                                        <ComboBox Grid.Column="1" ItemsSource="{Binding Garage.Liveries}" SelectedItem="{Binding Garage.SelectedLivery}" />
+                                    </Grid>
+                                    <ItemsControl ItemsSource="{Binding Garage.LiverySlots}" IsVisible="{Binding Garage.HasLiverySlots, FallbackValue=False}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:LiverySlot">
+                                                <Grid Classes="props" ColumnDefinitions="84,*">
+                                                    <TextBlock Text="{Binding Label}" FontFamily="{StaticResource RfMono}" FontSize="10" />
+                                                    <ComboBox Grid.Column="1" ItemsSource="{Binding Options}" SelectedItem="{Binding Selected}" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <TextBlock Classes="section" Text="Plate" />
+                                    <Grid Classes="props" ColumnDefinitions="84,*" RowDefinitions="Auto,Auto">
+                                        <TextBlock Grid.Row="0" Text="Number plate" />
+                                        <ComboBox Grid.Row="0" Grid.Column="1" ItemsSource="{Binding Garage.Plates}" SelectedItem="{Binding Garage.SelectedPlate}" />
+                                        <TextBlock Grid.Row="1" Text="Plate text" />
+                                        <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Garage.PlateText, UpdateSourceTrigger=LostFocus}" PlaceholderText="Game text" MaxLength="12" FontFamily="{StaticResource RfMono}" />
+                                    </Grid>
+                                    <TextBlock Classes="section" Text="Sound" />
+                                    <Grid Classes="props" ColumnDefinitions="84,*,*" RowDefinitions="Auto">
+                                        <TextBlock Text="Play" />
+                                        <Button Grid.Column="1" Content="Horn" Command="{Binding Garage.PlayHornCommand, FallbackValue={x:Null}}" Margin="0,1,2,1" />
+                                        <ToggleButton Grid.Column="2" Content="Siren" IsChecked="{Binding Garage.SirenOn}" Margin="2,1,0,1" />
+                                    </Grid>
+                                    <TextBlock Text="{Binding Garage.SoundStatus}" IsVisible="{Binding Garage.HasSoundStatus, FallbackValue=False}" FontFamily="{StaticResource RfMono}" FontSize="10"
+                                               Foreground="{DynamicResource RfSubtle}" TextWrapping="Wrap" Margin="84,0,0,0" />
                                 </StackPanel>
                                 <StackPanel Spacing="6" IsVisible="{Binding Garage.IsWeapon, FallbackValue=False}">
                                     <TextBlock Text="Weapon preset" Foreground="{DynamicResource RfSubtle}" />

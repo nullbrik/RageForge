@@ -1,9 +1,16 @@
 /* RAGEFORGE - Paint Finish */
 
+using System.Numerics;
+
 namespace RageForge.Gta6.Model;
 
 public sealed record PaintFinish
 {
+    public const int MaxLamps = 16;
+
+    public bool Painted { get; init; } = true;
+    public Func<double, Vector3[]>? Lamps { get; init; }
+
     public float Metal { get; init; }
     public float Roughness { get; init; } = 0.3f;
     public float ClearCoat { get; init; }

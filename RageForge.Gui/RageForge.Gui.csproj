@@ -40,6 +40,35 @@
     <ProjectReference Include="..\RageForge.Rdr2.Export\RageForge.Rdr2.Export.csproj" />
     <ProjectReference Include="..\RageForge.Render\RageForge.Render.csproj" />
     <ProjectReference Include="..\RageForge.Render.D3D12\RageForge.Render.D3D12.csproj" />
+    <ProjectReference Include="..\RageForge.Cli\RageForge.Cli.csproj" ReferenceOutputAssembly="false" Private="false" />
   </ItemGroup>
+
+  <Target Name="CopyCommandLineTool" AfterTargets="Build">
+    <MSBuild Projects="..\RageForge.Cli\RageForge.Cli.csproj" Targets="GetTargetPath">
+      <Output TaskParameter="TargetOutputs" ItemName="CommandLineToolTarget" />
+    </MSBuild>
+    <PropertyGroup>
+      <CommandLineToolDir>%(CommandLineToolTarget.RootDir)%(CommandLineToolTarget.Directory)</CommandLineToolDir>
+    </PropertyGroup>
+    <ItemGroup>
+      <CommandLineToolFile Include="$(CommandLineToolDir)rageforge.exe" Condition="Exists('$(CommandLineToolDir)rageforge.exe')" />
+      <CommandLineToolFile Include="$(CommandLineToolDir)rageforge" Condition="Exists('$(CommandLineToolDir)rageforge')" />
+      <CommandLineToolFile Include="$(CommandLineToolDir)rageforge.dll" Condition="Exists('$(CommandLineToolDir)rageforge.dll')" />
+      <CommandLineToolFile Include="$(CommandLineToolDir)rageforge.runtimeconfig.json" Condition="Exists('$(CommandLineToolDir)rageforge.runtimeconfig.json')" />
+      <CommandLineToolFile Include="$(CommandLineToolDir)rageforge.deps.json" Condition="Exists('$(CommandLineToolDir)rageforge.deps.json')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(CommandLineToolFile)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="'$([MSBuild]::NormalizeDirectory($(CommandLineToolDir)))' != '$([MSBuild]::NormalizeDirectory($(MSBuildProjectDirectory), $(OutDir)))'" />
+  </Target>
+
+  <Target Name="PublishCommandLineTool" AfterTargets="Publish">
+    <ItemGroup>
+      <CommandLineToolPublished Include="$(OutDir)rageforge.exe" Condition="Exists('$(OutDir)rageforge.exe')" />
+      <CommandLineToolPublished Include="$(OutDir)rageforge" Condition="Exists('$(OutDir)rageforge')" />
+      <CommandLineToolPublished Include="$(OutDir)rageforge.dll" Condition="Exists('$(OutDir)rageforge.dll')" />
+      <CommandLineToolPublished Include="$(OutDir)rageforge.runtimeconfig.json" Condition="Exists('$(OutDir)rageforge.runtimeconfig.json')" />
+      <CommandLineToolPublished Include="$(OutDir)rageforge.deps.json" Condition="Exists('$(OutDir)rageforge.deps.json')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(CommandLineToolPublished)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+  </Target>
 
 </Project>

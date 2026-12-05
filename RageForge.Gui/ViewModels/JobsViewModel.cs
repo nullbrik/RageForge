@@ -178,6 +178,15 @@ public sealed partial class JobsViewModel : ViewModelBase, IDisposable
 
     public string? CliPath { get; private set; } = FindCli();
 
+    private string? ResolveCli()
+    {
+        if (CliPath is { } known && File.Exists(known)) return known;
+        CliPath = FindCli();
+        OnPropertyChanged(nameof(CliPath));
+        OnPropertyChanged(nameof(HasCli));
+        return CliPath;
+    }
+
     public bool HasCli => CliPath is not null;
 
     public string Summary => ActiveCount == 0 ? "No job running" : $"{ActiveCount} job{(ActiveCount == 1 ? "" : "s")} queued or running";
@@ -226,7 +235,7 @@ public sealed partial class JobsViewModel : ViewModelBase, IDisposable
     public async Task LoadCommandsAsync()
     {
         if (_allCommands.Count > 0) return;
-        if (CliPath is not { } cli)
+        if (ResolveCli() is not { } cli)
         {
             CatalogInfo = "The command-line tool (rageforge.exe) was not found next to RageForge; only the jobs started from the app run here.";
             return;
@@ -278,7 +287,7 @@ public sealed partial class JobsViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private void RunCommand()
     {
-        if (SelectedCommand is not { } c || CliPath is null) return;
+        if (SelectedCommand is not { } c || ResolveCli() is null) return;
         var args = new List<string>(c.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries));
         foreach (var f in Fields)
         {
@@ -330,7 +339,7 @@ public sealed partial class JobsViewModel : ViewModelBase, IDisposable
 
     public JobItem EnqueueCli(string title, IReadOnlyList<string> args)
     {
-        string cli = CliPath ?? "rageforge";
+        string cli = ResolveCli() ?? "rageforge";
         string line = "rageforge " + string.Join(' ', args.Select(a => a.Contains(' ') ? $"\"{a}\"" : a));
         return Enqueue(new JobItem(title, line, async (job, ct) =>
         {
@@ -446,12 +455,24 @@ public sealed partial class JobsViewModel : ViewModelBase, IDisposable
                 var bin = Path.Combine(dir.FullName, "RageForge.Cli", "bin");
                 if (!Directory.Exists(bin)) continue;
                 if (new DirectoryInfo(bin).EnumerateFiles(exe, SearchOption.AllDirectories)
+                        .Where(f => File.Exists(Path.ChangeExtension(f.FullName, ".dll")))
                         .OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault()?.FullName is { } found)
                     return found;
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
+        }
+        foreach (var folder in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            try
+            {
+                string candidate = Path.Combine(folder, exe);
+                if (File.Exists(candidate)) return candidate;
+            }
+            catch (ArgumentException)
+            {
+            }
         }
         return null;
     }

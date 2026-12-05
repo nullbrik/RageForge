@@ -59,9 +59,9 @@ public sealed class EmbeddedTexture
             return new DecodedTexture { Rgba = TtpfDecoder.ToRgba(fmt, linear, Width, Height), Width = Width, Height = Height, Mip = 0 };
         }
 
-        var layout = Gfx10Layout.Create(Swizzle.S4K, ew, eh, _mips, bpe);
+        var layout = Gfx10Layout.Create(Swizzle.S4K, Width, Height, bd, _mips, bpe);
         if (layout is null || (ulong)alloc.Length < layout.Total)
-            layout = Gfx10Layout.Create(Swizzle.S4K, ew, eh, 1, bpe);
+            layout = Gfx10Layout.Create(Swizzle.S4K, Width, Height, bd, 1, bpe);
         if (layout is null) return null;
 
         int mip = 0;

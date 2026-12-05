@@ -42,9 +42,10 @@ public sealed class AudioLibrary
         return lib;
     }
 
-    public VehicleAudio? Vehicle(string model)
+    public VehicleAudio? Vehicle(string model) => Vehicle(Joaat.Hash(model));
+
+    public VehicleAudio? Vehicle(uint h)
     {
-        uint h = Joaat.Hash(model);
         if (_vehicles.TryGetValue(h, out var cached)) return cached;
         foreach (var m in _objects)
             if (VehicleSounds.Resolve(m, [h]).TryGetValue(h, out var va))
@@ -65,10 +66,14 @@ public sealed class AudioLibrary
         return result;
     }
 
-    public List<AudioStreamRef> HornStreams(string model) =>
+    public List<AudioStreamRef> HornStreams(string model) => HornStreams(Joaat.Hash(model));
+
+    public List<AudioStreamRef> HornStreams(uint model) =>
         Vehicle(model) is { } va ? [.. va.HornSounds.SelectMany(s => Streams(s).Take(1)).DistinctBy(s => s.Stream)] : [];
 
-    public List<AudioStreamRef> SirenStreams(string model) =>
+    public List<AudioStreamRef> SirenStreams(string model) => SirenStreams(Joaat.Hash(model));
+
+    public List<AudioStreamRef> SirenStreams(uint model) =>
         Vehicle(model) is { } va ? [.. va.SirenSounds.SelectMany(Streams).DistinctBy(s => s.Stream)] : [];
 
     public IEnumerable<(string Label, AudioStreamRef? Stream)> ResidentSirens() =>
