@@ -38,6 +38,33 @@ public sealed class Rdr2World
     public MapLodIndex Index { get; }
     public Rdr2Weathers Weathers { get; private init; } = Rdr2Weathers.None;
     public IReadOnlyList<Rdr2DistantLight> DistantLights { get; private init; } = [];
+
+    public static readonly string[] WaterFiles = [@"data\levels\rdr3\water.xml", @"data\levels\rdr3\waterguama.xml"];
+
+    public IReadOnlyList<byte[]> Water { get; private init; } = [];
+
+    public static List<byte[]> ReadWater(IEnumerable<Rdr2File> files)
+    {
+        var found = new Dictionary<string, Rdr2File>(StringComparer.OrdinalIgnoreCase);
+        foreach (var f in files.Where(f => !f.Entry.IsArchive && !f.Entry.IsDirectory && f.Entry.Extension == ".xml")
+                     .OrderBy(f => f.Path.StartsWith("update_", StringComparison.OrdinalIgnoreCase) ? 0 : 1))
+            foreach (string name in WaterFiles)
+                if (f.Path.EndsWith(@"\" + name, StringComparison.OrdinalIgnoreCase))
+                    found.TryAdd(name, f);
+        var result = new List<byte[]>();
+        foreach (string name in WaterFiles)
+            if (found.TryGetValue(name, out var file))
+            {
+                try
+                {
+                    result.Add(file.Read());
+                }
+                catch (Exception ex) when (ex is InvalidDataException or IOException or NotSupportedException)
+                {
+                }
+            }
+        return result;
+    }
     public int ArchetypeCount => _archetypes.Count;
     public int UnreadableTypes { get; }
     public int UnreadableMaps { get; }
@@ -166,6 +193,7 @@ public sealed class Rdr2World
             interiors, Rdr2CullBoxes.Load(dataFiles), interiorInstances)
         {
             Weathers = weathers,
+            Water = ReadWater(all),
             ScriptedMaps = scripted,
             DistantLights = [.. keptLights.SelectMany(l => l.Distant)],
             _lights = [.. keptLights],

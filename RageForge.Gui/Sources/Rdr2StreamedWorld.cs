@@ -46,9 +46,25 @@ public sealed class Rdr2StreamedWorld : IStreamedWorld
         set => _loader.NativeFormats = value;
     }
 
-    public float[] WaterTriangles => [];
+    private Gta5WaterArea[]? _water;
 
-    public IReadOnlyList<Vector4> WaterHoles => [];
+    private Gta5WaterArea[] WaterAreas => _water ??= [.. _world.Water.Select(ReadWaterArea).Where(a => a.Quads.Count > 0)];
+
+    private static Gta5WaterArea ReadWaterArea(byte[] xml)
+    {
+        try
+        {
+            return Gta5Water.Read(xml);
+        }
+        catch (System.Xml.XmlException)
+        {
+            return new Gta5WaterArea([]);
+        }
+    }
+
+    public float[] WaterTriangles => Gta5Water.Triangles(WaterAreas.SelectMany(a => a.Quads));
+
+    public IReadOnlyList<Vector4> WaterHoles => [.. WaterAreas.Select(a => a.Bounds)];
 
     public float[] Lights
     {
