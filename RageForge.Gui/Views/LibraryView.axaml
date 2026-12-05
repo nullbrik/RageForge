@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:RageForge.Gui.ViewModels"
+             xmlns:c="using:RageForge.Gui.Controls"
              x:Class="RageForge.Gui.Views.LibraryView"
              x:DataType="vm:LibraryViewModel">
     <UserControl.Styles>
@@ -64,7 +65,7 @@
             </ListBox>
         </DockPanel>
         <GridSplitter Grid.Column="1" Width="1" Background="{DynamicResource RfBorder}" ResizeDirection="Columns" />
-        <DockPanel Grid.Column="2" Background="{DynamicResource RfViewport}">
+        <DockPanel Grid.Column="2" Background="{DynamicResource RfViewport}" IsVisible="{Binding !IsDetail}">
             <Border DockPanel.Dock="Top" Background="{DynamicResource RfChrome}" BorderBrush="{DynamicResource RfBorder}" BorderThickness="0,0,0,1" Padding="8,4">
                 <Grid ColumnDefinitions="Auto,*">
                     <TextBlock Text="{Binding Heading}" FontWeight="SemiBold" VerticalAlignment="Center" />
@@ -119,5 +120,55 @@
                 </ListBox.ItemTemplate>
             </ListBox>
         </DockPanel>
+        <Grid Grid.Column="2" ColumnDefinitions="*,Auto,320" IsVisible="{Binding IsDetail}">
+            <DockPanel Grid.Column="0">
+                <Border DockPanel.Dock="Top" Background="{DynamicResource RfChrome}" BorderBrush="{DynamicResource RfBorder}" BorderThickness="0,0,0,1" Padding="8,4">
+                    <Grid ColumnDefinitions="Auto,*">
+                        <Button Classes="small" Content="&#x2190; Back" Command="{Binding CloseDetailCommand}" ToolTip.Tip="Back to the library (Esc)" />
+                        <TextBlock Grid.Column="1" Text="{Binding Detail.Title, FallbackValue=''}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="12,0" TextTrimming="CharacterEllipsis" />
+                    </Grid>
+                </Border>
+                <Border DockPanel.Dock="Bottom" Background="{DynamicResource RfChrome}" BorderBrush="{DynamicResource RfBorder}" BorderThickness="0,1,0,0" Padding="8,4">
+                    <TextBlock Text="{Binding Preview.Info, FallbackValue=''}" Foreground="{DynamicResource RfSubtle}" TextTrimming="CharacterEllipsis" />
+                </Border>
+                <Panel Background="{DynamicResource RfViewport}" DataContext="{Binding Preview}" x:DataType="vm:PreviewViewModel">
+                    <c:ModelViewport Name="DetailGl" Meshes="{Binding Meshes}" Scene="{Binding Scene}" IsVisible="False" />
+                    <c:D3D12Viewport Name="DetailD3D12" Meshes="{Binding Meshes}" Scene="{Binding Scene}" />
+                    <c:ViewportLookMenu Name="DetailLookMenu" />
+                </Panel>
+            </DockPanel>
+            <GridSplitter Grid.Column="1" Width="1" Background="{DynamicResource RfBorder}" ResizeDirection="Columns" />
+            <DockPanel Grid.Column="2" Background="{DynamicResource RfSurface}">
+                <StackPanel DockPanel.Dock="Bottom" Margin="10" Spacing="6">
+                    <Button Classes="small" Content="Favourite" Command="{Binding FavouriteCommand}" CommandParameter="{Binding Detail}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                    <Button Classes="small" Content="Export..." Command="{Binding ExportCommand}" CommandParameter="{Binding Detail}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                    <Button Classes="small accent" Content="Open in window" Command="{Binding OpenWindowCommand}" CommandParameter="{Binding Detail}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                            ToolTip.Tip="Open in the full viewer, with its view options" />
+                </StackPanel>
+                <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="10" Spacing="4">
+                        <TextBlock Text="{Binding Detail.Title, FallbackValue=''}" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,6" />
+                        <ItemsControl ItemsSource="{Binding Facts}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:LibraryFact">
+                                    <Grid ColumnDefinitions="80,*" Margin="0,2">
+                                        <TextBlock Text="{Binding Label}" Foreground="{DynamicResource RfSubtle}" />
+                                        <SelectableTextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Text="Textures" FontWeight="SemiBold" Margin="0,10,0,2" IsVisible="{Binding DetailTextures.Count}" />
+                        <ItemsControl ItemsSource="{Binding DetailTextures}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="x:String">
+                                    <SelectableTextBlock Text="{Binding}" FontFamily="{StaticResource RfMono}" FontSize="11" Foreground="{DynamicResource RfSubtle}" TextWrapping="Wrap" Margin="0,1" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </ScrollViewer>
+            </DockPanel>
+        </Grid>
     </Grid>
 </UserControl>

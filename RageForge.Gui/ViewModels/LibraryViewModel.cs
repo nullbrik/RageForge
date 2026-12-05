@@ -316,12 +316,91 @@ public sealed partial class LibraryViewModel : ViewModelBase, IDisposable
         if (SelectedShelf?.Key == RecentShelf) Refilter();
     }
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsDetail))]
+    private LibraryTile? _detail;
+
+    [ObservableProperty] private PreviewViewModel? _preview;
+
+    public bool IsDetail => Detail is not null;
+
+    public ObservableCollection<LibraryFact> Facts { get; } = [];
+
+    public ObservableCollection<string> DetailTextures { get; } = [];
+
     [RelayCommand]
     private void Open(LibraryTile? tile)
     {
         tile ??= Selected;
         if (tile is null) return;
-        _main.Open(Models.RowItem.ForEntry(tile.Entry));
+        if (_main.Source.Open(Models.RowItem.ForEntry(tile.Entry)) is not { } preview) return;
+        NoteOpened(tile.Entry);
+        CloseDetail();
+        Selected = tile;
+        Detail = tile;
+        Preview = preview;
+        preview.PropertyChanged += OnPreviewChanged;
+        RefreshFacts();
+        _ = preview.LoadAsync();
+    }
+
+    [RelayCommand]
+    private void OpenWindow(LibraryTile? tile)
+    {
+        tile ??= Detail ?? Selected;
+        if (tile is not null) _main.Open(Models.RowItem.ForEntry(tile.Entry));
+    }
+
+    [RelayCommand]
+    private void CloseDetail()
+    {
+        if (Preview is { } old)
+        {
+            old.PropertyChanged -= OnPreviewChanged;
+            old.Dispose();
+        }
+        Preview = null;
+        Detail = null;
+        Facts.Clear();
+        DetailTextures.Clear();
+    }
+
+    private void OnPreviewChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(PreviewViewModel.Meshes) or nameof(PreviewViewModel.Info)) RefreshFacts();
+    }
+
+    private void RefreshFacts()
+    {
+        Facts.Clear();
+        DetailTextures.Clear();
+        if (Detail is not { } tile) return;
+        var e = tile.Entry;
+        Facts.Add(new LibraryFact("Name", e.Name));
+        Facts.Add(new LibraryFact("Category", tile.CategoryLabel));
+        Facts.Add(new LibraryFact("Archive", e.Archive));
+        Facts.Add(new LibraryFact("Offset", $"0x{e.Offset:X}"));
+        Facts.Add(new LibraryFact("Size", tile.SizeText));
+        if (Preview?.Meshes is { Count: > 0 } meshes)
+        {
+            long vertices = 0, triangles = 0;
+            int textured = 0;
+            var textures = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var m in meshes)
+            {
+                vertices += m.Positions.Count;
+                triangles += m.Indices.Count / 3;
+                if (m.Texture is not null) textured++;
+                if (m.TextureName is { Length: > 0 } name) textures.Add(name);
+                else if (m.TextureHash is { } hash) textures.Add($"0x{hash:x16}");
+            }
+            Facts.Add(new LibraryFact("Meshes", $"{meshes.Count:N0} ({textured:N0} textured)"));
+            Facts.Add(new LibraryFact("Vertices", vertices.ToString("N0")));
+            Facts.Add(new LibraryFact("Triangles", triangles.ToString("N0")));
+            foreach (var t in textures) DetailTextures.Add(t);
+        }
+        else if (Preview is { } p)
+            Facts.Add(new LibraryFact("Status", p.Info));
     }
 
     [RelayCommand]
@@ -333,7 +412,7 @@ public sealed partial class LibraryViewModel : ViewModelBase, IDisposable
     [RelayCommand]
     private void Export(LibraryTile? tile)
     {
-        tile ??= Selected;
+        tile ??= Detail ?? Selected;
         if (tile is not null) _main.RequestModelExport(Models.RowItem.ForEntry(tile.Entry));
     }
 
@@ -375,3 +454,5 @@ public sealed partial class LibraryViewModel : ViewModelBase, IDisposable
         Thumbnails.Dispose();
     }
 }
+
+public sealed record LibraryFact(string Label, string Value);

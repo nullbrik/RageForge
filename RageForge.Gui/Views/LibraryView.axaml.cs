@@ -14,9 +14,12 @@ public sealed partial class LibraryView : UserControl
     private Border? _selectedTile;
     private LibraryViewModel? _watched;
 
+    private readonly RageForge.Gui.Controls.ViewportPair _pair;
+
     public LibraryView()
     {
         InitializeComponent();
+        _pair = new RageForge.Gui.Controls.ViewportPair(DetailGl, DetailD3D12, DetailLookMenu, () => Vm?.Preview?.Scene is not null && !DetailD3D12.SupportsScenes);
         RowList.SizeChanged += (_, _) => UpdateColumns();
         DataContextChanged += (_, _) =>
         {
@@ -36,7 +39,13 @@ public sealed partial class LibraryView : UserControl
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
         KeyDown += (_, e) =>
         {
-            if (e.Key == Key.Enter && Vm?.Selected is { } t)
+            if (e.Key == Key.Escape && Vm is { IsDetail: true } detail)
+            {
+                detail.CloseDetailCommand.Execute(null);
+                e.Handled = true;
+                return;
+            }
+            if (e.Key == Key.Enter && Vm?.Selected is { } t && Vm.IsDetail == false)
             {
                 Vm.OpenCommand.Execute(t);
                 e.Handled = true;
@@ -48,6 +57,7 @@ public sealed partial class LibraryView : UserControl
 
     private void OnVmChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(LibraryViewModel.Preview)) _pair.Apply();
         if (e.PropertyName == nameof(LibraryViewModel.Columns)) UpdateColumns();
     }
 
