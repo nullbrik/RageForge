@@ -178,9 +178,8 @@ public partial class MainWindow : Window
             vm.GameWorld.LodLightsChanged += lights => Avalonia.Threading.Dispatcher.UIThread.Post(() => GameWorldView.SetLodLights(lights));
             vm.GameWorld.WaterReady += (triangles, holes) => GameWorldView.SetWater(triangles, holes);
             vm.GameWorld.LightsReady += lights => GameWorldView.SetLights(lights);
-            vm.GameWorld.WeatherChanged += cycle =>
+            vm.GameWorld.WeatherChanged += source =>
             {
-                Func<double, RageForge.Gui.Controls.Atmosphere>? source = cycle is null ? null : hours => RageForge.Gui.Sources.Gta5Atmosphere.From(cycle, hours);
                 GameWorldViewport.AtmosphereSource = source;
                 GameWorldD3D12Viewport.AtmosphereSource = source;
             };

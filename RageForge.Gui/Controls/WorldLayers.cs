@@ -8,7 +8,11 @@ namespace RageForge.Gui.Controls;
 
 public static class WorldLayers
 {
+    public const float PlacedLightScale = 0.35f;
+
     public static Vector3 ToYUp(Vector3 zUp) => new(zUp.X, zUp.Z, -zUp.Y);
+
+    public static uint IntensityByte(float intensity) => (uint)Math.Clamp(intensity * PlacedLightScale / 96f * 255f, 1f, 255f);
 
     public static List<WorldLightVolume>? Volumes(IReadOnlyList<Gta5LodLight>? lights)
     {

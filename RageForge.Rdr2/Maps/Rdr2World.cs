@@ -30,6 +30,8 @@ public sealed class Rdr2World
     }
 
     public MapLodIndex Index { get; }
+    public Rdr2Weathers Weathers { get; private init; } = Rdr2Weathers.None;
+    public IReadOnlyList<Rdr2DistantLight> DistantLights { get; private init; } = [];
     public int ArchetypeCount => _archetypes.Count;
     public int UnreadableTypes { get; }
     public int UnreadableMaps { get; }
@@ -105,13 +107,17 @@ public sealed class Rdr2World
 
         var mapFiles = BaseMaps(ordered, Rdr2LevelFiles.EnabledArchives(all)).ToList();
         var summaries = new MapLodSummary?[mapFiles.Count];
+        var lights = new Rdr2MapLights?[mapFiles.Count];
         int unreadableMaps = 0, skipped = 0;
         done = 0;
         Parallel.For(0, mapFiles.Count, options, i =>
         {
             try
             {
-                var map = Rdr2MapData.Read(mapFiles[i].ReadResource());
+                var meta = Rsc8Meta.Read(mapFiles[i].ReadResource());
+                var map = Rdr2MapData.Read(meta);
+                var found = Rdr2LodLights.Read(meta);
+                if (!found.IsEmpty) lights[i] = found;
                 summaries[i] = MapLodSummary.Of(map, Rdr2MapData.IsLodInParentMap);
                 Interlocked.Add(ref skipped, map.SkippedEntities);
             }
@@ -125,15 +131,47 @@ public sealed class Rdr2World
         });
         var kept = new List<Rdr2File>();
         var keptSummaries = new List<MapLodSummary>();
+        var keptLights = new List<Rdr2MapLights>();
         for (int i = 0; i < mapFiles.Count; i++)
             if (summaries[i] is { } s)
             {
                 kept.Add(mapFiles[i]);
                 keptSummaries.Add(s);
+                keptLights.Add(lights[i] ?? Rdr2MapLights.Empty);
             }
         progress?.Report("Linking map levels of detail...");
-        return new Rdr2World(index, archetypes, [.. kept], MapLodIndex.Build(keptSummaries), unreadableTypes, unreadableMaps, skipped, textureParents);
+        var lodIndex = MapLodIndex.Build(keptSummaries);
+        progress?.Report("Reading weathers...");
+        var weathers = Rdr2Weathers.Read(all);
+        return new Rdr2World(index, archetypes, [.. kept], lodIndex, unreadableTypes, unreadableMaps, skipped, textureParents)
+        {
+            Weathers = weathers,
+            DistantLights = [.. keptLights.SelectMany(l => l.Distant)],
+            _lights = [.. keptLights],
+        };
     }
+
+    private Rdr2MapLights[] _lights = [];
+
+    public bool HasLodLights(int map) => map >= 0 && map < _lights.Length && _lights[map].Lod.Length > 0 && LightParent(map) >= 0;
+
+    public IEnumerable<(Rdr2DistantLight Distant, Rdr2LodLight Lod)> LodLightsOf(int map)
+    {
+        if (!HasLodLights(map)) yield break;
+        var lod = _lights[map].Lod;
+        var distant = _lights[LightParent(map)].Distant;
+        for (int i = 0; i < lod.Length && i < distant.Length; i++)
+            yield return (distant[i], lod[i]);
+    }
+
+    public IEnumerable<int> LodLightMaps()
+    {
+        for (int i = 0; i < _lights.Length; i++)
+            if (HasLodLights(i))
+                yield return i;
+    }
+
+    private int LightParent(int map) => Index.ParentMapOf(map);
 
     public Rdr2File MapFile(int map) => _maps[map];
 

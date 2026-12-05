@@ -28,12 +28,18 @@ static partial class Rdr2Commands
     {
         using var fs = OpenFs(root);
         var file = Require(fs, path);
-        var map = Rdr2MapData.Read(file.ReadResource());
+        var meta = Rsc8Meta.Read(file.ReadResource());
+        var map = Rdr2MapData.Read(meta);
+        var lights = Rdr2LodLights.Read(meta);
         var names = fs.Context.Names;
         Console.WriteLine($"{file.Path}: name {names.NameOr(map.Name)}, parent {(map.ParentName == 0 ? "-" : names.NameOr(map.ParentName))}, flags 0x{map.Flags:X}, content 0x{map.ContentFlags:X}");
         Console.WriteLine($"  streaming {map.StreamingMin} .. {map.StreamingMax}");
         Console.WriteLine($"  entities  {map.EntitiesMin} .. {map.EntitiesMax}");
         Console.WriteLine($"  {map.Placements.Count:N0} entities, {map.SkippedEntities:N0} other entity types skipped");
+        if (lights.Distant.Length > 0)
+            Console.WriteLine($"  {lights.Distant.Length:N0} distant lights, first at {lights.Distant[0].Position} colour {lights.Distant[0].R},{lights.Distant[0].G},{lights.Distant[0].B} intensity {lights.Distant[0].Intensity:G4}");
+        if (lights.Lod.Length > 0)
+            Console.WriteLine($"  {lights.Lod.Length:N0} LOD lights, first type {lights.Lod[0].Type} falloff {lights.Lod[0].Falloff:G4} exponent {lights.Lod[0].FalloffExponent:G4} hours 0x{lights.Lod[0].TimeAndStateFlags & 0xFFFFFF:X6}");
         foreach (var g in map.Placements.GroupBy(p => p.Level).OrderBy(g => g.Key))
             Console.WriteLine($"    {g.Key,-9} {g.Count(),6:N0}");
         foreach (var p in map.Placements.Take(take))
@@ -63,6 +69,11 @@ static partial class Rdr2Commands
         var index = world.Index;
         Console.WriteLine($"Indexed in {sw.Elapsed.TotalSeconds:F1} s: {index.MapCount:N0} ymaps ({world.UnreadableMaps:N0} unreadable), {index.EntityCount:N0} entities, {world.ArchetypeCount:N0} archetypes ({world.UnreadableTypes:N0} unreadable ytyp), {world.SkippedEntities:N0} other entity types skipped");
         Console.WriteLine($"LOD links: {index.LinkedEntities:N0} linked, {index.OrphanEntities:N0} without parent, {index.BrokenLinks:N0} broken");
+        var lightMaps = world.LodLightMaps().ToList();
+        Console.WriteLine($"Lights: {world.DistantLights.Count:N0} distant, {lightMaps.Sum(m => world.LodLightsOf(m).Count()):N0} LOD lights paired in {lightMaps.Count:N0} ymaps");
+        var exponents = lightMaps.SelectMany(m => world.LodLightsOf(m)).GroupBy(l => l.Lod.FalloffExponent).OrderByDescending(g => g.Count()).Take(8);
+        Console.WriteLine($"LOD light falloff exponents: {string.Join(", ", exponents.Select(g => $"{g.Key:G4} x{g.Count()}"))}");
+        Console.WriteLine($"Weathers: {string.Join(", ", world.Weathers.Names)} ({world.Weathers.Unreadable} unreadable)");
         if (ymap is null) return 0;
         var file = Require(fs, ymap);
         int at = world.MapOf(file);

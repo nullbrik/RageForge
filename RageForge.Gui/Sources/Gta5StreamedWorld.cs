@@ -72,7 +72,11 @@ public sealed class Gta5StreamedWorld : IStreamedWorld
 
     public IEnumerable<Gta5LodLight> LodLightsOf(int map) => Index.LodLightsOf(map);
 
+    public IReadOnlyList<string> WeatherNames { get; } = ["EXTRASUNNY", "CLEAR", "CLOUDS", "OVERCAST", "RAIN", "THUNDER", "FOGGY", "SMOG", "SNOW", "XMAS"];
+
     public RageForge.Core.Lighting.Timecycle? Weather(string name) => _world.Weathers.GetValueOrDefault(name);
+
+    public RageForge.Gui.Controls.Atmosphere Atmosphere(RageForge.Core.Lighting.Timecycle cycle, double hours) => Gta5Atmosphere.From(cycle, hours);
 
     public ChunkBuild Build(int map, int level, int hour, CancellationToken ct)
     {

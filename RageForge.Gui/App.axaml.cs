@@ -159,7 +159,10 @@ public partial class App : Application
                 vm.GameWorld.TimeOfDay = Math.Clamp(hours, 0, 23.99);
             }
             if (Option(args, "--weather") is { } weather)
+            {
                 vm.World.Weather = weather;
+                vm.GameWorld.Weather = weather;
+            }
             if (Option(args, "--ped") is { } ped)
             {
                 vm.IsPedsMode = true;

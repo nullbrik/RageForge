@@ -21,12 +21,14 @@ public sealed class Rdr2StreamedWorld : IStreamedWorld
 
     private readonly Rdr2World _world;
     private readonly Rdr2WorldLoader _loader;
+    private readonly int[] _lightMaps;
     private readonly LruCache<int, MapPlacements?> _maps = new(CachedEntities, m => (m?.Placements.Count ?? 0) + 1);
 
     public Rdr2StreamedWorld(Rdr2World world, Rdr2Names names)
     {
         _world = world;
         _loader = new Rdr2WorldLoader(world, names, FullResolution);
+        _lightMaps = [.. world.LodLightMaps()];
     }
 
     public Rdr2World World => _world;
@@ -48,9 +50,38 @@ public sealed class Rdr2StreamedWorld : IStreamedWorld
 
     public IReadOnlyList<Vector4> WaterHoles => [];
 
-    public float[] Lights => [];
+    public float[] Lights
+    {
+        get
+        {
+            var lights = _world.DistantLights;
+            var data = new float[lights.Count * 4];
+            for (int i = 0; i < lights.Count; i++)
+            {
+                var l = lights[i];
+                uint packed = (l.Colour & 0xFFFFFF) | RageForge.Gui.Controls.WorldLayers.IntensityByte(l.Intensity) << 24;
+                data[i * 4] = l.Position.X;
+                data[i * 4 + 1] = l.Position.Y;
+                data[i * 4 + 2] = l.Position.Z;
+                data[i * 4 + 3] = BitConverter.UInt32BitsToSingle(packed);
+            }
+            return data;
+        }
+    }
 
-    public List<int> MapsAt(Vector2 p) => Index.MapsAt(p);
+    public List<int> MapsAt(Vector2 p)
+    {
+        var result = Index.MapsAt(p);
+        var seen = new HashSet<int>(result);
+        foreach (int map in _lightMaps)
+        {
+            var m = Index.Map(map);
+            if (p.X < m.StreamMin.X || p.X > m.StreamMax.X || p.Y < m.StreamMin.Y || p.Y > m.StreamMax.Y) continue;
+            for (int at = map; at >= 0 && seen.Add(at); at = Index.ParentMapOf(at))
+                result.Add(at);
+        }
+        return result;
+    }
 
     public int LevelOfMap(int map) => Index.LevelOfMap(map);
 
@@ -58,11 +89,23 @@ public sealed class Rdr2StreamedWorld : IStreamedWorld
 
     public Vector2 CenterOfMap(int map) => Index.CenterOfMap(map);
 
-    public bool HasLodLights(int map) => false;
+    public bool HasLodLights(int map) => _world.HasLodLights(map);
 
-    public IEnumerable<Gta5LodLight> LodLightsOf(int map) => [];
+    public IEnumerable<Gta5LodLight> LodLightsOf(int map)
+    {
+        foreach (var (d, l) in _world.LodLightsOf(map))
+        {
+            uint rgbi = (uint)d.R << 16 | (uint)d.G << 8 | d.B | RageForge.Gui.Controls.WorldLayers.IntensityByte(d.Intensity) << 24;
+            var info = new Gta5LodLightInfo(l.Direction, l.Falloff, MathF.Max(l.FalloffExponent, 0f), l.TimeAndStateFlags, 0, l.ConeInnerAngle, l.ConeOuterAngleOrCapExt, l.CoronaIntensity);
+            yield return new Gta5LodLight(d.Position, rgbi, info);
+        }
+    }
 
-    public RageForge.Core.Lighting.Timecycle? Weather(string name) => null;
+    public IReadOnlyList<string> WeatherNames => _world.Weathers.Names;
+
+    public RageForge.Core.Lighting.Timecycle? Weather(string name) => _world.Weathers.Cycles.GetValueOrDefault(name);
+
+    public RageForge.Gui.Controls.Atmosphere Atmosphere(RageForge.Core.Lighting.Timecycle cycle, double hours) => Rdr2Atmosphere.From(cycle, hours);
 
     private MapPlacements? Map(int map) => _maps.GetOrAdd(map, at =>
     {

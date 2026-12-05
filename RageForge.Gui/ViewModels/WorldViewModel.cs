@@ -363,7 +363,6 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
 
     public Func<uint, int, bool>? IsResident { get; set; }
 
-    private const float PlacedLightScale = 0.35f;
     private static readonly string? BenchLog = Environment.GetEnvironmentVariable("RAGEFORGE_BENCH");
     private Dictionary<uint, ArchetypeLight[]> _archetypeLights = [];
     private readonly ConcurrentDictionary<StreamChunk, MapEntity[]> _chunkEntities = new();
@@ -405,7 +404,7 @@ public sealed partial class WorldViewModel : ViewModelBase, IDisposable
             {
                 var direction = Vector3.TransformNormal(l.Direction, t);
                 direction = direction.LengthSquared() > 1e-8f ? Vector3.Normalize(direction) : -Vector3.UnitZ;
-                uint intensity = (uint)Math.Clamp(l.Intensity * PlacedLightScale / 96f * 255f, 1f, 255f);
+                uint intensity = RageForge.Gui.Controls.WorldLayers.IntensityByte(l.Intensity);
                 var info = new RageForge.Gta5.Maps.Gta5LodLightInfo(direction, l.Range * scale, l.FalloffExponent > 0 ? l.FalloffExponent : 8f,
                     (l.Hours == 0xFFFFFF ? 0u : l.Hours) | (uint)l.Kind << 26, 0, 0, 0, 0);
                 result.Add(new RageForge.Gta5.Maps.Gta5LodLight(Vector3.Transform(l.Position, t), intensity << 24 | l.Colour, info));

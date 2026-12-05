@@ -27,6 +27,8 @@ public interface IStreamedWorld
     Vector2 CenterOfMap(int map);
     bool HasLodLights(int map);
     IEnumerable<Gta5LodLight> LodLightsOf(int map);
+    IReadOnlyList<string> WeatherNames { get; }
     RageForge.Core.Lighting.Timecycle? Weather(string name);
+    RageForge.Gui.Controls.Atmosphere Atmosphere(RageForge.Core.Lighting.Timecycle cycle, double hours);
     ChunkBuild Build(int map, int level, int hour, CancellationToken ct);
 }

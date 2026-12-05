@@ -120,7 +120,11 @@ public sealed class MapStreamer
 
     public string Title => _world.Title;
 
+    public IReadOnlyList<string> WeatherNames => _world.WeatherNames;
+
     public RageForge.Core.Lighting.Timecycle? Weather(string name) => _world.Weather(name);
+
+    public RageForge.Gui.Controls.Atmosphere Atmosphere(RageForge.Core.Lighting.Timecycle cycle, double hours) => _world.Atmosphere(cycle, hours);
 
     public float[] WaterTriangles => _world.WaterTriangles;
 

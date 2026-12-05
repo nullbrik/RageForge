@@ -158,6 +158,38 @@ public readonly struct Rsc8MetaObject
             BinaryPrimitives.ReadSingleLittleEndian(s[8..]), BinaryPrimitives.ReadSingleLittleEndian(s[12..]))
         : Vector4.Zero;
 
+    public Rsc8MetaObject? Struct(uint field)
+    {
+        if (Type.Field(field) is not { Type: Rsc8Meta.StructureType } f || _meta.Class(f.TypeName) is not { } type) return null;
+        if (f.Offset < 0 || f.Offset + type.Size > Type.Size) return null;
+        return _meta.Object(new MetaRef(At.Block, At.Offset + f.Offset), type);
+    }
+
+    public byte[] Items(uint field, int size)
+    {
+        if (size <= 0 || Type.Field(field) is not { Type: Rsc8Meta.ArrayType }) return [];
+        var array = Field(field, 12);
+        if (array.Length < 12) return [];
+        ulong pointer = BinaryPrimitives.ReadUInt64LittleEndian(array);
+        int count = BinaryPrimitives.ReadUInt16LittleEndian(array[8..]);
+        if (count == 0 || pointer == 0) return [];
+        var at = Rsc8Meta.Decode(pointer);
+        if (at.Block < 0 || at.Block >= _meta.Blocks.Count || at.Offset < 0) return [];
+        uint kind = _meta.Blocks[at.Block].Struct;
+        var result = new byte[count * size];
+        int done = 0, block = at.Block, offset = at.Offset;
+        while (done < result.Length && block < _meta.Blocks.Count && _meta.Blocks[block].Struct == kind)
+        {
+            var data = _meta.Blocks[block].Data.Span;
+            int take = Math.Min(result.Length - done, Math.Max(0, data.Length - offset) / size * size);
+            data.Slice(offset, take).CopyTo(result.AsSpan(done));
+            done += take;
+            block++;
+            offset = 0;
+        }
+        return done == result.Length ? result : result[..done];
+    }
+
     public List<Rsc8MetaObject> Objects(uint field)
     {
         var result = new List<Rsc8MetaObject>();

@@ -93,9 +93,9 @@ public sealed partial class GameListViewModel : ViewModelBase
 
     [ObservableProperty] private string _weather = "EXTRASUNNY";
 
-    public IReadOnlyList<string> WeatherNames { get; } = ["EXTRASUNNY", "CLEAR", "CLOUDS", "OVERCAST", "RAIN", "THUNDER", "FOGGY", "SMOG", "SNOW", "XMAS"];
+    [ObservableProperty] private IReadOnlyList<string> _weatherNames = [];
 
-    public event Action<RageForge.Core.Lighting.Timecycle?>? WeatherChanged;
+    public event Action<Func<double, RageForge.Gui.Controls.Atmosphere>?>? WeatherChanged;
 
     [RelayCommand]
     private void SetWeather(string name) => Weather = name;
@@ -105,7 +105,7 @@ public sealed partial class GameListViewModel : ViewModelBase
     private void ApplyWeather()
     {
         if (_streamer is { } streamer)
-            WeatherChanged?.Invoke(streamer.Weather(Weather));
+            WeatherChanged?.Invoke(streamer.Weather(Weather) is { } cycle ? hours => streamer.Atmosphere(cycle, hours) : null);
     }
 
     private const double DawnHour = 6.75;
@@ -180,6 +180,9 @@ public sealed partial class GameListViewModel : ViewModelBase
             Attach(streamer);
             WaterReady?.Invoke(streamer.WaterTriangles, streamer.WaterHoles);
             LightsReady?.Invoke(streamer.Lights);
+            WeatherNames = streamer.WeatherNames;
+            if (WeatherNames.Count > 0 && !WeatherNames.Contains(Weather))
+                Weather = WeatherNames[0];
             ApplyWeather();
             var center = keep?.Eye ?? (Selected is { } row ? _centerOf?.Invoke(row) : null) ?? streamer.DefaultCenter;
             _loadedRow = null;
