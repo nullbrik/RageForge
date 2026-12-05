@@ -324,7 +324,7 @@ public sealed class Gta5WorldLoader
         {
             var r = file.ReadResource();
             var drawables = Gta5Drawables.Read(r, file.Entry.Extension);
-            return (drawables, r.System.LongLength + r.Graphics.LongLength + ParsedBytes(drawables));
+            return (drawables, (long)r.System.Count + r.Graphics.Count + ParsedBytes(drawables));
         }
         catch (Exception ex) when (ex is NotSupportedException or InvalidDataException or IOException or ArgumentException or IndexOutOfRangeException)
         {
@@ -398,7 +398,7 @@ public sealed class Gta5WorldLoader
             try
             {
                 var r = ytd.ReadResource();
-                return (Gta5TextureDictionary.Read(r), r.System.LongLength + r.Graphics.LongLength);
+                return (Gta5TextureDictionary.Read(r), (long)r.System.Count + r.Graphics.Count);
             }
             catch (Exception ex) when (ex is NotSupportedException or InvalidDataException or IOException or ArgumentException or IndexOutOfRangeException)
             {

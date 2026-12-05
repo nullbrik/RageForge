@@ -1,5 +1,6 @@
 /* RAGEFORGE - RPF7 Archive */
 
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
@@ -133,7 +134,22 @@ public sealed class Rpf7Archive : IDisposable
         RequireFile(entry);
         if (entry.Kind != Rpf7EntryKind.Resource)
             throw new ArgumentException($"{entry.Path} is not a resource.", nameof(entry));
-        return Inflate(entry, ReadResourcePayload(entry), (int)entry.Size);
+        long length = entry.SizeInArchive - Rpf7ResourceFlags.HeaderSize;
+        if (length < 0)
+            throw new InvalidDataException($"{entry.Path}: resource smaller than its header.");
+        var payload = ArrayPool<byte>.Shared.Rent((int)length);
+        try
+        {
+            var span = payload.AsSpan(0, (int)length);
+            ReadAt(entry.DataOffset + Rpf7ResourceFlags.HeaderSize, span);
+            if (entry.IsEncrypted)
+                DecryptPayload(span, entry.Name, entry.StoredSize);
+            return Inflate(entry, payload, (int)length, (int)entry.Size);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(payload);
+        }
     }
 
     public void Dispose()
@@ -154,11 +170,13 @@ public sealed class Rpf7Archive : IDisposable
         return payload;
     }
 
-    private byte[] Inflate(Rpf7Entry entry, byte[] compressed, int expected)
+    private byte[] Inflate(Rpf7Entry entry, byte[] compressed, int expected) => Inflate(entry, compressed, compressed.Length, expected);
+
+    private byte[] Inflate(Rpf7Entry entry, byte[] compressed, int count, int expected)
     {
         try
         {
-            return Deflate.Inflate(compressed, expected);
+            return Deflate.Inflate(compressed, 0, count, expected);
         }
         catch (InvalidDataException e)
         {

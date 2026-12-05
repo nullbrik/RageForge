@@ -18,15 +18,15 @@ public sealed class Rsc7Resource
         GraphicsFlags = graphicsFlags;
         Version = Rpf7ResourceFlags.Version(systemFlags, graphicsFlags);
         int systemSize = Math.Min(Rpf7ResourceFlags.PageSize(systemFlags), data.Length);
-        System = data[..systemSize];
-        Graphics = data[systemSize..];
+        System = new ArraySegment<byte>(data, 0, systemSize);
+        Graphics = new ArraySegment<byte>(data, systemSize, data.Length - systemSize);
     }
 
     public uint SystemFlags { get; }
     public uint GraphicsFlags { get; }
     public int Version { get; }
-    public byte[] System { get; }
-    public byte[] Graphics { get; }
+    public ArraySegment<byte> System { get; }
+    public ArraySegment<byte> Graphics { get; }
 
     public static Rsc7Resource FromEntry(Rpf7Archive archive, Rpf7Entry entry) =>
         new(archive.ReadResourceData(entry), entry.SystemFlags, entry.GraphicsFlags);
@@ -66,23 +66,23 @@ public sealed class Rsc7Resource
         return output.ToArray();
     }
 
-    public bool TryResolve(ulong pointer, out byte[] block, out int offset)
+    public bool TryResolve(ulong pointer, out ArraySegment<byte> block, out int offset)
     {
         offset = (int)(pointer & 0x0FFFFFFF);
         block = (pointer >> 28) switch
         {
             5 => System,
             6 => Graphics,
-            _ => [],
+            _ => ArraySegment<byte>.Empty,
         };
-        return block.Length > 0 && offset < block.Length;
+        return block.Count > 0 && offset < block.Count;
     }
 
     public ReadOnlySpan<byte> Span(ulong pointer, int length)
     {
         if (!TryResolve(pointer, out var block, out int offset))
             throw new InvalidDataException($"invalid resource pointer 0x{pointer:x}.");
-        return block.AsSpan(offset, Math.Min(length, block.Length - offset));
+        return block.AsSpan(offset, Math.Min(length, block.Count - offset));
     }
 
     public ushort U16(ulong pointer) => BinaryPrimitives.ReadUInt16LittleEndian(Exact(pointer, 2));
@@ -103,8 +103,8 @@ public sealed class Rsc7Resource
     {
         if (!TryResolve(pointer, out var block, out int offset))
             return null;
-        int end = Array.IndexOf(block, (byte)0, offset);
-        if (end < 0) end = block.Length;
-        return Encoding.ASCII.GetString(block, offset, end - offset);
+        var tail = block.AsSpan(offset);
+        int end = tail.IndexOf((byte)0);
+        return Encoding.ASCII.GetString(end < 0 ? tail : tail[..end]);
     }
 }

@@ -100,9 +100,9 @@ public sealed class Gta5Texture
         var data = Gta5TextureEncoder.Encode(Format, rgba, Width, Height, (int)Levels);
         if (data.Length != DataSize())
             throw new InvalidDataException($"{Name}: encoded {data.Length} bytes, the texture holds {DataSize()}.");
-        if (!_resource.TryResolve(DataPointer, out var block, out int offset) || offset + data.Length > block.Length)
+        if (!_resource.TryResolve(DataPointer, out var block, out int offset) || offset + data.Length > block.Count)
             throw new InvalidDataException($"{Name}: pixel data is outside the resource.");
-        data.CopyTo(block, offset);
+        data.CopyTo(block.AsSpan(offset));
     }
 
     public DecodedImage Decode() => Decode(0);
