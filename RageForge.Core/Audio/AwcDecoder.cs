@@ -94,7 +94,7 @@ public static class AwcDecoder
             int got = n * ch;
             int drop = Math.Min(skip, got);
             skip -= drop;
-            for (int i = drop; i < got; i++) samples.Add(pcm[i]);
+            if (got > drop) samples.AddRange(pcm.AsSpan(drop, got - drop));
         }
         return samples.Count == 0 ? null : new DecodedAudio(ch, SampleRate, [.. samples]);
     }
@@ -158,7 +158,7 @@ public static class AwcDecoder
                     int got = n * ch;
                     int drop = Math.Min(left, got);
                     left -= drop;
-                    for (int i = drop; i < got; i++) samples.Add(pcm[i]);
+                    if (got > drop) samples.AddRange(pcm.AsSpan(drop, got - drop));
                 }
             }
             int limit = declared[c] * ch;
