@@ -21,7 +21,15 @@ sealed class WorldLayer : IDisposable
         Name = name;
         Directory.CreateDirectory(folder);
         _geoStream = File.Create(Path.Combine(folder, name + ".geojson"));
-        _lineStream = File.Create(Path.Combine(folder, name + ".jsonl"));
+        try
+        {
+            _lineStream = File.Create(Path.Combine(folder, name + ".jsonl"));
+        }
+        catch
+        {
+            _geoStream.Dispose();
+            throw;
+        }
         _geo = new Utf8JsonWriter(_geoStream);
         _line = new Utf8JsonWriter(_lineStream);
         _geo.WriteStartObject();
@@ -82,10 +90,13 @@ sealed class WorldLayer : IDisposable
     public static void Coordinate(Utf8JsonWriter w, Vector3 p)
     {
         w.WriteStartArray();
-        foreach (float c in new[] { p.X, p.Y, p.Z })
-            w.WriteNumberValue(float.IsFinite(c) ? MathF.Round(c, 3) : 0f);
+        Component(w, p.X);
+        Component(w, p.Y);
+        Component(w, p.Z);
         w.WriteEndArray();
     }
+
+    private static void Component(Utf8JsonWriter w, float c) => w.WriteNumberValue(float.IsFinite(c) ? MathF.Round(c, 3) : 0f);
 
     public static void Vector(Utf8JsonWriter w, string name, Vector3 v)
     {
