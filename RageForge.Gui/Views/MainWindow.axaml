@@ -401,12 +401,12 @@
                         </Style>
                     </DockPanel.Styles>
                     <StackPanel DockPanel.Dock="Right" VerticalAlignment="Top" Margin="0,8,0,0">
-                        <ToggleButton Name="PedSidebarTab" Classes="ntab" IsChecked="False" ToolTip.Tip="Show or hide the sidebar">
+                        <ToggleButton Name="PedSidebarTab" Classes="ntab" IsChecked="False" ToolTip.Tip="Outfit, export, parts, animation and hair">
                             <LayoutTransformControl>
                                 <LayoutTransformControl.LayoutTransform>
                                     <RotateTransform Angle="90" />
                                 </LayoutTransformControl.LayoutTransform>
-                                <TextBlock Text="Animation" />
+                                <TextBlock Text="Character" />
                             </LayoutTransformControl>
                         </ToggleButton>
                     </StackPanel>

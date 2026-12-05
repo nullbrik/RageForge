@@ -42,6 +42,16 @@
             <Setter Property="Background" Value="{DynamicResource RfSurface}" />
         </Style>
 
+        <Style Selector="ComboBox /template/ Border#PopupBorder">
+            <Setter Property="Width" Value="{Binding Bounds.Width, RelativeSource={RelativeSource TemplatedParent}}" />
+        </Style>
+        <Style Selector=":is(Button):pressed">
+            <Setter Property="RenderTransform" Value="{x:Null}" />
+        </Style>
+        <Style Selector="ComboBoxItem TextBlock">
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        </Style>
+
         <Style Selector=":is(Control).hud">
             <Setter Property="Effect">
                 <DropShadowEffect OffsetX="0" OffsetY="1" BlurRadius="3" Color="Black" Opacity="1" />
