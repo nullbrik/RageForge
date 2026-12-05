@@ -2,6 +2,7 @@
 
 #include "Common.hlsli"
 #include "Lighting.hlsli"
+#include "Wear.hlsli"
 
 struct MeshOut
 {
@@ -14,6 +15,7 @@ struct MeshOut
     float Alpha : ALPHA;
     float Cover : COVER;
     float3 Ramp : RAMP;
+    float4 Raw : RAW;
 };
 
 struct MainTargets
@@ -75,6 +77,7 @@ MeshOut VSMain(uint id : SV_VertexID)
     o.Tint = tint;
     o.Cover = cover;
     o.Ramp = ramp;
+    o.Raw = HasFlag(DrawFlags, DRAW_WEAR) ? UnpackUnorm4(asuint(v.Extra)) : 0.0;
     o.Position = mul(ViewProj, float4(o.World, 1.0));
     return o;
 }
@@ -259,6 +262,11 @@ float4 ShadeSurface(MeshOut i, float4 pixel, out float outAlpha)
     if (dot(n, v) < 0.0) n = -n;
     if (HasFlag(DrawFlags, DRAW_NORMAL)) n = Perturb(n, i.World - EyePos.xyz, i.Uv);
 
+    WearLayers wear = (WearLayers)0;
+    if (HasFlag(DrawFlags, DRAW_WEAR)) wear = PartWear(i.Uv, i.Raw);
+    bool studioShade = skin || Studio() && !strandMesh;
+    if (!studioShade) albedo = WearAlbedo(albedo, wear);
+
     float3 key = normalize(LightDir.xyz);
     float reach = strandMesh ? 3.0 : 1.0;
     float sun = ModelShadow(i.World, ddx(i.World) * reach, ddy(i.World) * reach);
@@ -274,7 +282,7 @@ float4 ShadeSurface(MeshOut i, float4 pixel, out float outAlpha)
     float rough = 0.75;
     bool painted = HasFlag(DrawFlags, DRAW_PAINT) && PaintBase.x > 0.5 && i.Tint.a < 0.75;
     float paintWorn = 0.0;
-    if (skin || Studio() && !strandMesh)
+    if (studioShade)
     {
         float4 sp = (skin || cornea || metalRough) && hasSpec ? SampleTex(SpecularTex, i.Uv) : float4(0.0, 0.75, 1.0, 1.0);
         rough = clamp(sp.g, 0.04, 1.0);
@@ -284,11 +292,14 @@ float4 ShadeSurface(MeshOut i, float4 pixel, out float outAlpha)
             if (PaintColour.a > 0.5) albedo = PaintColour.rgb;
             metal = PaintBase.y;
             rough = clamp(PaintBase.z, 0.04, 1.0);
-            paintWorn = PaintWear(n);
+            paintWorn = HasFlag(DrawFlags, DRAW_WEAR) ? 0.0 : PaintWear(n);
             albedo = lerp(albedo, float3(0.16, 0.13, 0.10), paintWorn);
             rough = lerp(rough, 0.9, paintWorn);
             metal *= 1.0 - paintWorn;
         }
+        albedo = WearAlbedo(albedo, wear);
+        rough = WearRough(rough, wear);
+        metal = WearMetal(metal, wear);
         float3 hv = normalize(key + v);
         float ndl = max(dot(n, key), 0.0);
         float ndv = max(dot(n, v), 0.0001);
@@ -318,7 +329,7 @@ float4 ShadeSurface(MeshOut i, float4 pixel, out float outAlpha)
             float3 sheenAmbient = sheen * (0.2 + 0.8 * pow(1.0 - ndv, 3.0)) * SkyAround(n) * 0.5;
             color = color * (1.0 - 0.25 * saturate(max(sheen.r, max(sheen.g, sheen.b)))) + sheenDirect + sheenAmbient;
         }
-        if (painted) color = PaintCoatColour(color, albedo, n, v, key, sun, paintWorn);
+        if (painted) color = PaintCoatColour(color, albedo, n, v, key, sun, paintWorn, max(PaintCoat.x - wear.CoatLoss, 0.0), wear.On ? wear.Base : 1.0);
     }
     if (HasFlag(DrawFlags, DRAW_LAMPS) && PaintLampSettings.x > 0.5 && (AlphaModeId == ALPHA_OPAQUE || AlphaModeId == ALPHA_CUTOUT))
     {

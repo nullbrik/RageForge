@@ -138,6 +138,12 @@ public partial class App : Application
             window.StartView = (new System.Numerics.Vector3(l[0], l[1], l[2]), l[3], l[4], l[5]);
         if (Option(args, "--exposure") is { } exposure)
             window.WorldExposureMode = exposure;
+        if (double.TryParse(Option(args, "--wear"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double startWear))
+            RageForge.Gui.ViewModels.VehicleGarage.StartWear = startWear;
+        if (double.TryParse(Option(args, "--primer"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double startPrimer))
+            RageForge.Gui.ViewModels.VehicleGarage.StartPrimer = startPrimer;
+        if (int.TryParse(Option(args, "--configuration"), System.Globalization.CultureInfo.InvariantCulture, out int startConfiguration))
+            RageForge.Gui.ViewModels.VehicleGarage.StartConfiguration = startConfiguration;
         int at = Array.IndexOf(args, "--open");
         string? open = at >= 0 && at + 1 < args.Length ? args[at + 1] : null;
         window.Opened += async (_, _) =>

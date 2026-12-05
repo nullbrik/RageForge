@@ -310,6 +310,8 @@ public static class VehicleBuild
             result.Look = paint.Look(set, configuration.Parts, p => own?.Lists.GetValueOrDefault(p));
             int painted = Paint(result.All.ToList(), result.Look, set, paint, (options.BodyColour ?? configuration.BodyColour) | 0xff00_0000, options.Coat, catalog, options.SurfaceBlend);
             result.Report.Add($"{painted} meshes take the configuration's part colours{(result.Look is null ? " (part set colours only)" : "")}");
+            var worn = result.All.Where(m => m.Wear is not null).ToList();
+            if (worn.Count > 0) result.Report.Add($"{worn.Count} meshes take the wear layers ({worn.Count(m => m.Wear!.Mask is not null)} with the wear mask, {worn.Count(m => m.Wear!.Detail is not null)} with the layer detail){(worn[0].Wear!.Levels && result.Look is { } levels ? ", part wear levels " + string.Join(' ', levels.Where(p => p.WearLevel is >= 0 and not 255).GroupBy(p => p.WearLevel).OrderBy(g => g.Key).Select(g => $"{g.Key}x{g.Count()}")) : "")}");
         }
         return result;
     }
@@ -471,6 +473,7 @@ public static class VehicleBuild
     public static int Paint(IReadOnlyList<DecodedMesh> meshes, PartLook[]? look, VehiclePart[] set, VehiclePaint paint, uint bodyColour, VehicleCoat? coatOverride, TextureCatalog? catalog, float blend)
     {
         var slices = new Dictionary<(ulong, int), RageForge.Gta6.Ttpf.DecodedTexture?>();
+        var tables = new Dictionary<ulong, RageForge.Gta6.Ttpf.DecodedTexture>();
         var primaryLook = look?.FirstOrDefault(p => p.IsPrimary);
         var primary = set.FirstOrDefault(p => p.Colour == VehiclePaint.PrimaryPaint);
         uint coatName = primaryLook is { Coat: not 0 } pl ? pl.Coat : primary.Coat != 0 ? primary.Coat : VehiclePaint.DefaultCoat;
@@ -514,6 +517,17 @@ public static class VehicleBuild
             m.VertexTint = tint;
             m.Tint = null;
             m.Paint = finish;
+            if (look is not null && paint.Looks is { } library && catalog is not null)
+            {
+                RageForge.Gta6.Ttpf.DecodedTexture? Slice(int mode)
+                {
+                    if (mode is < 0 or >= 8) return null;
+                    if (!slices.TryGetValue((palette.Hash, mode), out var found)) slices[(palette.Hash, mode)] = found = catalog.DecodeSlice(palette.Hash, (uint)mode);
+                    return found;
+                }
+                if (!tables.TryGetValue(palette.Hash, out var table)) tables[palette.Hash] = table = VehicleWearMaps.Table(look, library, Slice, bodyColour);
+                m.Wear = VehicleWearMaps.Maps(m, table, VehicleWearMaps.HasLevels(look), catalog);
+            }
             painted++;
         }
         return painted;

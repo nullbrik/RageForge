@@ -9,6 +9,8 @@ public readonly record struct Vec2(float U, float V);
 
 public sealed record TerrainLayers(RageForge.Gta6.Ttpf.DecodedTexture Mask, RageForge.Gta6.Ttpf.DecodedTexture?[] Layers, List<Vec2>? LayerUv);
 
+public sealed record PartWearMaps(RageForge.Gta6.Ttpf.DecodedTexture Table, RageForge.Gta6.Ttpf.DecodedTexture? Mask, RageForge.Gta6.Ttpf.DecodedTexture? Primer, RageForge.Gta6.Ttpf.DecodedTexture? Detail, bool Levels);
+
 public sealed class DecodedMesh
 {
     public required List<Vec3> Positions { get; init; }
@@ -17,6 +19,7 @@ public sealed class DecodedMesh
     public byte[]? Colors { get; set; }
     public byte[]? Colors1 { get; set; }
     public PaintFinish? Paint { get; set; }
+    public PartWearMaps? Wear { get; set; }
     public byte[]? VertexAlpha { get; set; }
     public byte[]? Regions { get; set; }
 

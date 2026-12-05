@@ -44,6 +44,9 @@ public enum DrawFlags : uint
     Paint = 64,
     Terrain = 128,
     Lamps = 256,
+    Wear = 512,
+    WearMask = 1024,
+    WearDetail = 2048,
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -140,6 +143,11 @@ public struct DrawConstants
     public UInt4 TerrainTex;
     public uint TerrainMaskTex;
     public uint TerrainLayerCount;
-    public uint DrawPad1;
-    public uint DrawPad2;
+    public uint WearTableTex;
+    public uint WearMaskTex;
+    public uint WearPrimerTex;
+    public uint WearDetailTex;
+    public uint WearPad1;
+    public uint WearPad2;
+    public Vector4 WearSettings;
 }

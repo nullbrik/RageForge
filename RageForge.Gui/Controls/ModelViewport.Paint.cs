@@ -8,7 +8,11 @@ using RageForge.Gta6.Model;
 
 namespace RageForge.Gui.Controls;
 
-public sealed record PaintOverride(uint? Colour, PaintFinish? Finish, float Wear, bool Lights = false);
+public sealed record PaintOverride(uint? Colour, PaintFinish? Finish, float Wear, bool Lights = false)
+{
+    public bool ConfigWear { get; init; } = true;
+    public float Primer { get; init; }
+}
 
 public sealed partial class ModelViewport
 {

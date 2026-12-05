@@ -17,6 +17,9 @@
 #define DRAW_PAINT 64u
 #define DRAW_TERRAIN 128u
 #define DRAW_LAMPS 256u
+#define DRAW_WEAR 512u
+#define DRAW_WEAR_MASK 1024u
+#define DRAW_WEAR_DETAIL 2048u
 
 #define SHADING_DEFAULT 0u
 #define SHADING_METAL_ROUGH 1u
@@ -122,8 +125,13 @@ cbuffer DrawConstants : register(b2)
     uint4 TerrainTex;
     uint TerrainMaskTex;
     uint TerrainLayerCount;
-    uint DrawPad1;
-    uint DrawPad2;
+    uint WearTableTex;
+    uint WearMaskTex;
+    uint WearPrimerTex;
+    uint WearDetailTex;
+    uint WearPad1;
+    uint WearPad2;
+    float4 WearSettings;
 };
 
 SamplerState AnisoWrap : register(s0);
