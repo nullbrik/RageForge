@@ -106,7 +106,7 @@ public static class MoveNetworks
 
     private static List<MoveEntryRule> EntryRules(ReadOnlySpan<byte> nd, int at, int count)
     {
-        var list = new List<MoveEntryRule>(count);
+        var list = new List<MoveEntryRule>(Math.Clamp(count, 0, nd.Length / 8));
         for (int i = 0; i < count; i++)
         {
             if (at + 8 > nd.Length) break;

@@ -87,6 +87,8 @@ public sealed partial class TexturesViewModel : ViewModelBase
     [ObservableProperty] private IReadOnlyList<string> _mipLevels = [];
     [ObservableProperty] private string _channel = Channels[0];
     [ObservableProperty] private Bitmap? _preview;
+
+    partial void OnPreviewChanged(Bitmap? oldValue, Bitmap? newValue) => oldValue?.Dispose();
     [ObservableProperty] private string _details = string.Empty;
     [ObservableProperty] private string _usedByInfo = string.Empty;
     [ObservableProperty] private bool _needsUsersIndex;

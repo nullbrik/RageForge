@@ -168,8 +168,9 @@ public sealed class ShaderLibrary
             byte kind = b[q];
             int size = (int)U32(b, q + 1);
             if (U32(b, q + 5) != 0x000ddce7 || (int)U32(b, q + 9) != size || size < 12) return null;
-            int data = q + 17, end = data + size;
-            if (end > b.Length) return null;
+            int data = q + 17;
+            if ((long)data + size > b.Length) return null;
+            int end = data + size;
             ulong id = BinaryPrimitives.ReadUInt64LittleEndian(b.AsSpan(end - 12));
             uint mask = U32(b, end - 4);
             if (TableAt(b, end + StateSize) is not var (table, next)) return null;
@@ -217,7 +218,7 @@ public sealed class ShaderLibrary
             for (int k = 0; k < 6; k++)
             {
                 int n = (int)c.U32();
-                if (n > counts[k]) return null;
+                if ((uint)n > (uint)counts[k]) return null;
                 lists[k] = new int[n];
                 for (int i = 0; i < n; i++)
                 {

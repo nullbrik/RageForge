@@ -67,7 +67,7 @@ public static class Grooms
         int strands = BinaryPrimitives.ReadUInt16LittleEndian(g[0x58..]);
         int triangles = BinaryPrimitives.ReadUInt16LittleEndian(g[0x5A..]);
         int points = (int)BinaryPrimitives.ReadUInt32LittleEndian(g[0x5C..]);
-        if (strands == 0 || points is 0 or > 1024) return null;
+        if (strands == 0 || points is < 2 or > 1024) return null;
         var gfx = r.Gfx;
         int A(int i) => (int)BinaryPrimitives.ReadUInt32LittleEndian(gfx.AsSpan(at + 4 * i));
         int B(int i) => (int)BinaryPrimitives.ReadUInt32LittleEndian(gfx.AsSpan(at + 0x30 + 4 * i));
@@ -520,7 +520,7 @@ public sealed class HairLinks
     {
         ulong U64(int o) => o >= 0 && o + 8 <= b.Length ? BinaryPrimitives.ReadUInt64LittleEndian(b.AsSpan(o)) : 0;
         uint U32(int o) => o >= 0 && o + 4 <= b.Length ? BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(o)) : 0;
-        int groups = (int)U32(0x10);
+        int groups = Math.Min((int)U32(0x10), Math.Max(0, (b.Length - 0x60) / 528));
         for (int g = 0; g < groups; g++)
             for (int s = 0; s < 16; s++)
             {

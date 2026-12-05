@@ -55,7 +55,9 @@ public sealed class LibraryThumbnails : IDisposable
     public void Request(LibraryTile tile)
     {
         string file = FileOf(tile.Entry);
-        if (_failed.Contains(Key(tile.Entry)))
+        bool failed;
+        lock (_gate) failed = _failed.Contains(Key(tile.Entry));
+        if (failed)
         {
             tile.ThumbnailFailed = true;
             return;
@@ -172,7 +174,7 @@ public sealed class LibraryThumbnails : IDisposable
         {
             foreach (var f in new DirectoryInfo(_dir).EnumerateFiles())
                 f.Delete();
-            _failed.Clear();
+            lock (_gate) _failed.Clear();
             Interlocked.Exchange(ref _used, 0);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

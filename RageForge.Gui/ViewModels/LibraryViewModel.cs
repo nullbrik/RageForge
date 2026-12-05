@@ -240,6 +240,7 @@ public sealed partial class LibraryViewModel : ViewModelBase, IDisposable
         var shelf = SelectedShelf;
         string q = Search.Trim();
         bool hide = HideCopies;
+        string[] favourites = [.. _state.Favourites], recents = [.. _state.Recents];
         try
         {
             if (debounce) await Task.Delay(180, cts.Token);
@@ -247,8 +248,8 @@ public sealed partial class LibraryViewModel : ViewModelBase, IDisposable
             {
                 IEnumerable<LibraryTile> items = shelf?.Key switch
                 {
-                    FavouritesShelf => _state.Favourites.Select(Find).OfType<LibraryTile>(),
-                    RecentShelf => _state.Recents.Select(Find).OfType<LibraryTile>(),
+                    FavouritesShelf => favourites.Select(Find).OfType<LibraryTile>(),
+                    RecentShelf => recents.Select(Find).OfType<LibraryTile>(),
                     null or AllShelf => _all,
                     var key => Enum.TryParse<AssetCategory>(key, out var c) ? _all.Where(t => t.Entry.Category == c) : _all,
                 };

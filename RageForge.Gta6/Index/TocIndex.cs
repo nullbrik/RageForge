@@ -28,19 +28,24 @@ public static class TocIndex
         while (pending.TryPop(out long archiveBase))
         {
             ct.ThrowIfCancellationRequested();
-            Rpf9Toc toc;
+            List<Rpf9TocEntry> entries;
+            List<long> nested;
             try
             {
-                toc = Rpf9Toc.Read(stream, archiveBase, cipher);
+                var toc = Rpf9Toc.Read(stream, archiveBase, cipher);
+                if (!toc.HasEntries)
+                {
+                    first = false;
+                    continue;
+                }
+                entries = toc.Entries();
+                nested = Rpf9Toc.NestedArchives(stream, archiveBase, entries);
             }
-            catch (Exception ex) when (!first && ex is InvalidDataException or NotSupportedException or InvalidOperationException or KeyNotFoundException or EndOfStreamException)
+            catch (Exception ex) when (!first && ex is InvalidDataException or NotSupportedException or InvalidOperationException or KeyNotFoundException or EndOfStreamException or OverflowException)
             {
                 continue;
             }
             first = false;
-            if (!toc.HasEntries) continue;
-            var entries = toc.Entries();
-            var nested = Rpf9Toc.NestedArchives(stream, archiveBase, entries);
             var nestedSet = nested.ToHashSet();
             foreach (var e in entries)
                 if (!nestedSet.Contains((long)e.Offset))
@@ -68,7 +73,7 @@ public static class TocIndex
                 files.Add(ReadFile(r));
             return new TocArchive(name, length, stamp, files);
         }
-        catch (Exception ex) when (ex is IOException or EndOfStreamException or InvalidDataException)
+        catch (Exception ex) when (ex is IOException or EndOfStreamException or InvalidDataException or ArgumentOutOfRangeException)
         {
             return null;
         }
@@ -173,7 +178,7 @@ public static class TocIndex
             }
             return entries;
         }
-        catch (Exception ex) when (ex is IOException or EndOfStreamException or InvalidDataException)
+        catch (Exception ex) when (ex is IOException or EndOfStreamException or InvalidDataException or ArgumentOutOfRangeException)
         {
             return null;
         }

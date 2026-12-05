@@ -8,7 +8,7 @@ using RageForge.Gui.ViewModels;
 
 namespace RageForge.Gui.Views;
 
-public partial class CutsceneWindow : Window
+public sealed partial class CutsceneWindow : Window
 {
     public CutsceneWindow()
     {

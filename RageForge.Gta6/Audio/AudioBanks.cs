@@ -181,7 +181,7 @@ public sealed class AudioBankIndex
             }
             return new AudioBankIndex { Archive = a, Banks = banks };
         }
-        catch (Exception ex) when (ex is IOException or EndOfStreamException or InvalidDataException)
+        catch (Exception ex) when (ex is IOException or EndOfStreamException or InvalidDataException or ArgumentOutOfRangeException or OverflowException)
         {
             return null;
         }

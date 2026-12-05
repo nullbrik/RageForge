@@ -292,7 +292,7 @@ public sealed class VerletCloth
             int e = table + 16 + 24 * k;
             if (e + 24 > r.Sys.Length) break;
             int cnt = (int)r.U32(e + 8);
-            if (cnt == 0 || cnt > n || r.SysOff(r.U64(e + 16)) is not { } lo || lo + 2L * cnt > r.Sys.Length) continue;
+            if (cnt <= 0 || cnt > n || r.SysOff(r.U64(e + 16)) is not { } lo || lo + 2L * cnt > r.Sys.Length) continue;
             var idx = new ushort[cnt];
             for (int j = 0; j < cnt; j++) idx[j] = r.U16(lo + 2 * j);
             if (idx.All(v => v < n)) list.Add(new ClothSelection(r.U32(e), idx));
@@ -356,7 +356,7 @@ public sealed record ClothVolumes(VolumeBox[] Boxes, (uint Key, ushort[] Boxes)[
                 if (e + 24 > r.Sys.Length) break;
                 int cnt = (int)r.U32(e + 8);
                 ushort[] idx = [];
-                if (cnt <= n && r.SysOff(r.U64(e + 16)) is { } l && l + 2L * cnt <= r.Sys.Length)
+                if (cnt >= 0 && cnt <= n && r.SysOff(r.U64(e + 16)) is { } l && l + 2L * cnt <= r.Sys.Length)
                 {
                     idx = new ushort[cnt];
                     for (int j = 0; j < cnt; j++) idx[j] = r.U16(l + 2 * j);

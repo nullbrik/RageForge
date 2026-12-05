@@ -100,11 +100,12 @@ public sealed partial class CharactersViewModel : ViewModelBase
             return;
         }
         Info = ped.WardrobeId != 0 ? "Reading the wardrobe..." : string.Empty;
+        var wardrobes = ped.WardrobeId != 0 ? Wardrobes() : null;
         try
         {
             var (parts, outfits, unresolved) = ped.WardrobeId == 0
                 ? FromPieces(ped)
-                : await Task.Run(async () => FromWardrobe(await Wardrobes(), ped, Math.Max(0, current), cts.Token), cts.Token);
+                : await Task.Run(async () => FromWardrobe(await wardrobes!, ped, Math.Max(0, current), cts.Token), cts.Token);
             if (cts.IsCancellationRequested) return;
             _parts = parts;
             foreach (var kind in Kinds)

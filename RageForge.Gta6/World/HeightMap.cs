@@ -39,7 +39,7 @@ public sealed class HeightMap
         byte fill = data[0x28];
         int rows = HeaderSize;
         int start = rows + height * 8;
-        if (start > data.Length || HeaderSize + body > data.Length) return null;
+        if (start > data.Length || HeaderSize + body > data.Length || HeaderSize + body < start) return null;
         var samples = new byte[width * height];
         Array.Fill(samples, fill);
         var source = data[start..(int)Math.Min(data.Length, HeaderSize + body)];

@@ -9,7 +9,7 @@ using RageForge.Gui.ViewModels;
 
 namespace RageForge.Gui.Views;
 
-public partial class LibraryView : UserControl
+public sealed partial class LibraryView : UserControl
 {
     private Border? _selectedTile;
     private LibraryViewModel? _watched;

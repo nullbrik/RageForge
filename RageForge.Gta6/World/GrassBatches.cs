@@ -201,7 +201,7 @@ public sealed class GrassCatalog
                     new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle()), r.ReadSingle(), r.ReadInt32()));
             return new GrassCatalog { Files = files, Rows = rows };
         }
-        catch (Exception ex) when (ex is IOException or EndOfStreamException)
+        catch (Exception ex) when (ex is IOException or EndOfStreamException or ArgumentOutOfRangeException)
         {
             return null;
         }

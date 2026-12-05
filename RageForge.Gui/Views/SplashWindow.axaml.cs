@@ -9,7 +9,7 @@ using Avalonia.Controls;
 
 namespace RageForge.Gui.Views;
 
-public partial class SplashWindow : Window
+public sealed partial class SplashWindow : Window
 {
     private const int StepAnimationMs = 120;
     private const int FrameMs = 16;

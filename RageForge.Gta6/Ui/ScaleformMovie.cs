@@ -15,6 +15,7 @@ public readonly record struct MovieTag(ushort Code, int Offset, int Length);
 
 public sealed class ScaleformMovie
 {
+    private const int MaxCapacity = 4096;
     public const ushort TagEnd = 0;
     public const ushort TagExportAssets = 56;
     public const ushort TagDoAbcRaw = 72;
@@ -164,12 +165,12 @@ public sealed class ScaleformMovie
         if (doubles > 1) r.Skip((doubles - 1) * 8);
 
         int stringCount = r.U30();
-        var strings = new List<string>(Math.Max(1, stringCount)) { "" };
+        var strings = new List<string>(Math.Clamp(stringCount, 1, MaxCapacity)) { "" };
         for (int i = 1; i < stringCount; i++) strings.Add(r.String());
         string S(int i) => i >= 0 && i < strings.Count ? strings[i] : "";
 
         int nsCount = r.U30();
-        var namespaces = new List<string>(Math.Max(1, nsCount)) { "" };
+        var namespaces = new List<string>(Math.Clamp(nsCount, 1, MaxCapacity)) { "" };
         for (int i = 1; i < nsCount; i++)
         {
             r.U8();
@@ -181,7 +182,7 @@ public sealed class ScaleformMovie
             for (int k = 0, m = r.U30(); k < m; k++) r.U30();
 
         int mnCount = r.U30();
-        var names = new List<(string Package, string Name)>(Math.Max(1, mnCount)) { ("", "") };
+        var names = new List<(string Package, string Name)>(Math.Clamp(mnCount, 1, MaxCapacity)) { ("", "") };
         for (int i = 1; i < mnCount; i++)
         {
             byte kind = r.U8();
@@ -234,7 +235,7 @@ public sealed class ScaleformMovie
         }
 
         int classCount = r.U30();
-        var classes = new List<AbcClass>(classCount);
+        var classes = new List<AbcClass>(Math.Clamp(classCount, 0, MaxCapacity));
         for (int i = 0; i < classCount; i++)
         {
             int nameIndex = r.U30();

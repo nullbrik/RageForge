@@ -56,6 +56,8 @@ public sealed class GameCipherClient : IRpf9Cipher, IDisposable
         try
         {
             host = Process.Start(start) ?? throw new IOException("The cipher process did not start.");
+            host.ErrorDataReceived += static (_, _) => { };
+            host.BeginErrorReadLine();
             var client = new GameCipherClient(host);
             var handshake = Task.Run(client.Receive);
             if (!handshake.Wait(TimeSpan.FromSeconds(60)))

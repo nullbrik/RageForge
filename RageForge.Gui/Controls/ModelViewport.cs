@@ -387,6 +387,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
     private const int GL_R16F = 0x822D;
     private const int HairUnit = 12;
     private readonly int[] _hairTex = new int[4];
+    private static readonly int[] HairTargets = [GL_TEXTURE_3D, GL_TEXTURE_3D, GL_TEXTURE_2D, GL_TEXTURE_3D];
     private HairLighting? _hairUploaded;
     private bool _hairReady;
     private CompressedTexSubImage3DFn? _compressedTexSubImage3D;
@@ -2763,6 +2764,11 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         }
         else
         {
+            if (chain.Levels[0].LongLength < (long)chain.Width * chain.Height * 4)
+            {
+                gl.DeleteTexture(tex);
+                return (0, 0);
+            }
             fixed (byte* pt = chain.Levels[0])
                 gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, (int)chain.Width, (int)chain.Height, 0, GL_RGBA, GL_UNSIGNED_BYTE, (IntPtr)pt);
             bytes = chain.Levels[0].LongLength;
@@ -3683,11 +3689,10 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         gl.Uniform1i(_uHairA, HairUnit + 2);
         gl.Uniform1i(_uHairP, HairUnit + 3);
         gl.Uniform1i(_uHairTables, _hairReady ? 1 : 0);
-        int[] targets = [GL_TEXTURE_3D, GL_TEXTURE_3D, GL_TEXTURE_2D, GL_TEXTURE_3D];
         for (int i = 0; i < 4; i++)
         {
             gl.ActiveTexture(GL_TEXTURE0 + HairUnit + i);
-            gl.BindTexture(targets[i], _hairReady ? _hairTex[i] : 0);
+            gl.BindTexture(HairTargets[i], _hairReady ? _hairTex[i] : 0);
         }
         gl.ActiveTexture(GL_TEXTURE0);
     }
@@ -4713,6 +4718,14 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
             if (program != 0) gl.DeleteProgram(program);
         _gridVao = _gridVbo = _program = _gridProgram = 0;
         _skyVao = _skyVbo = _waterVao = _waterVbo = _skyProgram = _waterProgram = 0;
+        if (_lodTex != 0) gl.DeleteTexture(_lodTex);
+        _lodTex = _lodRows = 0;
+        _lodTexTree = null;
+        foreach (int tex in _hairTex)
+            if (tex != 0) gl.DeleteTexture(tex);
+        Array.Clear(_hairTex);
+        _hairUploaded = null;
+        _hairReady = false;
         _contextLost = true;
         IsReady = false;
     }

@@ -73,6 +73,7 @@ public sealed partial class D3D12Viewport : NativeControlHost, IViewportLook
     private Point? _last;
     private bool _panning;
     private double _lastFrame, _statsAt;
+    private Action<TimeSpan>? _onAnimationFrame;
 
     public D3D12Viewport()
     {
@@ -340,7 +341,7 @@ public sealed partial class D3D12Viewport : NativeControlHost, IViewportLook
         if (_scheduled || _failed) return;
         if (TopLevel.GetTopLevel(this) is not { } top) return;
         _scheduled = true;
-        top.RequestAnimationFrame(_ => RenderFrame());
+        top.RequestAnimationFrame(_onAnimationFrame ??= _ => RenderFrame());
     }
 
     private void RenderFrame()
@@ -478,7 +479,7 @@ public sealed partial class D3D12Viewport : NativeControlHost, IViewportLook
             Tables = _tables,
             Medium = new SkyMediumData(new Vector4(m.Rayleigh, m.RayleighHeight), new Vector4(m.Mie, m.MieHeight), new Vector4(m.MieAbsorption, m.MieAnisotropy),
                 new Vector4(m.Ozone, m.OzoneWidth), m.OzoneShape, new Vector4(m.PlanetRadius, m.TopRadius, m.PlanetRadius + 0.002f, Controls.PhysicalSky.GroundAlbedo)),
-            Sh = [.. sh.Select(v => v * norm)],
+            Sh = Scaled(sh, norm),
             SunDirection = sun,
             MoonDirection = moon,
             MoonWeight = MoonWeight,

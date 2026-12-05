@@ -73,8 +73,8 @@ public sealed class Ps09Cache
         return _raw.AsSpan(start, Math.Min(e.CodeSize, _raw.Length - start));
     }
 
-    private static uint U32(byte[] b, int o) => o + 4 <= b.Length ? BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(o)) : 0;
-    private static ulong U64(byte[] b, int o) => o + 8 <= b.Length ? BinaryPrimitives.ReadUInt64LittleEndian(b.AsSpan(o)) : 0;
+    private static uint U32(byte[] b, int o) => o >= 0 && o + 4 <= b.Length ? BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(o)) : 0;
+    private static ulong U64(byte[] b, int o) => o >= 0 && o + 8 <= b.Length ? BinaryPrimitives.ReadUInt64LittleEndian(b.AsSpan(o)) : 0;
 
     private static string CStr(ReadOnlySpan<byte> b)
     {

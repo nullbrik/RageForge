@@ -13,7 +13,7 @@ using RageForge.Gui.ViewModels;
 
 namespace RageForge.Gui.Views;
 
-public partial class ViewerWindow : Window
+public sealed partial class ViewerWindow : Window
 {
     private const double ZoomStep = 1.2;
     private const double MinZoom = 0.1;
@@ -135,7 +135,11 @@ public partial class ViewerWindow : Window
             if (e.Key == Key.Escape)
                 Close();
         };
-        Closed += (_, _) => Vm?.Dispose();
+        Closed += (_, _) =>
+        {
+            _pair.Dispose();
+            Vm?.Dispose();
+        };
     }
 
     private PreviewViewModel? Vm => DataContext as PreviewViewModel;

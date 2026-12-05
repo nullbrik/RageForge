@@ -468,7 +468,7 @@ public sealed partial class Rdr2Source : IGameSource
             else if (row.Folder?.Payload is Container { FullPath: null } category)
             {
                 foreach (var file in category.Files)
-                    jobs.Add((file, Path.Combine(string.Join("_", row.Folder.Name.Split(Path.GetInvalidFileNameChars())), file.Path)));
+                    jobs.Add((file, Path.Combine(string.Join("_", row.Folder.Name.Split(Path.GetInvalidFileNameChars())), file.IsLoose ? file.Entry.Name : file.Path)));
             }
             else if (row.Folder?.Payload is Container c && c.FullPath is { } full)
             {
