@@ -38,6 +38,14 @@ public sealed record PaintLook(float Metal, float Roughness, float ClearCoat, fl
 public sealed record PaintOverrideLook(Vector3? Colour, PaintLook? Finish, float Wear)
 {
     public bool Lights { get; init; }
+    public bool ConfigWear { get; init; } = true;
+    public float Primer { get; init; }
+}
+
+public sealed record PartWearLook(RenderTexture Table, RenderTexture? Mask, RenderTexture? Primer, RenderTexture? Detail, bool Levels)
+{
+    public static float Code(PartWearLook wear, PaintOverrideLook? over) =>
+        (over?.ConfigWear ?? true) && wear.Levels ? -1f - Math.Clamp(over?.Primer ?? 0f, 0f, 1f) : Math.Clamp(over?.Wear ?? 0f, 0f, 1f);
 }
 
 public sealed record StrandLook(bool Ramped, bool StandardBsdf, float FresnelScale, Vector3 Centre, Func<float, int, int>? Indices)
@@ -70,5 +78,6 @@ public sealed class RenderMaterial
     public RenderTexture? TerrainMask { get; init; }
     public RenderTexture?[] TerrainLayers { get; init; } = [];
     public PaintLook? Paint { get; init; }
+    public PartWearLook? Wear { get; init; }
     public StrandLook? Strand { get; init; }
 }

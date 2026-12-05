@@ -362,6 +362,10 @@ public sealed partial class D3D12Renderer : IRenderer
         var detailControl = Texture(m.DetailControl, used);
         var weave = Texture(m.Weave, used);
         var terrainMask = Texture(m.TerrainMask, used);
+        var wearTable = m.Wear is { } wear ? Texture(wear.Table, used) : null;
+        var wearMask = m.Wear is { } wm ? Texture(wm.Mask, used) : null;
+        var wearPrimer = m.Wear is { } wp ? Texture(wp.Primer, used) : null;
+        var wearDetail = m.Wear is { } wd ? Texture(wd.Detail, used) : null;
         var layers = new GpuTexture?[4];
         int layerCount = 0;
         for (int k = 0; k < Math.Min(4, m.TerrainLayers.Length); k++)
@@ -378,6 +382,12 @@ public sealed partial class D3D12Renderer : IRenderer
         if (specular is not null) flags |= DrawFlags.Specular;
         if (region is not null && detailNormal is not null && detailControl is not null && m.Shading == ShadingModel.Skin) flags |= DrawFlags.SkinDetail;
         if (weave is not null) flags |= DrawFlags.Weave;
+        if (wearTable is not null && (wearMask is not null || wearDetail is not null))
+        {
+            flags |= DrawFlags.Wear;
+            if (wearMask is not null) flags |= DrawFlags.WearMask;
+            if (wearDetail is not null) flags |= DrawFlags.WearDetail;
+        }
         if (m.Decal) flags |= DrawFlags.Decal;
         var alpha = albedo is null && m.Alpha is AlphaMode.Coverage or AlphaMode.Blend ? AlphaMode.Opaque : m.Alpha;
         var pass = m.Shading == ShadingModel.Strand ? MeshPass.Strand : alpha switch
@@ -421,6 +431,10 @@ public sealed partial class D3D12Renderer : IRenderer
             StrandPiece = m.Strand is { } piece ? new Vector4(1f, piece.StandardBsdf ? 1f : 0f, piece.FresnelScale, piece.Ramped ? 1f : 0f) : new Vector4(1f, 0f, 1f, 0f),
             TerrainMaskTex = (uint)(terrainMask?.Srv ?? 0),
             TerrainLayerCount = (flags & DrawFlags.Terrain) != 0 ? (uint)layerCount : 0u,
+            WearTableTex = (uint)(wearTable?.Srv ?? 0),
+            WearMaskTex = (uint)(wearMask?.Srv ?? 0),
+            WearPrimerTex = (uint)(wearPrimer?.Srv ?? wearMask?.Srv ?? 0),
+            WearDetailTex = (uint)(wearDetail?.Srv ?? 0),
             TerrainTex = new UInt4((uint)(layers[0]?.Srv ?? 0), (uint)(layers[1]?.Srv ?? layers[0]?.Srv ?? 0), (uint)(layers[2]?.Srv ?? layers[0]?.Srv ?? 0), (uint)(layers[3]?.Srv ?? layers[2]?.Srv ?? layers[0]?.Srv ?? 0)),
         };
         var (min, max) = mesh.Bounds();

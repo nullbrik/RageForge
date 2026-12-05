@@ -423,7 +423,7 @@ float PaintWear(float3 n)
     return smoothstep(edge - 0.08, edge + 0.08, m * 0.85 + low);
 }
 
-float3 PaintCoatColour(float3 color, float3 albedo, float3 n, float3 v, float3 l, float sun, float wear)
+float3 PaintCoatColour(float3 color, float3 albedo, float3 n, float3 v, float3 l, float sun, float wear, float clearCoat, float pearl)
 {
     float ndv = max(dot(n, v), 0.0001);
     float ndl = max(dot(n, l), 0.0);
@@ -446,7 +446,7 @@ float3 PaintCoatColour(float3 color, float3 albedo, float3 n, float3 v, float3 l
         float glint = pow(max(dot(fn, h), 0.0), 500.0) * lit;
         color += (albedo + 0.25) * LightColour.rgb * glint * 4.0 * sun * ndl * (1.0 - wear);
     }
-    float coat = PaintCoat.x * (1.0 - wear);
+    float coat = clearCoat * (1.0 - wear);
     if (coat > 0.0)
     {
         float cr = clamp(PaintCoat.y, 0.03, 1.0);
@@ -461,7 +461,7 @@ float3 PaintCoatColour(float3 color, float3 albedo, float3 n, float3 v, float3 l
         color = color * (1.0 - fv * coat) + coat * (LightColour.rgb * 3.0 * spec * ndl * sun + env * fv);
     }
     if (PaintFilm.z > 0.0)
-        color += PaintFilm.z * pow(1.0 - ndv, 4.0) * 0.3 * SkyAround(n) * albedo;
+        color += PaintFilm.z * pearl * pow(1.0 - ndv, 4.0) * 0.3 * SkyAround(n) * albedo;
     return color;
 }
 

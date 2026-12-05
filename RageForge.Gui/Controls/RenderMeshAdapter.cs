@@ -36,6 +36,7 @@ public static class RenderMeshAdapter
         var alpha = m.VertexAlpha is { } va && va.Length == vc ? va : null;
         var tints = m.VertexTint is { } vt && vt.Length == 4 * vc ? vt : null;
         var normals = MeshNormals.Compute(m);
+        var raw = m.Wear is not null && m.Colors is { } rc && rc.Length == 4 * vc ? rc : null;
         var vertices = into is not null && into.Length == vc ? into : new RenderVertex[vc];
         for (int i = 0; i < vc; i++)
         {
@@ -47,7 +48,7 @@ public static class RenderMeshAdapter
                 Uv0 = uv is null ? Vector2.Zero : new Vector2(uv[i].U, uv[i].V),
                 Uv1 = layerUv is null ? Vector2.Zero : new Vector2(layerUv[i].U, layerUv[i].V),
                 Colour = tints is null ? 0xFFFF_FFFFu : BitConverter.ToUInt32(tints, 4 * i),
-                Extra = -1f,
+                Extra = raw is null ? -1f : BitConverter.UInt32BitsToSingle(BitConverter.ToUInt32(raw, 4 * i)),
             };
         }
         return vertices;
@@ -96,6 +97,9 @@ public static class RenderMeshAdapter
             TerrainLayers = terrain ? [.. m.Terrain!.Layers.Select(l => Texture(l, textures))] : [],
             Paint = m.Paint is { } p ? new PaintLook(p.Metal, p.Roughness, p.ClearCoat, p.ClearCoatRoughness, p.FlakeCoverage, p.FlakeSize, p.FlakeOrientation, p.FilmThickness, p.FilmIor, p.Sheen, p.Wear) { Painted = p.Painted, Lamps = p.Lamps } : null,
             Strand = m.Strands ? Strand(m) : null,
+            Wear = uv is not null && m.Wear is { } wear && Texture(wear.Table, textures) is { } table && m.Colors is { } colors && colors.Length == 4 * vc
+                ? new PartWearLook(table, Texture(wear.Mask, textures), Texture(wear.Primer, textures), Texture(wear.Detail, textures), wear.Levels)
+                : null,
         };
         return new RenderMesh { Vertices = Vertices(m), Indices = [.. m.Indices], Material = material, Source = m };
     }
@@ -130,7 +134,7 @@ public static class RenderMeshAdapter
             over.Colour is { } c ? new Vector3(Linear(c & 0xff), Linear((c >> 8) & 0xff), Linear((c >> 16) & 0xff)) : null,
             f is null ? null : new PaintLook(f.Metal, f.Roughness, f.ClearCoat, f.ClearCoatRoughness, f.FlakeCoverage, f.FlakeSize, f.FlakeOrientation, f.FilmThickness, f.FilmIor, f.Sheen, f.Wear),
             over.Wear)
-        { Lights = over.Lights };
+        { Lights = over.Lights, ConfigWear = over.ConfigWear, Primer = over.Primer };
     }
 
     private static RenderTexture? Texture(DecodedTexture? texture, Dictionary<object, RenderTexture> cache)

@@ -165,6 +165,7 @@ public sealed partial class D3D12Renderer
             if (count == 0) return;
         }
         if (material.Paint is { } own) ApplyPaint(ref constants, own, _paint);
+        if (material.Wear is { } wear) constants.WearSettings = new Vector4(PartWearLook.Code(wear, _paint), 0f, 0f, 0f);
         list.SetGraphicsRootConstantBufferView(2, _ring.Constants(constants));
         list.IASetIndexBuffer(mesh.Indices.GPUVirtualAddress, mesh.IndexCount * sizeof(uint), true);
         list.DrawIndexedInstanced(count, 1, 0, 0, 0);
