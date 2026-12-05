@@ -63,6 +63,7 @@ public sealed partial class Rdr2Source : IGameSource
     private readonly ObservableCollection<TreeNode> _roots;
     private IBrowserHost? _host;
     private Rdr2FileSystem? _fs;
+    private IReadOnlyList<RowItem> _worldItems = [];
 
     public Rdr2Source(string folder)
     {
@@ -74,10 +75,10 @@ public sealed partial class Rdr2Source : IGameSource
     public string Title => "Red Dead Redemption 2";
     public string FolderPath { get; private set; }
     public IReadOnlyList<TreeNode> Roots => _roots;
-    public bool HasWorld => false;
+    public bool HasWorld => true;
     public bool HasIndex => _fs is not null;
     public bool CanExport => true;
-    public IReadOnlyList<RowItem> WorldItems => [];
+    public IReadOnlyList<RowItem> WorldItems => _worldItems;
 
     private IBrowserHost Host => _host ?? throw new InvalidOperationException("Source is not attached.");
 
@@ -97,6 +98,8 @@ public sealed partial class Rdr2Source : IGameSource
         _root.Count = -1;
         _fs?.Dispose();
         _fs = null;
+        _worldItems = [];
+        ResetWorld();
         ResetCaches();
         _openedRoot.Children.Clear();
         ((Container)_openedRoot.Payload!).Files.Clear();
@@ -113,11 +116,11 @@ public sealed partial class Rdr2Source : IGameSource
         Host.Status = "Loading RDR2 keys and archives...";
         try
         {
-            var (fs, children) = await Task.Run(() =>
+            var (fs, children, world) = await Task.Run(() =>
             {
                 var context = Rdr2Game.LoadContext(folder);
                 var opened = Rdr2FileSystem.Open(folder, context);
-                return (opened, BuildTree(opened));
+                return (opened, BuildTree(opened), WorldRows(opened));
             });
             if (folder != FolderPath)
             {
@@ -125,6 +128,7 @@ public sealed partial class Rdr2Source : IGameSource
                 return;
             }
             _fs = fs;
+            _worldItems = world;
             foreach (var c in children)
                 _root.Children.Add(c);
             _root.Count = _root.Children.Count;
@@ -382,8 +386,6 @@ public sealed partial class Rdr2Source : IGameSource
         return null;
     }
 
-    public Task<WorldScene> LoadWorldAsync(RowItem row, IProgress<string> progress, CancellationToken ct) =>
-        throw new NotSupportedException("The RDR2 world view is not available yet.");
 
     private static bool LooksLikeText(byte[] data)
     {

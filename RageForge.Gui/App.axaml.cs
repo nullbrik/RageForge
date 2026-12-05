@@ -53,7 +53,7 @@ public partial class App : Application
 
     private static bool HasDirectOpen(string[] args) =>
         Array.IndexOf(args, "--open") >= 0 || Array.IndexOf(args, "--world") >= 0 || Array.IndexOf(args, "--ped") >= 0 || Array.IndexOf(args, "--time") >= 0
-        || Array.IndexOf(args, "--gta5-stream") >= 0;
+        || Array.IndexOf(args, "--gta5-stream") >= 0 || Array.IndexOf(args, "--stream") >= 0;
 
     private static async Task StartAsync(IClassicDesktopStyleApplicationLifetime desktop, SplashWindow splash)
     {
@@ -170,11 +170,11 @@ public partial class App : Application
             int w = Array.IndexOf(args, "--world");
             if (w >= 0 && w + 1 < args.Length)
                 vm.OpenWorldByName(args[w + 1]);
-            if (Option(args, "--gta5-stream") is { } ymap)
+            if ((Option(args, "--stream") ?? Option(args, "--gta5-stream")) is { } ymap)
             {
                 vm.GameWorld.EnableDlc = Array.IndexOf(args, "--dlc") >= 0;
                 float view = float.TryParse(Option(args, "--view"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : 0f;
-                vm.StreamGta5From(ymap, view);
+                vm.StreamFrom(ymap, view);
             }
         };
         return window;

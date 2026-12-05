@@ -1,4 +1,4 @@
-/* RAGEFORGE - GTA V Map Streamer */
+/* RAGEFORGE - Map Streamer */
 
 using System.Collections.Generic;
 using System.Linq;
@@ -12,25 +12,23 @@ using RageForge.Gui.Sources;
 
 namespace RageForge.Gui.ViewModels;
 
-public readonly record struct Gta5Chunk(int Map, int Level);
+public readonly record struct MapChunk(int Map, int Level);
 
-public sealed class Gta5MapStreamer
+public sealed class MapStreamer
 {
     public const float ViewRadius = 16000f;
     private const int MaxInflight = 3;
     private const int MaxUploadBacklog = 2;
     private const double RetireGrace = 4;
-    private const uint FullResolution = uint.MaxValue;
 
-    private readonly Gta5World _world;
-    private readonly Gta5WorldLoader _loader;
-    private readonly Dictionary<Gta5Chunk, long> _loaded = [];
-    private readonly Dictionary<Gta5Chunk, CancellationTokenSource> _loading = [];
-    private readonly Dictionary<Gta5Chunk, double> _retiring = [];
-    private readonly Dictionary<Gta5Chunk, long> _stale = [];
-    private readonly HashSet<Gta5Chunk> _timed = [];
-    private readonly Dictionary<Gta5Chunk, int[]> _nodes = [];
-    private readonly Dictionary<Gta5Chunk, List<Gta5LodNode>> _waiting = [];
+    private readonly IStreamedWorld _world;
+    private readonly Dictionary<MapChunk, long> _loaded = [];
+    private readonly Dictionary<MapChunk, CancellationTokenSource> _loading = [];
+    private readonly Dictionary<MapChunk, double> _retiring = [];
+    private readonly Dictionary<MapChunk, long> _stale = [];
+    private readonly HashSet<MapChunk> _timed = [];
+    private readonly Dictionary<MapChunk, int[]> _nodes = [];
+    private readonly Dictionary<MapChunk, List<Gta5LodNode>> _waiting = [];
     private int _hour = 13;
     private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
     private bool _streaming;
@@ -39,29 +37,28 @@ public sealed class Gta5MapStreamer
     private Vector2 _camera;
     private float _height;
 
-    public Gta5MapStreamer(Gta5World world)
+    public MapStreamer(IStreamedWorld world)
     {
         _world = world;
-        _loader = new Gta5WorldLoader(world, FullResolution, FullResolution);
-        Tree = new Gta5LodTree(world.Index.EntityCount);
+        Tree = new Gta5LodTree(world.EntityCount);
     }
 
     public Gta5LodTree Tree { get; }
 
-    private void Forget(Gta5Chunk chunk)
+    private void Forget(MapChunk chunk)
     {
         _waiting.Remove(chunk);
         if (_nodes.Remove(chunk, out var ids))
             Tree.Remove(ids);
     }
 
-    private bool ParentReady(Gta5Chunk chunk)
+    private bool ParentReady(MapChunk chunk)
     {
         int parent = Index.ParentMapOf(chunk.Map);
-        return parent < 0 || _nodes.ContainsKey(new Gta5Chunk(parent, Index.LevelOfMap(parent)));
+        return parent < 0 || _nodes.ContainsKey(new MapChunk(parent, Index.LevelOfMap(parent)));
     }
 
-    private void Attach(Gta5Chunk chunk, List<Gta5LodNode> nodes)
+    private void Attach(MapChunk chunk, List<Gta5LodNode> nodes)
     {
         if (!ParentReady(chunk))
         {
@@ -75,14 +72,14 @@ public sealed class Gta5MapStreamer
                 Attach(child, waiting);
     }
 
-    private void Drop(Gta5Chunk chunk)
+    private void Drop(MapChunk chunk)
     {
         Forget(chunk);
         ChunkDropped?.Invoke(chunk);
     }
 
-    public event Action<Gta5Chunk, Scene>? ChunkReady;
-    public event Action<Gta5Chunk>? ChunkDropped;
+    public event Action<MapChunk, Scene>? ChunkReady;
+    public event Action<MapChunk>? ChunkDropped;
     public event Action<string, bool>? InfoChanged;
     public event Action<IReadOnlyList<Gta5LodLight>>? LodLightsChanged;
 
@@ -101,7 +98,7 @@ public sealed class Gta5MapStreamer
 
     public Func<TtpfFormat, bool> NativeFormats
     {
-        set => _loader.NativeFormats = value;
+        set => _world.NativeFormats = value;
     }
 
     public bool IsStreaming => _streaming;
@@ -117,35 +114,19 @@ public sealed class Gta5MapStreamer
         }
     }
 
-    public Gta5MapIndex Index => _world.Index;
+    private IStreamedWorld Index => _world;
 
-    public RageForge.Core.Lighting.Timecycle? Weather(string name) => _world.Weathers.GetValueOrDefault(name);
+    public Vector3 DefaultCenter => _world.DefaultCenter;
 
-    public float[] WaterTriangles => _waterTriangles ??= Gta5Water.Triangles(_world.Water.SelectMany(a => a.Quads));
+    public string Title => _world.Title;
 
-    public IReadOnlyList<Vector4> WaterHoles => [.. _world.Water.Select(a => a.Bounds)];
+    public RageForge.Core.Lighting.Timecycle? Weather(string name) => _world.Weather(name);
 
-    private float[]? _waterTriangles;
+    public float[] WaterTriangles => _world.WaterTriangles;
 
-    public float[] Lights
-    {
-        get
-        {
-            var lights = Index.DistantLights;
-            var data = new float[lights.Count * 4];
-            for (int i = 0; i < lights.Count; i++)
-            {
-                var l = lights[i];
-                uint v = l.Rgbi;
-                uint packed = ((v >> 16) & 0xFF) | (((v >> 8) & 0xFF) << 8) | ((v & 0xFF) << 16) | ((v >> 24) << 24);
-                data[i * 4] = l.Position.X;
-                data[i * 4 + 1] = l.Position.Y;
-                data[i * 4 + 2] = l.Position.Z;
-                data[i * 4 + 3] = BitConverter.UInt32BitsToSingle(packed);
-            }
-            return data;
-        }
-    }
+    public IReadOnlyList<Vector4> WaterHoles => _world.WaterHoles;
+
+    public float[] Lights => _world.Lights;
 
     public void Start(Vector2 camera, float height)
     {
@@ -173,7 +154,7 @@ public sealed class Gta5MapStreamer
 
     public void Reload() => Refresh(_ => true);
 
-    private void Refresh(Func<Gta5Chunk, bool> which)
+    private void Refresh(Func<MapChunk, bool> which)
     {
         if (!_streaming) return;
         _generation++;
@@ -206,13 +187,11 @@ public sealed class Gta5MapStreamer
         _lightMaps = string.Empty;
     }
 
-    public static Vector3 Downtown { get; } = new(200f, -900f, 30f);
+    private HashSet<MapChunk> _wanted = [];
 
-    private HashSet<Gta5Chunk> _wanted = [];
-
-    private List<Gta5Chunk> Wanted()
+    private List<MapChunk> Wanted()
     {
-        var chunks = Index.MapsAt(_camera).ConvertAll(m => new Gta5Chunk(m, Index.LevelOfMap(m)));
+        var chunks = Index.MapsAt(_camera).ConvertAll(m => new MapChunk(m, Index.LevelOfMap(m)));
         chunks.Sort((a, b) => a.Level != b.Level ? b.Level.CompareTo(a.Level) : Vector2.DistanceSquared(Index.CenterOfMap(a.Map), _camera).CompareTo(Vector2.DistanceSquared(Index.CenterOfMap(b.Map), _camera)));
         _wanted = [.. chunks];
         return chunks;
@@ -228,7 +207,7 @@ public sealed class Gta5MapStreamer
         }
     }
 
-    private void Retire(List<Gta5Chunk> wanted)
+    private void Retire(List<MapChunk> wanted)
     {
         double now = _clock.Elapsed.TotalSeconds;
         bool complete = wanted.TrueForAll(_loaded.ContainsKey);
@@ -265,7 +244,7 @@ public sealed class Gta5MapStreamer
         Report();
     }
 
-    private async Task LoadAsync(Gta5Chunk chunk, int generation)
+    private async Task LoadAsync(MapChunk chunk, int generation)
     {
         var cts = new CancellationTokenSource();
         _loading[chunk] = cts;
@@ -301,24 +280,14 @@ public sealed class Gta5MapStreamer
         }
     }
 
-    private (Scene? Scene, long Bytes, bool Timed, List<Gta5LodNode> Nodes) Build(Gta5Chunk chunk, int hour, CancellationToken ct)
+    private (Scene? Scene, long Bytes, bool Timed, List<Gta5LodNode> Nodes) Build(MapChunk chunk, int hour, CancellationToken ct)
     {
-        var placements = Index.Placements(chunk.Map);
-        ct.ThrowIfCancellationRequested();
-        var entities = placements.ConvertAll(p => p.Entity);
-        var nodes = placements.ConvertAll(p => Gta5LodNode.From(p.Id, Index.ParentOf(p.Id), p.Entity, _world.Archetype(p.Entity.Archetype)?.LodDistance ?? 0f));
-        var lodIds = new Dictionary<Gta5MapEntity, int>(placements.Count, ReferenceEqualityComparer.Instance);
-        foreach (var (entity, id) in placements)
-            lodIds[entity] = id;
-        var grass = Index.Grass(chunk.Map);
-        if (entities.Count == 0 && grass.Count == 0) return (null, 0, false, nodes);
-        var placed = _world.Expand(entities);
-        var (scene, stats, _) = _loader.Build(placed, Gta5MapIndex.SizeOf(chunk.Level), ct, null, FullResolution, grass, hour, lodIds);
-        if (scene.Instances.Count == 0) return (null, 0, stats.Timed > 0, nodes);
+        var built = _world.Build(chunk.Map, chunk.Level, hour, ct);
+        if (built.Scene is not { } scene) return (null, 0, built.Timed, built.Nodes);
         long bytes = scene.Batches.Concat(scene.ModelBatches.Values.SelectMany(l => l))
             .Sum(b => (long)b.Vertices.Length * sizeof(float) + (long)b.Indices.Length * (b.Vertices.Length / SceneBatcher.Stride <= ushort.MaxValue + 1 ? sizeof(ushort) : sizeof(uint)));
         bytes += scene.InstanceGroups.Sum(g => (long)g.Transforms.Length * 64);
-        return (scene, bytes, stats.Timed > 0, nodes);
+        return (scene, bytes, built.Timed, built.Nodes);
     }
 
     private void Report()
@@ -326,7 +295,7 @@ public sealed class Gta5MapStreamer
         if (!_streaming) return;
         long total = _loaded.Values.Sum();
         int hd = _loaded.Keys.Count(c => c.Level == 0), lod = _loaded.Count - hd;
-        string info = $"GTA V map streaming    {_camera.X:F0}, {_camera.Y:F0}    {hd:N0} detail + {lod:N0} LOD ymaps"
+        string info = $"{_world.Title} map streaming    {_camera.X:F0}, {_camera.Y:F0}    {hd:N0} detail + {lod:N0} LOD ymaps"
             + (_loading.Count > 0 ? $", {_loading.Count} loading" : string.Empty)
             + $"    {total >> 20:N0} MB geometry"
             + (_failed > 0 ? $"    {_failed} failed" : string.Empty);
