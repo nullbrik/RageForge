@@ -3940,14 +3940,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         if (_lightVbo != 0) gl.DeleteBuffer(_lightVbo);
         _lightVao = _lightVbo = _lightCount = 0;
         if (_lightData is not { Length: >= 4 } source || _waterVbo == 0) return;
-        var data = new float[source.Length - source.Length % 4];
-        for (int i = 0; i + 3 < data.Length; i += 4)
-        {
-            data[i] = source[i];
-            data[i + 1] = source[i + 2];
-            data[i + 2] = -source[i + 1];
-            data[i + 3] = source[i + 3];
-        }
+        var data = WorldLayers.Sprites(source)!;
         _lightVao = gl.GenVertexArray();
         gl.BindVertexArray(_lightVao);
         gl.BindBuffer(GL_ARRAY_BUFFER, _waterVbo);
@@ -3982,13 +3975,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         if (_meshWaterVbo != 0) gl.DeleteBuffer(_meshWaterVbo);
         _meshWaterVao = _meshWaterVbo = _meshWaterCount = 0;
         if (_waterTriangles is not { Length: >= 9 } source) return;
-        var data = new float[source.Length - source.Length % 3];
-        for (int i = 0; i + 2 < data.Length; i += 3)
-        {
-            data[i] = source[i];
-            data[i + 1] = source[i + 2];
-            data[i + 2] = -source[i + 1];
-        }
+        var data = WorldLayers.WaterMesh(source)!;
         _meshWaterVao = gl.GenVertexArray();
         gl.BindVertexArray(_meshWaterVao);
         _meshWaterVbo = gl.GenBuffer();
@@ -4137,22 +4124,10 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
     {
         _lodLightsDirty = false;
         var volumes = new[] { new List<float>(), new List<float>() };
-        foreach (var l in _lodLights ?? [])
+        foreach (var l in WorldLayers.Volumes(_lodLights) ?? [])
         {
-            float falloff = l.Info.Falloff;
-            int type = l.Info.Type;
-            if (falloff <= 0f || type is not (1 or 2 or 4)) continue;
-            var p = ToYUp(l.Position);
-            var dir = ToYUp(l.Info.Direction);
-            float inner = l.Info.ConeInnerAngle * 0.012319971f, outer = l.Info.ConeOuterAngleOrCapExt * 0.012319971f;
-            if (type == 4) outer = l.Info.ConeOuterAngleOrCapExt * 0.25f;
-            uint v = l.Rgbi;
-            float intensity = (v >> 24) / 255f * 96f;
-            var colour = new Vector3((v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF) / 255f * intensity;
-            if (colour == Vector3.Zero) continue;
-            bool cone = type == 2 && outer < 1.4f;
-            float radius = (falloff + (type == 4 ? outer : 0f)) * 1.05f;
-            volumes[cone ? 1 : 0].AddRange([p.X, p.Y, p.Z, falloff, dir.X, dir.Y, dir.Z, type, colour.X, colour.Y, colour.Z, 0f, l.Info.FalloffExponent, inner, outer, radius]);
+            var (p, dir, colour) = (l.Position, l.Direction, l.Colour);
+            volumes[l.Cone ? 1 : 0].AddRange([p.X, p.Y, p.Z, l.Falloff, dir.X, dir.Y, dir.Z, l.Type, colour.X, colour.Y, colour.Z, 0f, l.FalloffExponent, l.Inner, l.Outer, l.Radius]);
         }
         for (int slot = 0; slot < 2; slot++)
         {

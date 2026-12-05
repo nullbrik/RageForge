@@ -180,21 +180,21 @@ public sealed partial class D3D12Viewport
     public void SetLodLights(IReadOnlyList<Gta5LodLight>? lights)
     {
         _lodLights = lights;
-        _renderer?.SetWorldLightVolumes(Volumes(lights));
+        _renderer?.SetWorldLightVolumes(WorldLayers.Volumes(lights));
         RequestFrame();
     }
 
     public void SetLights(float[]? zUpLights)
     {
         _spriteLights = zUpLights;
-        _renderer?.SetWorldSprites(Sprites(zUpLights));
+        _renderer?.SetWorldSprites(WorldLayers.Sprites(zUpLights));
         RequestFrame();
     }
 
     public void SetWater(float[]? zUpTriangles, IReadOnlyList<Vector4> holes)
     {
         _water = (zUpTriangles, holes);
-        _renderer?.SetWorldWater(WaterMesh(zUpTriangles), holes);
+        _renderer?.SetWorldWater(WorldLayers.WaterMesh(zUpTriangles), holes);
         RequestFrame();
     }
 
@@ -204,9 +204,9 @@ public sealed partial class D3D12Viewport
         renderer.WorldChunkIncomplete += key => ChunkIncomplete?.Invoke(key);
         renderer.WorldUploadsDrained += () => UploadsDrained?.Invoke();
         renderer.WorldDetailReady += () => Dispatcher.UIThread.Post(RequestFrame);
-        renderer.SetWorldLightVolumes(Volumes(_lodLights));
-        renderer.SetWorldSprites(Sprites(_spriteLights));
-        if (_water is { } water) renderer.SetWorldWater(WaterMesh(water.Triangles), water.Holes);
+        renderer.SetWorldLightVolumes(WorldLayers.Volumes(_lodLights));
+        renderer.SetWorldSprites(WorldLayers.Sprites(_spriteLights));
+        if (_water is { } water) renderer.SetWorldWater(WorldLayers.WaterMesh(water.Triangles), water.Holes);
         if (_worldAttached && _worldLevels.Count > 0) Dispatcher.UIThread.Post(() => SceneLost?.Invoke());
         _worldLevels.Clear();
         _worldAttached = true;
@@ -496,56 +496,5 @@ public sealed partial class D3D12Viewport
             Night = a.Night,
             CloudCover = a.CloudCover,
         };
-    }
-
-    private static Vector3 ToYUp(Vector3 zUp) => new(zUp.X, zUp.Z, -zUp.Y);
-
-    private static List<WorldLightVolume>? Volumes(IReadOnlyList<Gta5LodLight>? lights)
-    {
-        if (lights is null) return null;
-        var list = new List<WorldLightVolume>(lights.Count);
-        foreach (var l in lights)
-        {
-            float falloff = l.Info.Falloff;
-            int type = l.Info.Type;
-            if (falloff <= 0f || type is not (1 or 2 or 4)) continue;
-            float inner = l.Info.ConeInnerAngle * 0.012319971f, outer = l.Info.ConeOuterAngleOrCapExt * 0.012319971f;
-            if (type == 4) outer = l.Info.ConeOuterAngleOrCapExt * 0.25f;
-            uint v = l.Rgbi;
-            float intensity = (v >> 24) / 255f * 96f;
-            var colour = new Vector3((v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF) / 255f * intensity;
-            if (colour == Vector3.Zero) continue;
-            bool cone = type == 2 && outer < 1.4f;
-            float radius = (falloff + (type == 4 ? outer : 0f)) * 1.05f;
-            list.Add(new WorldLightVolume(ToYUp(l.Position), falloff, ToYUp(l.Info.Direction), type, colour, l.Info.FalloffExponent, inner, outer, radius, cone));
-        }
-        return list;
-    }
-
-    private static float[]? Sprites(float[]? source)
-    {
-        if (source is not { Length: >= 4 }) return null;
-        var data = new float[source.Length - source.Length % 4];
-        for (int i = 0; i + 3 < data.Length; i += 4)
-        {
-            data[i] = source[i];
-            data[i + 1] = source[i + 2];
-            data[i + 2] = -source[i + 1];
-            data[i + 3] = source[i + 3];
-        }
-        return data;
-    }
-
-    private static float[]? WaterMesh(float[]? source)
-    {
-        if (source is not { Length: >= 9 }) return null;
-        var data = new float[source.Length - source.Length % 3];
-        for (int i = 0; i + 2 < data.Length; i += 3)
-        {
-            data[i] = source[i];
-            data[i + 1] = source[i + 2];
-            data[i + 2] = -source[i + 1];
-        }
-        return data;
     }
 }
