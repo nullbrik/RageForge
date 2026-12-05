@@ -79,7 +79,7 @@ public sealed class VehicleData
         var configurations = new List<VehicleConfiguration>();
         foreach (var b in blocks)
         {
-            if (b.Hash != ConfigurationStruct || r.SysOff(b.Ptr) is not { } at || b.Size % schema.Size != 0 || at + (long)b.Size > r.Sys.Length) continue;
+            if (b.Hash != ConfigurationStruct || r.SysOff(b.Ptr) is not { } at || schema.Size <= 0 || b.Size % schema.Size != 0 || at + (long)b.Size > r.Sys.Length) continue;
             for (int o = at; o + schema.Size <= at + b.Size; o += schema.Size)
                 configurations.Add(new VehicleConfiguration(r.U32(o + modelAt), r.U32(o + colourAt), Hashes(r, blocks, o + partsAt)));
         }
@@ -89,7 +89,7 @@ public sealed class VehicleData
             int scaleAt = info.OffsetOf(WheelScaleMember) ?? -1, rearAt = info.OffsetOf(WheelScaleRearMember) ?? -1;
             foreach (var b in blocks)
             {
-                if (b.Hash != ModelInfoStruct || r.SysOff(b.Ptr) is not { } at || b.Size % info.Size != 0 || at + (long)b.Size > r.Sys.Length) continue;
+                if (b.Hash != ModelInfoStruct || r.SysOff(b.Ptr) is not { } at || info.Size <= 0 || b.Size % info.Size != 0 || at + (long)b.Size > r.Sys.Length) continue;
                 for (int o = at; o + info.Size <= at + b.Size; o += info.Size)
                 {
                     float front = scaleAt >= 0 ? r.F32(o + scaleAt) : 0f;
@@ -105,7 +105,7 @@ public sealed class VehicleData
             var wide = def.Members.Where(m => (m.Type & 0xff) == 0x4f).ToList();
             foreach (var b in blocks)
             {
-                if (b.Hash != hash || r.SysOff(b.Ptr) is not { } at || b.Size % def.Size != 0 || at + (long)b.Size > r.Sys.Length) continue;
+                if (b.Hash != hash || r.SysOff(b.Ptr) is not { } at || def.Size <= 0 || b.Size % def.Size != 0 || at + (long)b.Size > r.Sys.Length) continue;
                 for (int o = at; o + def.Size <= at + b.Size; o += def.Size)
                 {
                     uint id = r.U32(o + model.Offset);

@@ -21,7 +21,27 @@ public sealed class TtpfStore
         _chunks = chunks;
         VirtSize = virtSize;
         Textures = textures;
+        _sorted = true;
+        for (int i = 1; i < chunks.Length && _sorted; i++)
+            _sorted = chunks[i].Item2 >= chunks[i - 1].Item2;
     }
+
+    private readonly bool _sorted;
+
+    private int FirstChunk(ulong virt)
+    {
+        if (!_sorted) return 0;
+        int lo = 0, hi = _chunks.Length;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) >>> 1;
+            if (_chunks[mid].VirtOffset > virt) hi = mid;
+            else lo = mid + 1;
+        }
+        return Math.Max(lo - 1, 0);
+    }
+
+    private bool PastEnd(int i, ulong end) => _sorted && _chunks[i].VirtOffset >= end;
 
     public static (ulong FileOffset, ulong VirtualOffset, byte Flags, ulong Padding) Chunk(uint a, uint b) =>
         ((ulong)(a & 0x3FF_FFFF) << 8, 0x1000 + (ulong)(b & 0xF_FFFF) * 0x4000 + (ulong)(a >> 30) * 0x1000, (byte)((a >> 24) & 0xFC), b >> 20);
@@ -111,7 +131,7 @@ public sealed class TtpfStore
 
         using var fs = File.OpenRead(_path);
         ulong fileLen = (ulong)fs.Length;
-        for (int i = 0; i < _chunks.Length; i++)
+        for (int i = FirstChunk(virt); i < _chunks.Length && !PastEnd(i, end); i++)
         {
             var (foff, v0, fl, pad) = _chunks[i];
             var (fnext, v1) = i + 1 < _chunks.Length
@@ -172,7 +192,7 @@ public sealed class TtpfStore
     {
         ulong end = virt + len;
         ulong n = 0;
-        for (int i = 0; i < _chunks.Length - 1; i++)
+        for (int i = FirstChunk(virt); i < _chunks.Length - 1 && !PastEnd(i, end); i++)
         {
             var (_, v0, fl, _) = _chunks[i];
             var v1 = _chunks[i + 1].Item2;

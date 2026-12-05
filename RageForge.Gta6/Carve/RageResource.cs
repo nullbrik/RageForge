@@ -133,10 +133,18 @@ public sealed class RageResource
             }
         }
 
+        var targets = new List<uint>();
+        int scanned = 0;
+        long scannedLength = 0;
         while (n < e.Streams.Count)
         {
+            for (; scanned < parts.Count; scanned++)
+            {
+                CollectPointers(parts[scanned], scannedLength, targets);
+                scannedLength += parts[scanned].Length;
+            }
             ulong next = e.Streams[n].Usize;
-            if (PointersInto(parts, (ulong)length, next) < Math.Max(2, (int)(next / 65536)))
+            if (PointersInto(targets, (ulong)length, next) < Math.Max(2, (int)(next / 65536)))
                 break;
             var part = ReadStream(f, e.Streams[n]);
             parts.Add(part);
@@ -156,22 +164,23 @@ public sealed class RageResource
         return (sys, n);
     }
 
-    private static int PointersInto(List<byte[]> parts, ulong start, ulong size)
+    private static void CollectPointers(byte[] part, long global, List<uint> targets)
+    {
+        int first = (int)((8 - global % 8) % 8);
+        for (int c = first; c + 8 <= part.Length; c += 8)
+        {
+            ulong p = BinaryPrimitives.ReadUInt64LittleEndian(part.AsSpan(c, 8));
+            if (p >> 28 == 5 && (p & 3) == 0)
+                targets.Add((uint)(p & 0x0FFF_FFFF));
+        }
+    }
+
+    private static int PointersInto(List<uint> targets, ulong start, ulong size)
     {
         int hits = 0;
-        long global = 0;
-        foreach (var part in parts)
-        {
-            int first = (int)((8 - global % 8) % 8);
-            for (int c = first; c + 8 <= part.Length; c += 8)
-            {
-                ulong p = BinaryPrimitives.ReadUInt64LittleEndian(part.AsSpan(c, 8));
-                ulong o = p & 0x0FFF_FFFF;
-                if (p >> 28 == 5 && (p & 3) == 0 && o >= start && o < start + size)
-                    hits++;
-            }
-            global += part.Length;
-        }
+        foreach (uint o in targets)
+            if (o >= start && o < start + size)
+                hits++;
         return hits;
     }
 

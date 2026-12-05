@@ -34,11 +34,12 @@ public static class SequenceBlock
         int frames = BinaryPrimitives.ReadUInt16LittleEndian(head[0x16..]);
         int stride = BinaryPrimitives.ReadUInt16LittleEndian(head[0x18..]);
         int frameBits = BinaryPrimitives.ReadUInt16LittleEndian(head[0x1c..]);
-        if (head[0x1e] != ClassCount || at + HeaderSize + (long)size > page.Length) return null;
+        if (head[0x1e] != ClassCount || size < 0 || dataOffset < 0 || at + HeaderSize + (long)size > page.Length) return null;
         var block = page.AsSpan(at, HeaderSize + size);
 
-        int countsAt = HeaderSize + dataOffset + frames * stride;
-        if (countsAt + 2 * ClassCount > block.Length) return null;
+        long countsEnd = HeaderSize + (long)dataOffset + (long)frames * stride + 2 * ClassCount;
+        if (countsEnd > block.Length) return null;
+        int countsAt = (int)countsEnd - 2 * ClassCount;
         var slotsOf = new int[ClassCount][];
         int ip = countsAt + 2 * ClassCount;
         for (int c = 0; c < ClassCount; c++)
@@ -57,6 +58,8 @@ public static class SequenceBlock
         for (int i = 0; i < slotCount; i++) slots[i] = new float[frames];
 
         int pos = HeaderSize;
+        long fixedEnd = pos + 12L * slotsOf[0].Length + 12L * slotsOf[1].Length + 4L * slotsOf[2].Length + 12L * slotsOf[4].Length;
+        if (fixedEnd > block.Length) return null;
         float F(int o) => BinaryPrimitives.ReadSingleLittleEndian(page.AsSpan(at + o));
         uint U(int o) => BinaryPrimitives.ReadUInt32LittleEndian(page.AsSpan(at + o));
         void Fill(int slot, float value)
@@ -84,23 +87,29 @@ public static class SequenceBlock
         var quantised = new (int Bits, float Scale, float Offset)[slotsOf[4].Length];
         for (int k = 0; k < quantised.Length; k++, pos += 12)
             quantised[k] = ((int)U(pos), F(pos + 4), F(pos + 8));
-        if (quantised.Sum(q => q.Bits) != frameBits) return null;
+        long quantisedBits = 0;
+        foreach (var entry in quantised) quantisedBits += entry.Bits;
+        if (quantisedBits != frameBits) return null;
         var tables = new (int Bits, float[] Values)[slotsOf[5].Length];
         for (int k = 0; k < tables.Length; k++)
         {
+            if (pos + 20L > block.Length) return null;
             int indexBits = (int)U(pos), valueBits = (int)U(pos + 4), words = (int)U(pos + 8);
             float scale = F(pos + 12), offset = F(pos + 16);
-            if (pos + 20 + 4L * words > block.Length) return null;
+            if (words < 0 || pos + 20 + 4L * words > block.Length) return null;
             var raw = block.Slice(pos + 20, 4 * words);
-            var values = valueBits == 0 ? [] : new float[32 * words / valueBits];
+            int count = valueBits == 0 ? 0 : 32 * words / valueBits;
+            if (count < 0) return null;
+            var values = new float[count];
             for (int i = 0; i < values.Length; i++) values[i] = offset + Bits(raw, i * valueBits, valueBits) * scale;
             tables[k] = (indexBits, values);
             pos += 20 + 4 * words;
         }
         foreach (int s in slotsOf[10])
         {
+            if (pos + 4L > block.Length) return null;
             int words = (int)U(pos);
-            if (pos + 4L * words > block.Length || DeltaCurve(frames, block.Slice(pos, 4 * words)) is not { } curve) return null;
+            if (words < 0 || pos + 4L * words > block.Length || DeltaCurve(frames, block.Slice(pos, 4 * words)) is not { } curve) return null;
             if (s < slotCount) slots[s] = curve;
             pos += 4 * words;
         }

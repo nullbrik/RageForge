@@ -17,7 +17,7 @@ public sealed class TtpfTexture
     public ulong? CubeBase { get; set; }
 
     private Gfx10Layout? _layout;
-    private bool _layoutBuilt;
+    private volatile bool _layoutBuilt;
 
     public uint TileMode => (D1 >> 24) & 0xF;
 

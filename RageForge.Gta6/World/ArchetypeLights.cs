@@ -61,7 +61,7 @@ public static class ArchetypeLights
 
         float F(int o, int at) => at >= 0 && at + 4 <= lightSize ? r.F32(o + at) : 0f;
 
-        foreach (int a in Objects(r, blocks, ArchetypeStruct, archetypeSize))
+        foreach (int a in MapPlacement.Records(r, blocks, ArchetypeStruct, archetypeSize))
         {
             var list = new List<ArchetypeLight>();
             foreach (int ext in Array(r, blocks, a + 0x90, 8))
@@ -70,11 +70,11 @@ public static class ArchetypeLights
                 var offset = new Vector3(r.F32(e + 0x10), r.F32(e + 0x14), r.F32(e + 0x18));
                 foreach (int l in Array(r, blocks, e + 0x20, lightSize))
                 {
-                    uint rgb = (uint)r.Sys[l + 0x288] << 16 | (uint)r.Sys[l + 0x289] << 8 | r.Sys[l + 0x28a];
+                    uint rgb = (uint)U8(r, l + 0x288) << 16 | (uint)U8(r, l + 0x289) << 8 | U8(r, l + 0x28a);
                     float range = F(l, rangeAt);
                     float intensity = F(l, intensityAt);
                     if (range <= 0 || intensity <= 0 || !float.IsFinite(range + intensity)) continue;
-                    int type = typeAt >= 0 ? r.Sys[l + typeAt] : 1;
+                    int type = typeAt >= 0 ? U8(r, l + typeAt) : 1;
                     var kind = type switch { 2 => LightKind.Spot, 4 => LightKind.Capsule, _ => LightKind.Point };
                     list.Add(new ArchetypeLight(
                         offset + new Vector3(r.F32(l + 0x120), r.F32(l + 0x124), r.F32(l + 0x128)),
@@ -88,15 +88,7 @@ public static class ArchetypeLights
         return result;
     }
 
-    private static IEnumerable<int> Objects(RageResource r, List<(uint Hash, uint Size, ulong Ptr)> blocks, uint hash, int size)
-    {
-        foreach (var b in blocks)
-        {
-            if (b.Hash != hash || r.SysOff(b.Ptr) is not { } at || b.Size % size != 0 || at + (long)b.Size > r.Sys.Length) continue;
-            for (int o = at; o + size <= at + b.Size; o += size)
-                yield return o;
-        }
-    }
+    private static byte U8(RageResource r, int o) => o >= 0 && o < r.Sys.Length ? r.Sys[o] : (byte)0;
 
     private static IEnumerable<int> Array(RageResource r, List<(uint Hash, uint Size, ulong Ptr)> blocks, int field, int stride)
     {
