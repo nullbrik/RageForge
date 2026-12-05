@@ -245,6 +245,9 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         public PaintFinish? Paint { get; init; }
         public MaterialLook Look { get; init; } = MaterialLook.None;
         public byte Gap { get; init; }
+        public TerrainBlend? Terrain { get; init; }
+        public GpuTexture?[] Materials { get; init; } = [];
+        public int ExtraVbo { get; init; }
     }
 
     private sealed record GpuBatch(GpuMesh Mesh, Vector3 Center, float Radius, bool Small, int Triangles)
@@ -768,6 +771,8 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         layout(location = 7) in vec2 aUv1;
         layout(location = 8) in vec4 aTint;
         layout(location = 9) in float aLod;
+        layout(location = 10) in vec2 aUv2;
+        layout(location = 11) in vec4 aColour;
         layout(location = 3) in vec4 aI0;
         layout(location = 4) in vec4 aI1;
         layout(location = 5) in vec4 aI2;
@@ -790,8 +795,12 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         out vec4 vTint;
         out float vCover;
         out vec3 vRamp;
+        out vec2 vUv2;
+        out vec4 vColour;
         void main() {
             vCover = 1.0;
+            vUv2 = aUv2;
+            vColour = aColour;
             vRamp = vec3(-1.0);
             vUv = aUv;
             vec4 local = vec4(aPos, 1.0);
@@ -1527,7 +1536,11 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
 
         void main() {
             vec4 base = uHasTex == 1 ? (uUseArray == 1 ? texture(uTexArray, vec3(vUv, vUv1.x)) : texture(uTex, vUv)) : vec4(0.62, 0.64, 0.68, 1.0);
-            if (uLayers > 0) {
+            float terrainOcclusion = 1.0;
+            if (uTerrainBlend == 1 && uLayers > 0) {
+                base = terrainSurface(terrainOcclusion);
+            }
+            else if (uLayers > 0) {
                 vec4 w = mix(vTint, texture(uMask, vUv), vTint.a);
                 vec3 l0 = texture(uLayer0, vUv1).rgb;
                 vec3 l1 = uLayers > 1 ? texture(uLayer1, vUv1).rgb : l0;
@@ -1627,6 +1640,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
                 float artificial = uLayers == 0 ? clamp(vUv1.y, 0.0, 1.0) : 0.0;
                 ambient = ambient * natural + uDirAmbient.rgb + mix(uArtificialDown.rgb, uArtificialUp.rgb, up) * artificial;
             }
+            ambient *= terrainOcclusion;
             vec3 h = normalize(key + v);
             float spec = pow(max(dot(n, h), 0.0), 48.0) * 0.22 * step(0.0, dKey);
             float specMask = 0.0;
@@ -2657,6 +2671,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         gl.DeleteVertexArray(m.Vao);
         gl.DeleteBuffer(m.Vbo);
         gl.DeleteBuffer(m.Ibo);
+        if (m.ExtraVbo != 0) gl.DeleteBuffer(m.ExtraVbo);
     }
 
     private void FreeAll(GlInterface gl)
@@ -2993,7 +3008,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
     private unsafe GpuMesh UploadGeometry(GlInterface gl, Chunk chunk, float[] vertices, uint[] indices,
         DecodedTexture? texture, DecodedTexture? normal, bool cutout, bool blend, DecodedTexture? mask = null, DecodedTexture?[]? layers = null, byte emissive = 0,
         IReadOnlyList<DecodedTexture>? array = null, float bumpiness = 1f, bool coverage = false, bool billboard = false,
-        DecodedTexture? specular = null, float specularIntensity = 0f, bool decal = false)
+        DecodedTexture? specular = null, float specularIntensity = 0f, bool decal = false, float[]? terrainExtra = null)
     {
         int vao = gl.GenVertexArray();
         gl.BindVertexArray(vao);
@@ -3017,6 +3032,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
                 gl.BufferData(GL_ELEMENT_ARRAY_BUFFER, (IntPtr)((long)indices.Length * sizeof(uint)), (IntPtr)pi, GL_STATIC_DRAW);
         }
         BindVertexLayout(gl);
+        int extraVbo = terrainExtra is not null ? UploadTerrainExtra(gl, terrainExtra) : 0;
         gl.BindVertexArray(0);
         var tex = array is { Count: > 0 } ? AcquireArray(gl, chunk, array) : texture is { } t ? AcquireTexture(gl, chunk, t) : null;
         var nrm = normal is { } n ? AcquireTexture(gl, chunk, n) : null;
@@ -3025,7 +3041,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         GpuTexture[] layerNames = maskName is null || layers is null
             ? []
             : [.. layers.Where(l => l is not null).Take(4).Select(l => AcquireTexture(gl, chunk, l!.Value))];
-        return new GpuMesh(vao, vbo, ibo, indices.Length, tex, nrm, cutout, blend) { Mask = maskName, Layers = layerNames, IndexType = shortIndices ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT, Emissive = tex is null ? (byte)0 : emissive, IsArray = tex is not null && array is { Count: > 0 }, Bumpiness = bumpiness, Coverage = tex is not null && coverage, Billboard = billboard, Specular = spc, SpecularIntensity = spc is null ? 0f : specularIntensity, Decal = blend && decal };
+        return new GpuMesh(vao, vbo, ibo, indices.Length, tex, nrm, cutout, blend) { Mask = maskName, Layers = layerNames, IndexType = shortIndices ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT, Emissive = tex is null ? (byte)0 : emissive, IsArray = tex is not null && array is { Count: > 0 }, Bumpiness = bumpiness, Coverage = tex is not null && coverage, Billboard = billboard, Specular = spc, SpecularIntensity = spc is null ? 0f : specularIntensity, Decal = blend && decal, ExtraVbo = extraVbo };
     }
 
     private static void BindVertexLayout(GlInterface gl)
@@ -3044,8 +3060,15 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         gl.VertexAttribPointer(9, 1, GL_FLOAT, 0, Stride, (IntPtr)36);
     }
 
-    private GpuMesh UploadBatch(GlInterface gl, Chunk chunk, SceneBatch b) =>
-        UploadGeometry(gl, chunk, b.Vertices, b.Indices, b.Terrain is null ? b.Texture : b.Layers?.FirstOrDefault(l => l is not null), b.Normal, b.Cutout, b.Blend, b.Terrain is null ? b.Mask : null, b.Terrain is null ? b.Layers : null, b.Emissive, b.TextureArray, b.Bumpiness, b.Coverage, b.Billboard, b.Specular, b.SpecularIntensity, b.Decal) with { Look = b.Look };
+    private GpuMesh UploadBatch(GlInterface gl, Chunk chunk, SceneBatch b)
+    {
+        if (b.Terrain is { } terrain && b.TerrainExtra is { } extra && b.Mask is not null && b.Layers is { Length: > 0 })
+        {
+            var mesh = UploadGeometry(gl, chunk, b.Vertices, b.Indices, null, null, b.Cutout, b.Blend, b.Mask, b.Layers, 0, null, 1f, false, false, null, 0f, b.Decal, extra);
+            return mesh with { Look = b.Look, Terrain = terrain, Materials = AcquireMaterials(gl, chunk, terrain) };
+        }
+        return UploadGeometry(gl, chunk, b.Vertices, b.Indices, b.Texture, b.Normal, b.Cutout, b.Blend, b.Mask, b.Layers, b.Emissive, b.TextureArray, b.Bumpiness, b.Coverage, b.Billboard, b.Specular, b.SpecularIntensity, b.Decal) with { Look = b.Look };
+    }
 
     private IEnumerable<bool> UploadScene(GlInterface gl, Scene scene, Chunk chunk)
     {
@@ -3355,6 +3378,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         for (int k = 0; k < _uLayer.Length; k++)
             gl.Uniform1i(_uLayer[k], 3 + k);
         gl.Uniform1i(_uLayers, 0);
+        PrepareTerrain(gl);
         gl.Uniform1i(_uInstanced, 0);
         _uniform4f?.Invoke(_uEye, eye.X, eye.Y, eye.Z, 1);
         var eyeModel = Matrix4x4.Invert(model, out var toModel) ? Vector3.Transform(eye, toModel) : eye;
@@ -3509,6 +3533,8 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         public float Emissive, Bumpiness, SpecularIntensity, SheenRoughness;
         public int Layer0, Layer1, Layer2, Layer3;
         public Vector4 Weave, Sheen;
+        public int HasSpec, Terrain, Material3;
+        public TerrainBlend? TerrainSet;
     }
 
     private void SetVec(int location, Vector3 v, float w) => _uniform4f?.Invoke(location, v.X, v.Y, v.Z, w);
@@ -4040,6 +4066,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
             {
                 Texture = -1, Normal = -1, HasTexture = -1, HasNormal = -1, Cutout = -1, Coverage = 0, Billboard = -1, Specular = -1, SpecularIntensity = -1, Mask = -1, Layers = -1, Emissive = -1, Bumpiness = -1, UseArray = -1, Array = -1,
                 Layer0 = -1, Layer1 = -1, Layer2 = -1, Layer3 = -1, Weave = new Vector4(-1), Sheen = new Vector4(-1), SheenRoughness = -1,
+                HasSpec = -1, Terrain = -1, Material3 = -1,
             };
 
             for (int strands = 0; strands < 2; strands++)
@@ -4496,9 +4523,10 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         if (hn == 1 && m.Bumpiness != s.Bumpiness) { gl.Uniform1f(_uBumpiness, m.Bumpiness); s.Bumpiness = m.Bumpiness; }
         if (ct != s.Cutout) { gl.Uniform1i(_uCutout, ct); s.Cutout = ct; }
         int sp = m.Specular?.Name ?? 0;
+        int hasSpec = sp != 0 ? 1 : 0;
+        if (hasSpec != s.HasSpec) { gl.Uniform1i(_uHasSpec, hasSpec); s.HasSpec = hasSpec; }
         if (sp != s.Specular)
         {
-            gl.Uniform1i(_uHasSpec, sp != 0 ? 1 : 0);
             BindUnit(gl, SpecularUnit, sp, ref s.Specular);
             gl.ActiveTexture(GL_TEXTURE0);
         }
@@ -4553,6 +4581,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
             gl.BindTexture(GL_TEXTURE_2D, normal);
             s.Normal = normal;
         }
+        BindTerrain(gl, m, ref s);
         int layers = m.Mask is not null ? m.Layers.Length : 0;
         if (layers != s.Layers) { gl.Uniform1i(_uLayers, layers); s.Layers = layers; }
         if (layers == 0) return;

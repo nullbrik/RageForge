@@ -200,7 +200,7 @@ public sealed partial class ModelViewport
     private int _uLookOn, _uLookModel, _uLookSurface, _uLookSheen, _uLookCoat, _uLookLobes, _uLookScatter, _uLookGlow, _uLookWet;
     private MaterialLook? _boundLook;
 
-    private static string LookShader(string header) => header + Finish + LookDeclarations + SkyLightDeclarations + OcclusionDeclarations + ViewDeclarations + FogDeclarations + WithPaint(FragmentShader) + LookDefinitions + SkyLightDefinitions + OcclusionDefinitions + ViewDefinitions + FogDefinitions;
+    private static string LookShader(string header) => header + Finish + LookDeclarations + SkyLightDeclarations + OcclusionDeclarations + ViewDeclarations + FogDeclarations + TerrainDeclarations + WithPaint(FragmentShader) + LookDefinitions + SkyLightDefinitions + OcclusionDefinitions + ViewDefinitions + FogDefinitions + TerrainDefinitions;
 
     private void LocateLook(GlInterface gl)
     {
@@ -217,6 +217,7 @@ public sealed partial class ModelViewport
         LocateOcclusion(gl);
         LocateViews(gl);
         LocateFog(gl);
+        LocateTerrain(gl);
         _boundLook = null;
     }
 
