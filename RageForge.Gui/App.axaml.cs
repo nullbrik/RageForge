@@ -161,6 +161,8 @@ public partial class App : Application
                 var target = window.PedViewports.Active;
                 if (Option(args, "--shading") is { } shading && Enum.TryParse<RageForge.Gui.Controls.ViewportView>(shading, true, out var mode))
                     target.ViewMode = mode;
+                if (int.TryParse(Option(args, "--slot"), out int slot))
+                    target.Slot = slot;
                 if (Option(args, "--occlusion") is { } occlusion)
                     target.ScreenOcclusion = occlusion != "0";
                 target.RequestNextFrameRendering();
