@@ -3240,7 +3240,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
 
     protected override unsafe void OnOpenGlRender(GlInterface gl, int fb)
     {
-        if (!IsReady) return;
+        if (!IsReady || !IsEffectivelyVisible) return;
         bool morePending = ProcessPending(gl);
 
         _frameWatch.Restart();
@@ -3479,6 +3479,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         _frames = 0;
         string text = $"{_frameMs:F1} ms CPU    {fps:F0} fps    {_drawCalls:N0} draws    {_triangles / 1_000_000.0:F2} M triangles    {_chunks.Count} chunks    {_textureBytes >> 20} MB textures ({_detailBytes >> 20} MB sharp)    {GC.GetTotalMemory(false) >> 20} MB managed";
         StatsUpdated?.Invoke(text);
+        MemoryLog.Report("gl " + Name, () => text + "; " + _drawLogText);
         if (_benchLog is { } log)
         {
             try { File.AppendAllText(log, $"{DateTime.Now:HH:mm:ss} {text}{Environment.NewLine}"); }
@@ -4111,6 +4112,8 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         bool blended = pass != DrawPass.Solid;
         if (!blended)
         {
+            _drawLogText = _drawLog?.ToString() ?? string.Empty;
+            _drawLog = MemoryLog.Enabled && _chunks.Count == 1 ? new System.Text.StringBuilder() : null;
             _drawCalls = 0;
             _triangles = 0;
             _strandsDrawn = false;
@@ -4135,8 +4138,14 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
             foreach (var chunk in _chunks.Values)
                 foreach (var b in chunk.Batches)
                 {
-                    if (!InPass(b.Mesh, pass) || !InView(planes, eye, b.Center, b.Radius, b.Small) || LodHidden(b) || !SlotShown(b.Mesh)) continue;
+                    if (!InPass(b.Mesh, pass)) continue;
+                    if (!InView(planes, eye, b.Center, b.Radius, b.Small) || LodHidden(b) || !SlotShown(b.Mesh))
+                    {
+                        _drawLog?.Append($"{pass}:culled{(b.Mesh.Strand ? "/strand" : "")} | ");
+                        continue;
+                    }
                     int count = b.Mesh.Strand ? StrandDraw(gl, b.Mesh, eye) : b.Mesh.Count;
+                    _drawLog?.Append($"{pass}:{(b.Mesh.Strand ? "strand" : b.Mesh.Coverage ? "coverage" : b.Mesh.Cutout ? "cutout" : b.Mesh.Decal ? "decal" : b.Mesh.Blend ? "blend" : "opaque")}/{(b.Mesh.Texture is null ? "noalb" : "alb")}/{count}of{b.Mesh.Count} | ");
                     if (count <= 0) continue;
                     _strandsDrawn |= b.Mesh.Strand;
                     Bind(gl, b.Mesh, ref state);
@@ -4178,6 +4187,8 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
     }
 
     private bool _gbuffer;
+    private System.Text.StringBuilder? _drawLog;
+    private string _drawLogText = string.Empty;
 
     private unsafe void SetTargets(int count)
     {
