@@ -87,11 +87,14 @@ public static class ObjWriter
         return new ObjExport(obj.ToString(), mtl.ToString(), textures);
     }
 
+    private static readonly char[] InvalidFileChars = System.IO.Path.GetInvalidFileNameChars();
+
     private static string Token(string name)
     {
         var sb = new StringBuilder(name.Length);
-        foreach (char c in name) sb.Append(char.IsWhiteSpace(c) || c == '#' ? '_' : c);
-        return sb.Length == 0 ? "unnamed" : sb.ToString();
+        foreach (char c in name) sb.Append(char.IsWhiteSpace(c) || c is '#' or '/' or '\\' or ':' || Array.IndexOf(InvalidFileChars, c) >= 0 ? '_' : c);
+        string token = sb.ToString().Trim('.');
+        return token.Length == 0 ? "unnamed" : token;
     }
 
     private static string Unique(string name, HashSet<string> used)
