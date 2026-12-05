@@ -445,6 +445,13 @@ public sealed partial class D3D12Viewport
         CameraMoved?.Invoke(new Vector3(eye.X, -eye.Z, eye.Y), height);
     }
 
+    private static Vector3[] Scaled(Vector3[] sh, float scale)
+    {
+        var scaled = new Vector3[sh.Length];
+        for (int i = 0; i < sh.Length; i++) scaled[i] = sh[i] * scale;
+        return scaled;
+    }
+
     private static float Luminance(Vector3 c) => 0.2126f * c.X + 0.7152f * c.Y + 0.0722f * c.Z;
 
     private static Vector3 Quantise(Vector3 v) => new(MathF.Round(v.X * 500f) / 500f, MathF.Round(v.Y * 500f) / 500f, MathF.Round(v.Z * 500f) / 500f);
@@ -487,7 +494,7 @@ public sealed partial class D3D12Viewport
             Tables = _worldTables,
             Medium = new SkyMediumData(new Vector4(m.Rayleigh, m.RayleighHeight), new Vector4(m.Mie, m.MieHeight), new Vector4(m.MieAbsorption, m.MieAnisotropy),
                 new Vector4(m.Ozone, m.OzoneWidth), m.OzoneShape, new Vector4(m.PlanetRadius, m.TopRadius, m.PlanetRadius + rawAltitude, Controls.PhysicalSky.GroundAlbedo)),
-            Sh = [.. _worldSh.Select(v => v * scale)],
+            Sh = Scaled(_worldSh, scale),
             SunDirection = sun,
             MoonDirection = moon,
             MoonWeight = MoonWeight,

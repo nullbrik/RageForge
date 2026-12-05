@@ -818,8 +818,8 @@ public sealed partial class D3D12Renderer
         }
         var lightView = Matrix4x4.CreateLookAt(dir, Vector3.Zero, MathF.Abs(dir.Y) > 0.99f ? Vector3.UnitX : Vector3.UnitY);
         var scene = SceneCorners(lightView);
-        var texels = new float[CascadeCount];
-        var fitted = new Matrix4x4[CascadeCount];
+        Span<float> texels = stackalloc float[CascadeCount];
+        Span<Matrix4x4> fitted = stackalloc Matrix4x4[CascadeCount];
         for (int c = 0; c < CascadeCount; c++)
         {
             var corners = CullingMath.SliceCorners(viewInverse, aspect, camera.Near, CascadeIntervals[c], camera.FieldOfView);
@@ -1084,23 +1084,23 @@ public sealed partial class D3D12Renderer
             list.SetPipelineState(pso);
             bound = pso;
         }
-        void DrawPass(Func<WorldGpuMesh, ID3D12PipelineState?> select, ref int d, ref long tri)
+        void DrawPass(Func<WorldGpuMesh, WorldPipelines, ID3D12PipelineState?> select, ref int d, ref long tri)
         {
             foreach (var b in visibleBatches)
-                if (select(b.Mesh) is { } pso)
+                if (select(b.Mesh, pipelines) is { } pso)
                 {
                     Use(pso);
                     DrawWorld(list, b.Mesh, 0, null, ref d, ref tri);
                 }
             foreach (var g in visibleGroups)
                 foreach (var m in g.Meshes)
-                    if (select(m) is { } pso)
+                    if (select(m, pipelines) is { } pso)
                     {
                         Use(pso);
                         DrawWorld(list, m, 0, g, ref d, ref tri);
                     }
         }
-        DrawPass(m => m.Blend ? null : m.Coverage ? pipelines.Coverage : pipelines.Opaque, ref draws, ref triangles);
+        DrawPass(static (m, p) => m.Blend ? null : m.Coverage ? p.Coverage : p.Opaque, ref draws, ref triangles);
 
         if (skyLight && frame.Sky.Physical is { DrawBackground: true })
         {
@@ -1112,7 +1112,7 @@ public sealed partial class D3D12Renderer
             Use(pipelines.Sky);
             list.DrawInstanced(3, 1, 0, 0);
         }
-        DrawPass(m => m.Decal ? pipelines.Decal : null, ref draws, ref triangles);
+        DrawPass(static (m, p) => m.Decal ? p.Decal : null, ref draws, ref triangles);
         if (world.Water)
         {
             Use(pipelines.Water);
