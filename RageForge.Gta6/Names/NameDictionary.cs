@@ -38,15 +38,20 @@ public sealed class NameDictionary
     {
         get
         {
+            if (Volatile.Read(ref _current) is { } current) return current;
             lock (Gate)
-                return _current ??= Load(DefaultPath) ?? new NameDictionary();
+            {
+                current = _current ?? Load(DefaultPath) ?? new NameDictionary();
+                Volatile.Write(ref _current, current);
+                return current;
+            }
         }
     }
 
     public static void Reload()
     {
         lock (Gate)
-            _current = null;
+            Volatile.Write(ref _current, null);
     }
 
     public static uint ExactHash(string s)
@@ -79,12 +84,17 @@ public sealed class NameDictionary
         list.Add((name, source));
     }
 
+    private static readonly string[] ParamOrder = ["derived", "shaders", "common", "index", "audio", "mounts"];
+    private static readonly string[] AudioOrder = ["audio", "mounts", "common", "shaders", "index", "derived"];
+    private static readonly string[] AssetOrder = ["index", "mounts", "common", "derived", "shaders", "audio"];
+    private static readonly string[] DefaultOrder = ["common", "shaders", "derived", "index", "audio", "mounts"];
+
     private static string[] Order(NameContext ctx) => ctx switch
     {
-        NameContext.Param => ["derived", "shaders", "common", "index", "audio", "mounts"],
-        NameContext.Audio => ["audio", "mounts", "common", "shaders", "index", "derived"],
-        NameContext.Asset => ["index", "mounts", "common", "derived", "shaders", "audio"],
-        _ => ["common", "shaders", "derived", "index", "audio", "mounts"],
+        NameContext.Param => ParamOrder,
+        NameContext.Audio => AudioOrder,
+        NameContext.Asset => AssetOrder,
+        _ => DefaultOrder,
     };
 
     public string? Lookup(uint hash, NameContext ctx = NameContext.Any)
