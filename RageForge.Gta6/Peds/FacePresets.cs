@@ -131,34 +131,103 @@ public sealed class FacePresets
 
     public bool TryGet(uint drawableHash, out FaceTextures textures) => _byDrawable.TryGetValue(drawableHash, out textures);
 
-    public static FacePresets Load(string gameRoot, IReadOnlyList<IndexEntry> index, CancellationToken ct = default)
+    private const int CacheVersion = 1;
+    public const string CacheFile = "faces.txt";
+
+    public static FacePresets Load(string gameRoot, IReadOnlyList<IndexEntry> index, CancellationToken ct = default) => Load(gameRoot, index, null, ct);
+
+    public static FacePresets Load(string gameRoot, IReadOnlyList<IndexEntry> index, string? cacheDir, CancellationToken ct = default)
     {
-        var found = new ConcurrentDictionary<uint, FaceTextures>();
-        var kits = new ConcurrentBag<(ulong Offset, List<KitTextures> Kits)>();
-        var groups = index.Where(e => e.Tag is null && e.Sub == ResourceSub && e.Kind == ResourceKind.Resource).GroupBy(e => e.Archive);
-        foreach (var g in groups)
+        var candidates = index.Where(e => e.Tag is null && e.Sub == ResourceSub && e.Kind == ResourceKind.Resource).ToList();
+        string? cache = cacheDir is null ? null : Path.Combine(cacheDir, CacheFile);
+        if (cache is not null && Cached(cache, candidates) is { } known)
         {
-            var path = Path.Combine(gameRoot, g.Key);
-            if (!File.Exists(path)) continue;
-            Parallel.ForEach(g, new ParallelOptions { CancellationToken = ct }, () => RageResource.OpenShared(path), (e, _, fs) =>
-            {
-                try
-                {
-                    var resource = e.Load(fs, withGfx: false);
-                    foreach (var (drawable, tex) in Parse(resource.Sys))
-                        found.TryAdd(drawable, tex);
-                    if (resource.Sys.AsSpan().IndexOf(BitConverter.GetBytes(KeyedTextures)) >= 0 && ReadKits(new MetaReader(resource)) is { Count: > 0 } k)
-                        kits.Add((e.Offset, k));
-                }
-                catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException)
-                {
-                }
-                return fs;
-            }, fs => fs.Dispose());
+            var quick = Scan(gameRoot, known, ct);
+            if (quick.Found.Count > 0) return Build(index, quick);
         }
-        return new FacePresets(new Dictionary<uint, FaceTextures>(found), index.Where(e => e.Tag == "dr").Select(e => e.Name).Distinct(),
-            Resolve(kits.OrderBy(k => k.Offset).SelectMany(k => k.Kits)));
+        var full = Scan(gameRoot, candidates, ct);
+        if (cache is not null && full.Found.Count > 0)
+        {
+            try
+            {
+                System.IO.Directory.CreateDirectory(cacheDir!);
+                File.WriteAllLines(cache, [$"v{CacheVersion}", .. full.Sources.OrderBy(e => e.Archive, StringComparer.Ordinal).ThenBy(e => e.Offset).Select(e => $"{e.Archive}\t{e.Offset}")]);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+        return Build(index, full);
     }
+
+    private sealed record ScanResult(ConcurrentDictionary<uint, FaceTextures> Found, ConcurrentBag<(ulong Offset, List<KitTextures> Kits)> Kits, ConcurrentBag<IndexEntry> Sources);
+
+    private static List<IndexEntry>? Cached(string cache, List<IndexEntry> candidates)
+    {
+        try
+        {
+            if (!File.Exists(cache)) return null;
+            using var lines = File.ReadLines(cache).GetEnumerator();
+            if (!lines.MoveNext() || lines.Current != $"v{CacheVersion}") return null;
+            var byKey = new Dictionary<(string, ulong), IndexEntry>();
+            foreach (var e in candidates) byKey.TryAdd((e.Archive, e.Offset), e);
+            var result = new List<IndexEntry>();
+            while (lines.MoveNext())
+            {
+                var f = lines.Current.Split('\t');
+                if (f.Length != 2 || !ulong.TryParse(f[1], out ulong offset) || !byKey.TryGetValue((f[0], offset), out var e)) return null;
+                result.Add(e);
+            }
+            return result.Count > 0 ? result : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static ScanResult Scan(string gameRoot, IReadOnlyList<IndexEntry> entries, CancellationToken ct)
+    {
+        var result = new ScanResult(new(), new(), new());
+        byte[] marker = BitConverter.GetBytes(KeyedTextures);
+        Parallel.ForEach(entries, new ParallelOptions { CancellationToken = ct }, () => new Dictionary<string, FileStream>(StringComparer.Ordinal), (e, _, files) =>
+        {
+            try
+            {
+                if (!files.TryGetValue(e.Archive, out var fs))
+                {
+                    var path = Path.Combine(gameRoot, e.Archive);
+                    if (!File.Exists(path)) return files;
+                    files[e.Archive] = fs = RageResource.OpenShared(path);
+                }
+                var resource = e.Load(fs, withGfx: false);
+                bool used = false;
+                foreach (var (drawable, tex) in Parse(resource.Sys))
+                {
+                    result.Found.TryAdd(drawable, tex);
+                    used = true;
+                }
+                if (resource.Sys.AsSpan().IndexOf(marker) >= 0 && ReadKits(new MetaReader(resource)) is { Count: > 0 } k)
+                {
+                    result.Kits.Add((e.Offset, k));
+                    used = true;
+                }
+                if (used) result.Sources.Add(e);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or IndexOutOfRangeException)
+            {
+            }
+            return files;
+        }, files =>
+        {
+            foreach (var fs in files.Values) fs.Dispose();
+        });
+        return result;
+    }
+
+    private static FacePresets Build(IReadOnlyList<IndexEntry> index, ScanResult scan) =>
+        new(new Dictionary<uint, FaceTextures>(scan.Found), index.Where(e => e.Tag == "dr").Select(e => e.Name).Distinct(),
+            Resolve(scan.Kits.OrderBy(k => k.Offset).SelectMany(k => k.Kits)));
 
     public static List<(uint Drawable, FaceTextures Textures)> Parse(byte[] sys)
     {

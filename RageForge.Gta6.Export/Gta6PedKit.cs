@@ -34,7 +34,7 @@ public sealed class Gta6PedKit
         _index = index;
         Wardrobes = wardrobes;
         Characters = wardrobes is null ? PedLibrary.Build(index) : PedLibrary.Build(index, wardrobes);
-        _faces = new(() => Try(() => FacePresets.Load(root, index)) ?? FacePresets.Empty);
+        _faces = new(() => Try(() => FacePresets.Load(root, index, RageForge.Gta6.Index.GameIndexer.DefaultIndexDir)) ?? FacePresets.Empty);
         _wardrobe = new(() => Try(() => Wardrobe.Load(index, root)));
         _clothing = new(() => Try(() => ClothingLibrary.Load(root, index)));
         _hair = new(() => Try(() => HairLinks.Load(root, index, GameIndexer.DefaultIndexDir)));
