@@ -473,6 +473,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
     private const int GL_SCISSOR_TEST = 0x0C11;
     private const int NearCascades = 2;
     private ClipControlFn? _clipControl;
+    private bool _sampleMask;
     private DrawBuffersFn? _drawBuffers;
     private ReadBufferFn? _readBuffer;
     private CullFaceFn? _cullFace;
@@ -1681,17 +1682,25 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
                 color = strandLight(base.rgb, strand, v, key, uLightColor.rgb * 3.0, sun);
             color = sceneFog(color, length(uEye.xyz - vWorld));
             color = viewModeColour(color, base, n);
+            #ifdef SAMPLE_MASK
+            gl_SampleMask[0] = -1;
+            #endif
             float outAlpha = uBlend == 1 || uCoverage == 1 && uStrand == 0 ? base.a : 1.0;
             if (uStrand == 1 && uCoverage == 1 && vCover < 0.999) {
                 float strandSeed = floor(fract(sin(dot(vUv1, vec2(12.9898, 78.233))) * 43758.5453) * 64.0);
                 float shift = 5.588238 * mod(strandSeed + uFrameIndex + 37.0, 64.0);
                 int kept = 0;
+                int keptMask = 0;
                 for (int s = 0; s < 4; s++) {
                     vec2 q = gl_FragCoord.xy + vec2(shift + float(s) * 5.588, shift + float(s) * 9.123);
-                    if (vCover >= fract(52.9829 * fract(0.0671106 * q.x + 0.00583715 * q.y))) kept++;
+                    if (vCover >= fract(52.9829 * fract(0.0671106 * q.x + 0.00583715 * q.y))) { kept++; keptMask |= 1 << s; }
                 }
                 if (kept == 0) discard;
+                #ifdef SAMPLE_MASK
+                gl_SampleMask[0] = keptMask;
+                #else
                 outAlpha = float(kept) / 4.0;
+                #endif
             }
             fragColor = vec4(finish(color), outAlpha);
             #ifdef HDR
@@ -2165,8 +2174,11 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
             _hdr = !_msFailed && _clipControl is not null && _drawBuffers is not null && _readBuffer is not null && _cullFace is not null
                 && (extensions.Contains("GL_EXT_color_buffer_half_float") || extensions.Contains("GL_EXT_color_buffer_float") || !es);
             if (_hdr) header += "#define HDR\n";
+            string maskExtension = es ? "GL_OES_sample_variables" : "GL_ARB_sample_shading";
+            _sampleMask = extensions.Contains(maskExtension);
+            string fragmentHeader = _sampleMask ? header.Insert(header.IndexOf('\n') + 1, $"#extension {maskExtension} : require\n#define SAMPLE_MASK\n") : header;
 
-            _program = Link(gl, header + VertexShader, LookShader(header));
+            _program = Link(gl, header + VertexShader, LookShader(fragmentHeader));
             _gridProgram = Link(gl, header + """
                 layout(location = 0) in vec3 aPos;
                 uniform mat4 uMvp;
@@ -4497,7 +4509,7 @@ public sealed partial class ModelViewport : OpenGlControlBase, Avalonia.Renderin
         if (cv != s.Coverage)
         {
             gl.Uniform1i(_uCoverage, cv != 0 ? 1 : 0);
-            SetCoverage(gl, cv != 0, cv == 1);
+            SetCoverage(gl, cv == 1 || cv == 2 && !_sampleMask, cv == 1);
             s.Coverage = cv;
         }
         float em = m.Emissive switch { 1 => _emissiveAlways, 2 => _emissiveNight, _ => 0f };
