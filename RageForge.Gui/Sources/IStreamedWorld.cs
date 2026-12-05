@@ -22,6 +22,7 @@ public interface IStreamedWorld
     float[] Lights { get; }
 
     List<int> MapsAt(Vector2 p);
+    List<int> MapsAt(Vector3 eye) => MapsAt(new Vector2(eye.X, eye.Y));
     int LevelOfMap(int map);
     int ParentMapOf(int map);
     Vector2 CenterOfMap(int map);

@@ -1,5 +1,6 @@
 /* RAGEFORGE - RDR2 World */
 
+using System.Numerics;
 using RageForge.Core.Hashing;
 using RageForge.Rage.World;
 
@@ -15,10 +16,15 @@ public sealed class Rdr2World
     private readonly Dictionary<uint, Archetype> _archetypes;
     private readonly Rdr2File[] _maps;
     private readonly Dictionary<uint, uint> _textureParents;
+    private readonly Dictionary<uint, Rdr2Interior> _interiors;
 
     private Rdr2World(Dictionary<(uint, string), Rdr2File> files, Dictionary<uint, Archetype> archetypes, Rdr2File[] maps, MapLodIndex index,
-        int unreadableTypes, int unreadableMaps, int skippedEntities, Dictionary<uint, uint> textureParents)
+        int unreadableTypes, int unreadableMaps, int skippedEntities, Dictionary<uint, uint> textureParents,
+        Dictionary<uint, Rdr2Interior> interiors, IReadOnlyList<Rdr2CullBox> cullBoxes, int interiorInstances)
     {
+        _interiors = interiors;
+        CullBoxes = cullBoxes;
+        InteriorInstances = interiorInstances;
         _files = files;
         _textureParents = textureParents;
         _archetypes = archetypes;
@@ -37,6 +43,10 @@ public sealed class Rdr2World
     public int UnreadableMaps { get; }
     public int SkippedEntities { get; }
     public int TextureParentCount => _textureParents.Count;
+    public int InteriorCount => _interiors.Count;
+    public int InteriorInstances { get; }
+    public IReadOnlyList<Rdr2CullBox> CullBoxes { get; }
+    public int ScriptedMaps => Index.MapCount - Index.EnabledMapCount;
 
     public static readonly uint ParentListHash = Joaat.Hash("gtxd");
 
@@ -84,13 +94,13 @@ public sealed class Rdr2World
 
         var options = new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = Math.Max(2, Environment.ProcessorCount / 2) };
         var types = ordered.Where(f => f.Entry.Extension == ".ytyp").ToList();
-        var read = new List<Archetype>?[types.Count];
+        var read = new (List<Archetype> Archetypes, List<Rdr2Interior> Interiors)?[types.Count];
         int done = 0, unreadableTypes = 0;
         Parallel.For(0, types.Count, options, i =>
         {
             try
             {
-                read[i] = Rdr2MapTypes.Read(types[i].ReadResource());
+                read[i] = Rdr2MapTypes.ReadAll(types[i].ReadResource());
             }
             catch (Exception ex) when (ex is NotSupportedException or InvalidDataException or IOException or ArgumentException or IndexOutOfRangeException or InvalidOperationException)
             {
@@ -101,14 +111,21 @@ public sealed class Rdr2World
                 progress?.Report($"Reading map types {d:N0}/{types.Count:N0}...");
         });
         var archetypes = new Dictionary<uint, Archetype>();
-        foreach (var list in read)
-            foreach (var a in list ?? [])
+        var interiors = new Dictionary<uint, Rdr2Interior>();
+        foreach (var r in read)
+        {
+            if (r is not { } types0) continue;
+            foreach (var a in types0.Archetypes)
                 archetypes.TryAdd(a.Name, a);
+            foreach (var mlo in types0.Interiors)
+                interiors.TryAdd(mlo.Name, mlo);
+        }
 
-        var mapFiles = BaseMaps(ordered, Rdr2LevelFiles.EnabledArchives(all)).ToList();
+        var dataFiles = Rdr2LevelFiles.DataFiles(all);
+        var mapFiles = BaseMaps(ordered, Rdr2LevelFiles.EnabledArchives(dataFiles)).ToList();
         var summaries = new MapLodSummary?[mapFiles.Count];
         var lights = new Rdr2MapLights?[mapFiles.Count];
-        int unreadableMaps = 0, skipped = 0;
+        int unreadableMaps = 0, skipped = 0, interiorInstances = 0;
         done = 0;
         Parallel.For(0, mapFiles.Count, options, i =>
         {
@@ -118,8 +135,9 @@ public sealed class Rdr2World
                 var map = Rdr2MapData.Read(meta);
                 var found = Rdr2LodLights.Read(meta);
                 if (!found.IsEmpty) lights[i] = found;
-                summaries[i] = MapLodSummary.Of(map, Rdr2MapData.IsLodInParentMap);
+                summaries[i] = MapLodSummary.Of(map, Rdr2MapData.IsLodInParentMap) with { Enabled = !Rdr2MapData.IsScripted(map) };
                 Interlocked.Add(ref skipped, map.SkippedEntities);
+                Interlocked.Add(ref interiorInstances, map.Interiors.Count);
             }
             catch (Exception ex) when (ex is NotSupportedException or InvalidDataException or IOException or ArgumentException or IndexOutOfRangeException or InvalidOperationException)
             {
@@ -143,7 +161,8 @@ public sealed class Rdr2World
         var lodIndex = MapLodIndex.Build(keptSummaries);
         progress?.Report("Reading weathers...");
         var weathers = Rdr2Weathers.Read(all);
-        return new Rdr2World(index, archetypes, [.. kept], lodIndex, unreadableTypes, unreadableMaps, skipped, textureParents)
+        return new Rdr2World(index, archetypes, [.. kept], lodIndex, unreadableTypes, unreadableMaps, skipped, textureParents,
+            interiors, Rdr2CullBoxes.Load(dataFiles), interiorInstances)
         {
             Weathers = weathers,
             DistantLights = [.. keptLights.SelectMany(l => l.Distant)],
@@ -186,6 +205,46 @@ public sealed class Rdr2World
     }
 
     public MapPlacements ReadMap(int map) => Rdr2MapData.Read(_maps[map].ReadResource());
+
+    public List<int> MapsAt(Vector3 eye)
+    {
+        var culled = Rdr2CullBoxes.Culled(CullBoxes, eye);
+        if (culled.Count == 0) return Index.MapsAt(new Vector2(eye.X, eye.Y));
+        return Index.MapsAt(new Vector2(eye.X, eye.Y), map =>
+        {
+            for (int at = map; at >= 0; at = Index.ParentMapOf(at))
+                if (culled.Contains(Index.Map(at).Name)) return false;
+            return true;
+        });
+    }
+
+    public Rdr2Interior? Interior(uint archetype) => _interiors.GetValueOrDefault(archetype);
+
+    public List<Rdr2PlacedEntity> Expand(MapPlacements map, int count = int.MaxValue)
+    {
+        var placements = map.Placements;
+        count = Math.Min(count, placements.Count);
+        var interiors = new Dictionary<int, InteriorPlacement>();
+        foreach (var i in map.Interiors)
+            interiors.TryAdd(i.Index, i);
+        var list = new List<Rdr2PlacedEntity>(count);
+        for (int i = 0; i < count; i++)
+        {
+            var p = placements[i];
+            if (!interiors.TryGetValue(i, out var instance))
+            {
+                list.Add(new Rdr2PlacedEntity(p, i, float.PositiveInfinity));
+                continue;
+            }
+            if (Interior(p.Archetype) is not { } mlo) continue;
+            foreach (var child in mlo.DefaultEntities(instance.DefaultEntitySets))
+            {
+                float distance = child.LodDistance > 0 ? child.LodDistance : Archetype(child.Archetype)?.LodDistance ?? 0f;
+                list.Add(new Rdr2PlacedEntity(Rdr2Interiors.PlaceIn(child, p), i, distance > 0 ? distance : float.PositiveInfinity));
+            }
+        }
+        return list;
+    }
 
     public Rdr2File? File(uint hash, string extension) => _files.GetValueOrDefault((hash, extension));
 

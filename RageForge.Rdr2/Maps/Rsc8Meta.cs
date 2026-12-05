@@ -190,6 +190,15 @@ public readonly struct Rsc8MetaObject
         return done == result.Length ? result : result[..done];
     }
 
+    public List<uint> U32s(uint field)
+    {
+        var bytes = Items(field, 4);
+        var result = new List<uint>(bytes.Length / 4);
+        for (int i = 0; i + 4 <= bytes.Length; i += 4)
+            result.Add(BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(i)));
+        return result;
+    }
+
     public List<Rsc8MetaObject> Objects(uint field)
     {
         var result = new List<Rsc8MetaObject>();

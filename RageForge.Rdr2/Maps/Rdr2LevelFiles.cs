@@ -51,7 +51,7 @@ public static class Rdr2LevelFiles
         return end < 0 ? null : inner[..(end + 4)].ToLowerInvariant();
     }
 
-    public static HashSet<string>? EnabledArchives(IEnumerable<Rdr2File> files)
+    public static Dictionary<string, Rdr2File> DataFiles(IEnumerable<Rdr2File> files)
     {
         var metas = new Dictionary<string, Rdr2File>(StringComparer.OrdinalIgnoreCase);
         foreach (var f in files.Where(f => !f.Entry.IsArchive && !f.Entry.IsDirectory && f.Entry.Extension == ".meta")
@@ -61,6 +61,13 @@ public static class Rdr2LevelFiles
             int at = f.Path.IndexOf(@"\data\", StringComparison.OrdinalIgnoreCase);
             if (at >= 0) metas.TryAdd(f.Path[(at + 1)..], f);
         }
+        return metas;
+    }
+
+    public static HashSet<string>? EnabledArchives(IEnumerable<Rdr2File> files) => EnabledArchives(DataFiles(files));
+
+    public static HashSet<string>? EnabledArchives(Dictionary<string, Rdr2File> metas)
+    {
         if (!metas.ContainsKey(LevelMeta)) return null;
         var enabled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

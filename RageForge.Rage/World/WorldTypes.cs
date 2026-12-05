@@ -44,7 +44,10 @@ public sealed record MapPlacements(uint Name, uint ParentName, IReadOnlyList<Pla
     public Vector3 EntitiesMin { get; init; }
     public Vector3 EntitiesMax { get; init; }
     public int SkippedEntities { get; init; }
+    public IReadOnlyList<InteriorPlacement> Interiors { get; init; } = [];
 }
+
+public readonly record struct InteriorPlacement(int Index, IReadOnlyList<uint> DefaultEntitySets);
 
 public enum ArchetypeAsset : byte
 {

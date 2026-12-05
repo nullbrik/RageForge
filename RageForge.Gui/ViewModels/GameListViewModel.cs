@@ -191,7 +191,7 @@ public sealed partial class GameListViewModel : ViewModelBase
             IsStreaming = true;
             if (keep is null) StreamStarted?.Invoke(center, MapStreamer.ViewRadius, StreamCameraRadius);
             else StreamSwapped?.Invoke();
-            streamer.Start(new Vector2(center.X, center.Y), keep?.Height ?? 270f);
+            streamer.Start(center, keep?.Height ?? 270f);
             _status($"World: streaming the {streamer.Title} map from {center.X:F0}, {center.Y:F0}");
         }
         catch (OperationCanceledException)
