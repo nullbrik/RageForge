@@ -68,6 +68,9 @@ public sealed class Pipelines : IDisposable
         GradientSky = Track(d, Graphics(root, vsSky, psGradient, msRaster, greaterRead, MainBlend(BlendDescription.Opaque, false), main, DepthFormat, Samples));
         Tonemap = Track(d, Graphics(root, vsFull, psTone, noCull, noDepth, BlendDescription.Opaque, [OutputFormat], Format.Unknown, 1));
         Exposure = Track(d, Graphics(root, vsFull, psExposure, noCull, noDepth, BlendDescription.Opaque, [OutputFormat], Format.Unknown, 1));
+        var vsOverlay = ShaderCompiler.Compile("Post.hlsl", "VSOverlay", DxcShaderStage.Vertex);
+        var psOverlay = ShaderCompiler.Compile("Post.hlsl", "PSOverlay", DxcShaderStage.Pixel);
+        Overlay = Track(d, Graphics(root, vsOverlay, psOverlay, noCull, noDepth, BlendDescription.AlphaBlend, [OutputFormat], Format.Unknown, 1));
         HairBlur = Track(d, Compute(root, ShaderCompiler.Compile("Post.hlsl", "CSHairBlur", DxcShaderStage.Compute)));
         LumHistogram = Track(d, Compute(root, ShaderCompiler.Compile("Post.hlsl", "CSLumHistogram", DxcShaderStage.Compute)));
         LumAdapt = Track(d, Compute(root, ShaderCompiler.Compile("Post.hlsl", "CSLumAdapt", DxcShaderStage.Compute)));
@@ -96,6 +99,7 @@ public sealed class Pipelines : IDisposable
     public ID3D12PipelineState Tonemap { get; }
     public ID3D12PipelineState GradientSky { get; }
     public ID3D12PipelineState Exposure { get; }
+    public ID3D12PipelineState Overlay { get; }
     public ID3D12PipelineState HairBlur { get; }
     public ID3D12PipelineState LumHistogram { get; }
     public ID3D12PipelineState LumAdapt { get; }

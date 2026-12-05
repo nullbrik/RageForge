@@ -189,6 +189,7 @@ public sealed partial class D3D12Viewport
         if (_window == 0) return;
         double scale = Scaling;
         var rects = new List<(int, int, int, int)>();
+        _overlayFound.Clear();
         Avalonia.Controls.Control level = this;
         for (int depth = 0; depth < 4 && level.Parent is Avalonia.Controls.Panel panel; depth++, level = panel)
         {
@@ -204,9 +205,15 @@ public sealed partial class D3D12Viewport
                 if (child.TranslatePoint(new Avalonia.Point(0, 0), this) is not { } origin) continue;
                 var r = new Avalonia.Rect(origin, child.Bounds.Size).Intersect(new Avalonia.Rect(Bounds.Size));
                 if (r.Width <= 0 || r.Height <= 0) continue;
+                if (!child.IsHitTestVisible)
+                {
+                    _overlayFound.Add(child);
+                    continue;
+                }
                 rects.Add(((int)Math.Floor(r.X * scale), (int)Math.Floor(r.Y * scale), (int)Math.Ceiling(r.Right * scale), (int)Math.Ceiling(r.Bottom * scale)));
             }
         }
+        UpdateOverlays(scale);
         var carved = rects.ToArray();
         if (carved.AsSpan().SequenceEqual(_carved)) return;
         _carved = carved;

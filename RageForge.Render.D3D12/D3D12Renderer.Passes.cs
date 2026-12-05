@@ -394,6 +394,7 @@ public sealed partial class D3D12Renderer
             SetPass(list, (uint)source, BitConverter.SingleToUInt32Bits(1f));
         }
         list.DrawInstanced(3, 1, 0, 0);
+        DrawOverlays(list, _targets.Width, _targets.Height);
         if (_captureRequested)
         {
             list.ResourceBarrierTransition(back, ResourceStates.RenderTarget, ResourceStates.CopySource);
