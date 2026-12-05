@@ -49,9 +49,7 @@
                 <CheckBox Content="Hide LOD copies" IsChecked="{Binding HideCopies}" ToolTip.Tip="Hide _lod, _slod, _mid and batch copies of a model" />
             </StackPanel>
             <StackPanel DockPanel.Dock="Bottom" Margin="8" Spacing="4">
-                <TextBlock Classes="dim" Text="Tile size" />
-                <Slider Minimum="96" Maximum="256" Value="{Binding TileSize}" Margin="0,-8" />
-                <Button Classes="small" Content="Clear thumbnails" Command="{Binding ClearThumbnailsCommand}" HorizontalAlignment="Left" Margin="0,6,0,0" />
+                <Button Classes="small" Content="Clear thumbnails" Command="{Binding ClearThumbnailsCommand}" HorizontalAlignment="Left" />
             </StackPanel>
             <ListBox ItemsSource="{Binding Shelves}" SelectedItem="{Binding SelectedShelf}" Classes="details" Background="{DynamicResource RfSurface}">
                 <ListBox.ItemTemplate>

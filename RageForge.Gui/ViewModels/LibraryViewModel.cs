@@ -125,7 +125,9 @@ public sealed partial class LibraryViewModel : ViewModelBase, IDisposable
     [ObservableProperty] private LibraryShelf? _selectedShelf;
     [ObservableProperty] private string _search = string.Empty;
     [ObservableProperty] private bool _hideCopies = true;
-    [ObservableProperty] private int _columns = 6;
+    public const int TilesPerRow = 5;
+
+    [ObservableProperty] private int _columns = TilesPerRow;
     [ObservableProperty] private double _tileSize = 150;
     [ObservableProperty] private string _info = string.Empty;
     [ObservableProperty] private string _heading = "Library";

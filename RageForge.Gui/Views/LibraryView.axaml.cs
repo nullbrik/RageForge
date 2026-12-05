@@ -48,7 +48,7 @@ public sealed partial class LibraryView : UserControl
 
     private void OnVmChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(LibraryViewModel.TileSize)) UpdateColumns();
+        if (e.PropertyName == nameof(LibraryViewModel.Columns)) UpdateColumns();
     }
 
     private static Border? TileAt(object? source)
@@ -70,7 +70,8 @@ public sealed partial class LibraryView : UserControl
         if (Vm is not { } vm) return;
         double width = RowList.Bounds.Width - 30;
         if (width <= 0) return;
-        vm.Columns = Math.Max(1, (int)(width / (vm.TileSize + 8)));
+        vm.Columns = LibraryViewModel.TilesPerRow;
+        vm.TileSize = Math.Max(48, Math.Floor(width / LibraryViewModel.TilesPerRow) - 8);
     }
 
     public void FocusSearch()
