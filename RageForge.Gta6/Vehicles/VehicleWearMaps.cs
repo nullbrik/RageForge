@@ -52,6 +52,8 @@ public static class VehicleWearMaps
     public const int Dust = 66;
     public const int PartCoat = 82;
     public const int PartCoatRough = 83;
+    public const int PartCoatColumns = 11;
+    public const int PartSurface = 93;
 
     public static bool HasLevels(PartLook[] look) => look.Any(p => p.WearLevel >= 0 && p.WearLevel != 255);
 
@@ -115,15 +117,35 @@ public static class VehicleWearMaps
             Put(OwnRow, p.FromPalette ? (byte)255 : (byte)0);
             PutAll(Dust, bytes.Dust);
             if (!p.IsPrimary && p.Coat != 0 && coats is not null && coats.TryGetValue(p.Coat, out var coat))
-            {
-                Put(PartCoat, coat.UseClearCoat ? Unit(coat.ClearCoatIntensity) : (byte)0);
-                Put(PartCoatRough, Unit(coat.ClearCoatRoughness));
-            }
+                PutAll(PartCoat, CoatRow(coat));
+            PutAll(PartSurface, [Unit(p.MetalLow), Unit(p.MetalHigh), Unit(p.RoughLow), Unit(p.RoughHigh)]);
         }
         return new DecodedTexture { Rgba = rgba, Width = Width, Height = Height, Mip = 0 };
     }
 
     private static byte Unit(float x) => (byte)(Math.Clamp(x, 0, 1) * 255 + 0.5f);
+
+    public static byte[] CoatRow(VehicleCoat c)
+    {
+        bool flakes = c.UseFlakes && c.FlakeCoverage > 0;
+        float orientation = flakes ? Math.Max(c.FlakeOrientation, 0.001f) : 0;
+        bool sheen = c.SheenIntensity > 0;
+        bool film = c.FilmThickness > 0;
+        return
+        [
+            c.UseClearCoat ? Unit(c.ClearCoatIntensity) : (byte)0,
+            Unit(c.ClearCoatRoughness),
+            orientation > 0 ? Math.Max(Unit(orientation * 4), (byte)1) : (byte)0,
+            Unit(Math.Max(c.FlakeSize, 0) * 4),
+            c.OverrideBaseRoughness ? Math.Max(Unit(Math.Clamp(c.BaseRoughness, 0.04f, 1f)), (byte)1) : (byte)0,
+            c.UseAnisotropy ? Unit(c.AnisotropyIntensity) : (byte)0,
+            Unit(c.SheenIntensity),
+            sheen ? Unit(c.SheenFade) : (byte)0,
+            sheen ? Unit(c.SheenReflectance * 4) : (byte)0,
+            film ? Unit(c.FilmIor / 4) : (byte)0,
+            Unit(c.FilmThickness),
+        ];
+    }
 
     private static bool Row(byte[] rgba, int target, int packed, Func<int, DecodedTexture?> slice)
     {
