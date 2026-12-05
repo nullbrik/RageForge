@@ -76,13 +76,47 @@ public sealed class Rdr2WorldLoader
         return new WorldScene(scene, Focus(shown), info);
     }
 
+    public List<Placement> Area(Vector2 center, float radius, CancellationToken ct)
+    {
+        var placed = new List<Placement>();
+        var index = _world.Index;
+        for (int map = 0; map < index.MapCount; map++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var summary = index.Map(map);
+            if (!summary.Enabled || !summary.Levels.Any(l => l == 0)) continue;
+            var nearest = Vector2.Clamp(center, summary.StreamMin, summary.StreamMax);
+            if (Vector2.DistanceSquared(nearest, center) > radius * radius) continue;
+            MapPlacements data;
+            try
+            {
+                data = _world.ReadMap(map);
+            }
+            catch (Exception ex) when (ex is NotSupportedException or InvalidDataException or IOException or ArgumentException or IndexOutOfRangeException or InvalidOperationException)
+            {
+                continue;
+            }
+            int count = Math.Min(data.Placements.Count, summary.Count);
+            foreach (var d in _world.Expand(data, count))
+                if (d.Source < count && summary.Levels[d.Source] == 0 && RageForge.Gta6.Export.SceneGlbExporter.Within(d.Placement.Position, center, radius))
+                    placed.Add(d.Placement);
+        }
+        return placed;
+    }
+
+    public (Scene Scene, Rdr2SceneStats Stats) Export(Vector2 center, float radius, int hour, CancellationToken ct, Action<string>? progress = null)
+    {
+        var (scene, stats, _) = Build(Area(center, radius, ct), hour, 200f, ct, null, progress, null, assemble: false);
+        return (scene, stats);
+    }
+
     public static bool IsFinite(Placement p) =>
         float.IsFinite(p.Position.X) && float.IsFinite(p.Position.Y) && float.IsFinite(p.Position.Z)
         && float.IsFinite(p.Scale.X) && float.IsFinite(p.Scale.Z) && p.Scale.X != 0 && p.Scale.Z != 0
         && MathF.Abs(p.Position.X) < 100_000 && MathF.Abs(p.Position.Y) < 100_000 && MathF.Abs(p.Position.Z) < 100_000;
 
     public (Scene Scene, Rdr2SceneStats Stats, List<Placement> Shown) Build(IReadOnlyList<Placement> placed, int hour, float batchCell, CancellationToken ct,
-        IReadOnlyList<int>? lodIds = null, Action<string>? progress = null, IReadOnlyList<float>? distances = null)
+        IReadOnlyList<int>? lodIds = null, Action<string>? progress = null, IReadOnlyList<float>? distances = null, bool assemble = true)
     {
         var finite = Enumerable.Range(0, placed.Count).Where(i => IsFinite(placed[i])).ToList();
         var shown = finite.Where(i => _world.Archetype(placed[i].Archetype) is not { } a || a.IsActiveAt(hour)).ToList();
@@ -126,7 +160,9 @@ public sealed class Rdr2WorldLoader
             if (indexOf.TryGetValue(placed[i].Archetype, out int m))
                 instances.Add(new SceneInstance(m, i, placed[i].Transform, 0, distances is not null && i < distances.Count ? distances[i] : float.PositiveInfinity, lodIds is not null && i < lodIds.Count ? lodIds[i] : -1));
         int absent = counters.Unknown + counters.WithoutFile + counters.Unreadable;
-        var scene = WorldSceneAssembly.Assemble(models, instances, absent, batchCell, MathF.Max(150f, batchCell), true);
+        var scene = assemble
+            ? WorldSceneAssembly.Assemble(models, instances, absent, batchCell, MathF.Max(150f, batchCell), true)
+            : new Scene { Models = models, Instances = instances, MissingModels = absent };
         var stats = new Rdr2SceneStats(instances.Count, models.Count, counters.Textured, counters.Untextured, counters.MissingTextures.Count,
             finite.Count - shown.Count, counters.Unknown, counters.WithoutFile, counters.Unreadable, timed);
         return (scene, stats, [.. shown.Select(i => placed[i])]);
